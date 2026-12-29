@@ -137,6 +137,19 @@ internal val MIGRATION_3_4 = object : Migration(3, 4) {
     )
 }
 
+/** 4 → 5: 휴지통. 있던 녹음은 모두 휴지통 밖에 있다. */
+internal val MIGRATION_4_5 = object : Migration(4, 5) {
+    override suspend fun migrate(connection: SQLiteConnection) = connection.execAll(STATEMENTS)
+
+    private val STATEMENTS = listOf(
+        "ALTER TABLE `recordings` ADD COLUMN `trashed_at` INTEGER",
+        """
+        CREATE TABLE `trash_clock` (`id` INTEGER NOT NULL, `millis` INTEGER NOT NULL, `boot` INTEGER NOT NULL,
+        `elapsed_ms` INTEGER NOT NULL, `network_ms` INTEGER, PRIMARY KEY(`id`))
+        """,
+    )
+}
+
 /** [query] 가 준 (번호, 글) 가운데 꼴이 달라질 것만 [write] 로 고친다. */
 private fun SQLiteConnection.rewrite(query: String, write: SQLiteConnection.(id: Long, old: String, new: String) -> Unit) {
     val rows = prepare(query).use { row -> buildList { while (row.step()) add(row.getLong(0) to row.getText(1)) } }

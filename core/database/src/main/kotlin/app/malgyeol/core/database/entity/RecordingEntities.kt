@@ -50,6 +50,23 @@ data class RecordingEntity(
     @ColumnInfo(name = "input_name") val inputName: String? = null,
     /** 실제로 적용된 입력 종류와 소리 처리. 정확도를 견줄 때 근거로 쓴다. */
     @ColumnInfo(name = "capture_profile") val captureProfile: String? = null,
+    /** 휴지통에 넣은 때. 벽시계가 아니라 [TrashClockEntity] 가 센 시간이다. 휴지통에 없으면 null. */
+    @ColumnInfo(name = "trashed_at") val trashedAt: Long? = null,
+)
+
+/**
+ * 휴지통에서 흐른 시간. 한 줄뿐이다. 세는 법은 `TrashTime` 에 있다.
+ *
+ * @property millis 처음 센 때부터 지금까지.
+ * @property boot 마지막으로 센 때 이 휴대폰을 켠 횟수. 나머지 둘도 그때의 값이다.
+ */
+@Entity(tableName = "trash_clock")
+data class TrashClockEntity(
+    @PrimaryKey val id: Int = 0,
+    val millis: Long,
+    val boot: Int,
+    @ColumnInfo(name = "elapsed_ms") val elapsedMillis: Long,
+    @ColumnInfo(name = "network_ms") val networkMillis: Long?,
 )
 
 /** 북마크와 메모. 둘 다 시간축의 한 점이고, 메모에만 글이 있다. */

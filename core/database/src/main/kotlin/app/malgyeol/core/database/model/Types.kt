@@ -2,7 +2,12 @@ package app.malgyeol.core.database.model
 
 // 이름이 그대로 DB 에 들어간다. 바꾸면 마이그레이션이 필요하다.
 
-enum class RecordingState { RECORDING, SAVED }
+enum class RecordingState {
+    RECORDING, SAVED,
+
+    /** 완전히 지우기로 했다. 파일과 행을 다 지울 때까지만 있고 어디에도 보이지 않는다. */
+    DELETED,
+}
 
 enum class MarkerKind { BOOKMARK, MEMO }
 

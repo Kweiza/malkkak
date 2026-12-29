@@ -34,13 +34,17 @@ class RecordingFiles(private val root: File) {
     fun deletedIds(): List<String> =
         directories().filter { it.name.endsWith(DELETED) }.map { it.name.removeSuffix(DELETED) }
 
-    fun markDeleted(recordingId: String) {
-        directory(recordingId).renameTo(File(root, recordingId + DELETED))
+    /** 표시하지 못했으면 false. 파일이 처음부터 없었으면 더 지울 것이 없으니 true. */
+    fun markDeleted(recordingId: String): Boolean {
+        val directory = directory(recordingId)
+        return directory.renameTo(File(root, recordingId + DELETED)) || !directory.exists()
     }
 
-    fun purge(recordingId: String) {
-        File(root, recordingId + DELETED).deleteRecursively()
-    }
+    /** 표시해 둔 것을 지운다. 남은 것이 있으면 false. */
+    fun purge(recordingId: String): Boolean = File(root, recordingId + DELETED).deleteRecursively()
+
+    /** 녹음 하나가 디스크에서 쓰는 크기. DB 에 적힌 크기는 뒤에 더하거나 지운 파일을 모른다. */
+    fun size(recordingId: String): Long = directory(recordingId).usedBytes()
 
     private fun directories(): List<File> = root.listFiles(File::isDirectory).orEmpty().toList()
 
@@ -50,3 +54,6 @@ class RecordingFiles(private val root: File) {
         const val DELETED = ".deleted"
     }
 }
+
+/** 안에 든 파일을 모두 더한 크기. */
+fun File.usedBytes(): Long = walk().filter(File::isFile).sumOf(File::length)

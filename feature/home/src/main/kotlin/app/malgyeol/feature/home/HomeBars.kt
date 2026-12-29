@@ -48,7 +48,7 @@ import app.malgyeol.core.ui.R as UiR
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun HomeBar(count: Int?, hasCount: Boolean, onSettings: () -> Unit, scroll: TopAppBarScrollBehavior) {
+internal fun HomeBar(count: Int?, hasCount: Boolean, hasTrash: Boolean, onTrash: () -> Unit, onSettings: () -> Unit, scroll: TopAppBarScrollBehavior) {
     val type = MaterialTheme.typography
     // Material 의 높이(64, 152)는 고정이라 글자를 키우면 제목이 상태 표시줄과 칩에 닿는다. 글의 몫만 글자 크기를 따라가게 한다.
     val (folded, unfolded) = with(LocalDensity.current) {
@@ -64,6 +64,7 @@ internal fun HomeBar(count: Int?, hasCount: Boolean, onSettings: () -> Unit, scr
             { Text(count?.let { stringResource(R.string.home_count, it) }.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null,
         actions = {
+            if (hasTrash) IconButton(onTrash) { Icon(painterResource(UiR.drawable.ic_delete), stringResource(R.string.trash_title)) }
             IconButton(onSettings) {
                 Icon(painterResource(UiR.drawable.ic_settings), stringResource(R.string.home_settings))
             }

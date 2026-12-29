@@ -154,7 +154,7 @@ class DatabaseTest {
         files.markDeleted("a") // 여기서 죽었다고 본다.
         assertThat(files.storedIds()).isEmpty()
 
-        repository.purgeDeleted()
+        repository.finishDeleting()
 
         assertThat(repository.knownIds()).isEmpty()
         assertThat(files.deletedIds()).isEmpty()

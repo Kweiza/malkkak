@@ -14,7 +14,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:audio` | WAV 읽기·쓰기·고치기, 녹음 엔진, 마이크 고르기, 파형, 표본율 변환, `Recorder` 인터페이스 | common |
 | `:core:inference` | 엔진, 화자 배정, 확인된 모델의 인터페이스와 실패 종류. 순수 JVM | 없음 |
 | `:core:engine` | 위 인터페이스의 네이티브 구현. 추론 프로세스, AIDL, JNI | inference |
-| `:core:database` | Room 표와 마이그레이션, 저장소, 처리 대기열, 전사 고치기와 되돌리기, 자주 쓰는 단어, 지우기 | common, inference |
+| `:core:database` | Room 표와 마이그레이션, 저장소, 처리 대기열, 전사 고치기와 되돌리기, 자주 쓰는 단어, 휴지통과 지우기 | common, inference |
 | `:core:processing` | 녹음 하나를 끝까지 처리하는 순서, 쉬기와 이어 하기, 자동 전사와 충전 대기, 처리 서비스와 알림, 처리 설정, 측정과 벤치마크(`measure`) | common, audio, database, inference, ui |
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
@@ -72,7 +72,21 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 앱만 죽으면 이미 쓴 것은 모두 남습니다. 전원이 끊기면 마지막 fsync 뒤 최대 2초쯤을 잃을 수 있습니다(설계값, 실기기 미검증).
 
-지울 때는 폴더 이름을 `<id>.deleted` 로 바꾸고, 행을 지우고, 파일을 지웁니다. 중간에 죽어도 지운 녹음이 되살아나지 않습니다.
+### 휴지통
+
+녹음을 지우면 `recordings.trashed_at` 만 적습니다. 파일도 딸린 기록도 제자리에 있으므로 되살리기는 그 칸을 비우는 것으로 끝나고, 글, 화자 이름, 고친 것, 북마크, 폴더, 즐겨찾기가 그대로입니다. 그 사이 폴더가 지워졌으면 `folder_id` 가 이미 비어 있어 「전체」로 돌아옵니다.
+
+- 목록, 찾기, 개수, 화자 수, 자세히 보기의 조회는 모두 `trashed_at IS NULL` 로 거릅니다. 전사의 줄에 세우는 길(`replaceRuns`, `requeue`, `requeueDiarization`)도 휴지통의 녹음이면 아무것도 하지 않습니다.
+- 넣는 트랜잭션에서 하던 처리를 `CANCELLED` 로 적습니다. 처리기는 그것을 보고 저장한 자리에서 멈추고, 되살리면 「이어서 하기」로 거기서 잇습니다. 재생과 녹음은 자기 녹음이 없어질 때까지 기다리다가(`awaitRemoved`) 스스로 멈춥니다. 녹음은 그때까지 받은 소리로 끝맺습니다. 어느 화면에서 지웠는지 몰라도 됩니다.
+- 30일은 벽시계로 세지 않습니다. `trash_clock` 이 휴지통에서 흐른 시간을 셉니다. 껐다 켜지 않았으면 `elapsedRealtime` 의 차이이고, 껐다 켰으면 시스템이 망에서 받아 둔 시각(`SystemClock.currentNetworkTimeClock`, 사용자가 못 바꿈)의 차이와 켠 뒤로 흐른 시간 가운데 긴 쪽입니다. 망의 시각을 모르면 켠 뒤로 흐른 만큼만 세고, 덜 센 것을 나중에 메우지 않습니다. 메우면 그 사이 넣은 녹음을 일찍 지웁니다. 휴대폰의 시계를 돌려도 일찍 지워지지 않고, 틀릴 때는 늘 늦게 지웁니다. 앱이 망에 나가지는 않습니다.
+- 날짜가 지난 것은 앱을 열 때와, 다음 것이 지워질 때에 맞춰 맡긴 작업(`TrashJob`)이 지웁니다. 매일 깨우지 않습니다. 시스템이 일찍 깨웠으면 지우지 않고 다시 맡깁니다.
+
+완전히 지우기, 비우기, 날짜가 지난 것 지우기는 한길입니다.
+
+1. 행의 상태를 `DELETED` 로 적습니다. 여럿이어도 한 번에 적습니다. 여기서부터는 되살릴 수 없고 휴지통에도 보이지 않습니다.
+2. 녹음마다 폴더 이름을 `<id>.deleted` 로 바꾸고, 파일을 지우고, 행을 지웁니다. 파일이 남았으면 행도 남깁니다. 행이 맨 나중인 것은 저장공간이 꽉 찼을 때 파일이 비운 자리가 있어야 DB 에 적을 수 있기 때문입니다.
+
+어디서 죽어도 `DELETED` 행이나 `.deleted` 폴더가 남아 있어, 다음에 앱이 뜰 때 `RecordingRecovery` 가 가장 먼저 마저 지웁니다. 행 없는 파일이 새 녹음으로 되살아나거나 파일 없는 녹음이 목록에 남지 않습니다.
 
 ## 가져오기
 
@@ -125,12 +139,13 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 ## DB
 
-Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 4 입니다.
+Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 5 입니다.
 
 | 표 | 담는 것 |
 |---|---|
 | `folders` | 폴더 |
-| `recordings` | 녹음. 상태, 길이, 입력 조건 |
+| `recordings` | 녹음. 상태, 길이, 입력 조건. 휴지통에 있으면 `trashed_at` 에 넣은 때(휴지통의 시계) |
+| `trash_clock` | 휴지통에서 흐른 시간과, 거기까지 센 때의 시계. 한 행 |
 | `markers` | 북마크와 메모 |
 | `recording_gaps` | 녹음이 빈 곳과 까닭 |
 | `processing_runs` | 처리 단계 하나. 녹음마다 전사와 화자 분리 두 행. 대기열이자 진행 상태이고, 이어서 할 표본 자리, 요청한 장치와 **끝난 뒤에 안 실제 장치**, 모델과 설정, 쉬는 까닭, 실패 종류를 담습니다. 모델이 없거나 도중에 그만두어 화자 없이 글만 남긴 것은 `SKIPPED` 입니다 |
@@ -149,7 +164,7 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 
 받아 적은 원본은 `words` 와 `transcript_pieces` 입니다. 발화를 만들 때 그 글을 `original_text` 에 한 번 적고 다시 쓰지 않습니다. 모든 녹음에서 찾을 때 낱말을 이어 붙이지 않기 위해서입니다. 고친 글은 다른 칸(`edited_text`)에만 있어 원본과 섞이지 않습니다.
 
-버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
+버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 4 에서 5 로는 `trashed_at` 과 `trash_clock` 을 더하기만 합니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
 
 ### 찾기
 
@@ -361,7 +376,9 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 끊긴 WAV 고치기, 4GB 넘는 파일, 머리가 깨진 파일 | `core/audio` `WavRepairTest` |
 | 표본이 빠지거나 겹치지 않음, 일시정지, 끼어들기, 장치 유실, 공간 부족 | `core/audio` `CaptureEngineTest` |
 | 표와 관계, 지우기 | `core/database` `DatabaseTest` |
-| 버전 1, 2, 3 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
+| 버전 1, 2, 3, 4 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
+| 휴지통에 넣고 되살리기, 목록과 찾기와 개수와 전사에서 빠짐, 30일, 지우다 멈춘 자리마다 이어 지우기 | `core/database` `TrashTest` |
+| 휴대폰을 껐다 켜거나 망의 시각을 모를 때 30일 세기 | `core/database` `TrashTimeTest` |
 | 고치기, 화자 합치기와 나누기, 되돌리기, 원문이 그대로임 | `core/database` `TranscriptEditorTest` |
 | 고친 글의 시각, 줄 나누기 | `core/database` `LineSpansTest` |
 | 모든 녹음에서 찾기, 화자 수가 결과 화면과 같음 | `core/database` `TranscriptSearchTest` |
@@ -386,6 +403,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기 | `feature/export` `StoredTranscriptsTest` |
 | 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 지우고 바로 되돌리기, 듣다가 지우고 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
 | 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 끊긴 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
 | 로그에 예외 메시지나 글을 넘기는 코드가 없음 | `app` `LogRulesTest` |
@@ -393,7 +411,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 자동 전사의 갈림길, 설정의 언어와 화자 나누기, 알림의 글 | `core/processing` `AutoTranscriptionTest`, `ProcessingRulesTest` |
 | 벤치마크의 결과와 지우기, 글자 오류율, 할 수 없을 때 | `core/processing` `BenchmarkTest` |
 | 앱 잠금의 규칙 | `feature/settings` `AppLockTest` |
-| 저장공간 세기, 원본만 지우기 | `feature/settings` `StorageSurveyTest` |
+| 저장공간 세기, 휴지통 따로 세기, 원본만 지우기 | `feature/settings` `StorageSurveyTest` |
 | 라이선스 문서의 표가 실제 의존성과 같음 | `app` `LicensesTest` |
 | 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |

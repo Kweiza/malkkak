@@ -29,6 +29,7 @@
 
     <string name="recording_storage_remaining">%1$s 더 녹음할 수 있어요</string>
     <string name="recording_storage_low">저장공간이 거의 찼어요. %1$s 뒤에 녹음이 끝나요.</string>
+    <string name="recording_storage_low_trash">저장공간이 거의 찼어요. %1$s 뒤에 녹음이 끝나요. 휴지통을 비우면 더 녹음할 수 있어요.</string>
 
     <string name="recording_microphone">마이크</string>
     <string name="recording_microphone_change">마이크 바꾸기, 지금은 %1$s</string>
@@ -49,6 +50,8 @@
     <string name="recording_failed_microphone">마이크를 열 수 없어요. 통화 중이거나 다른 앱이 쓰고 있는지 확인해 주세요.</string>
     <string name="recording_failed_not_allowed">마이크 권한이 꺼져 있거나 앱이 화면에 없었어요. 앱을 연 채로 다시 시작해 주세요.</string>
 
+    <string name="recording_trash_hint">휴지통에 녹음 %1$d개, %2$s가 들어 있어요. 비우면 그만큼 더 녹음할 수 있어요.</string>
+    <string name="recording_trash_open">휴지통 열기</string>
     <string name="recording_ended_title">녹음이 멈췄어요</string>
     <string name="recording_ended_storage">저장공간이 다 차서 여기까지 저장하고 끝냈어요.</string>
     <string name="recording_ended_write_failed">파일에 쓰지 못해 멈췄어요. 그때까지 녹음한 소리는 앱을 다시 켜면 되살아나요.</string>

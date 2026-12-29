@@ -25,6 +25,7 @@ check check
 close close
 copy content_copy
 delete delete
+delete_forever delete_forever
 download download
 edit edit
 edit_note edit_note
@@ -45,6 +46,7 @@ play play_arrow _fill1
 repeat repeat
 replay_10 replay_10
 replay_5 replay_5
+restore restore_from_trash
 search search
 select checklist
 settings settings

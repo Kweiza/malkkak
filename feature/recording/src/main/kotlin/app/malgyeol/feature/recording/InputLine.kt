@@ -34,9 +34,13 @@ import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.R as UiR
 
-/** 마이크, 입력 크기, 남은 공간. 문제가 있을 때만 글이 길어진다. */
+/**
+ * 마이크, 입력 크기, 남은 공간. 문제가 있을 때만 글이 길어진다.
+ *
+ * @param hasTrash 공간이 모자랄 때 휴지통을 비우라고 권한다.
+ */
 @Composable
-internal fun InputLine(active: RecorderState.Active?, meter: CaptureMeter, onPickMicrophone: () -> Unit) {
+internal fun InputLine(active: RecorderState.Active?, meter: CaptureMeter, hasTrash: Boolean, onPickMicrophone: () -> Unit) {
     val microphone = active?.microphone
     val name = microphone?.name ?: stringResource((microphone?.kind).orBuiltIn().label())
     val change = stringResource(R.string.recording_microphone_change, name)
@@ -64,7 +68,9 @@ internal fun InputLine(active: RecorderState.Active?, meter: CaptureMeter, onPic
         isDead -> stringResource(R.string.recording_level_dead) to true
         remaining == null -> "" to false
         active?.status?.isStorageLow == true ->
-            stringResource(R.string.recording_storage_low, durationText(remaining)) to true
+            stringResource(
+                if (hasTrash) R.string.recording_storage_low_trash else R.string.recording_storage_low, durationText(remaining),
+            ) to true
         else -> stringResource(R.string.recording_storage_remaining, durationText(remaining)) to false
     }
     Text(

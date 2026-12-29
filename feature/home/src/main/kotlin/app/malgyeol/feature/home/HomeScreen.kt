@@ -16,6 +16,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.audio.recorder.isBusy
+import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.ui.DockSpace
 import app.malgyeol.core.ui.FolderChoice
 import app.malgyeol.core.ui.PanelSlice
@@ -60,12 +65,14 @@ fun HomeRoute(
     onOpen: (recordingId: String) -> Unit,
     onOpenFound: (recordingId: String, lineId: Long, query: String) -> Unit,
     onExport: (recordingId: String) -> Unit,
+    onTrash: () -> Unit,
     onSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val searchText by viewModel.searchText.collectAsStateWithLifecycle()
     val recorderState by viewModel.recorder.state.collectAsStateWithLifecycle()
+    val hasTrash by viewModel.hasTrash.collectAsStateWithLifecycle()
     val imports by viewModel.importer.queue.items.collectAsStateWithLifecycle()
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var isManagingFolders by rememberSaveable { mutableStateOf(false) }
@@ -106,6 +113,9 @@ fun HomeRoute(
     // 찾는 동안에는 결과를 가리지 않게 비키되, 녹음 중이라는 것은 늘 보인다.
     val hasDock = !isSearching || recorderState.isBusy
 
+    val snackbar = remember { SnackbarHostState() }
+    TrashedNotice(viewModel.editor, snackbar)
+
     ReportDrawnWhen { state.recordings != null }
     BackHandler(isSearching, closeSearch)
     Scaffold(
@@ -113,7 +123,7 @@ fun HomeRoute(
         topBar = {
             ScrolledUnder(isUnderBar) {
                 if (isSearching) SearchBar(searchText, viewModel::search, closeSearch)
-                else HomeBar(state.recordings?.size, hasCount = !state.isUntouched, onSettings, scroll)
+                else HomeBar(state.recordings?.size, hasCount = !state.isUntouched, hasTrash, onTrash, onSettings, scroll)
             }
         },
         floatingActionButton = {
@@ -129,6 +139,7 @@ fun HomeRoute(
             }
         },
         floatingActionButtonPosition = FabPosition.Center,
+        snackbarHost = { SnackbarHost(snackbar, Modifier.imePadding()) },
     ) { insets ->
         val today = LocalDate.now()
         val recordings = state.recordings
@@ -209,6 +220,21 @@ fun HomeRoute(
             onDelete = viewModel::deleteFolder,
             onDismiss = { isManagingFolders = false },
         )
+    }
+}
+
+/** 어느 화면에서 지웠든 여기서 알리고 바로 되돌릴 길을 준다. 다른 화면으로 가면 치운다. 휴지통에서도 되살릴 수 있다. */
+@Composable
+private fun TrashedNotice(editor: RecordingEditor, snackbar: SnackbarHostState) {
+    val id = editor.justTrashed.collectAsStateWithLifecycle().value ?: return
+    val message = stringResource(R.string.home_trashed)
+    val undo = stringResource(R.string.home_trashed_undo)
+    LaunchedEffect(id) {
+        try {
+            if (snackbar.showSnackbar(message, undo, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) editor.restore(id)
+        } finally {
+            editor.acknowledgeTrashed(id)
+        }
     }
 }
 

@@ -13,6 +13,7 @@ import app.malgyeol.core.database.dao.FolderDao
 import app.malgyeol.core.database.dao.ProcessingDao
 import app.malgyeol.core.database.dao.RecordingDao
 import app.malgyeol.core.database.dao.TranscriptDao
+import app.malgyeol.core.database.dao.TrashDao
 import app.malgyeol.core.database.entity.DictionaryAliasEntity
 import app.malgyeol.core.database.entity.DictionaryTermEntity
 import app.malgyeol.core.database.entity.EditEntity
@@ -27,6 +28,7 @@ import app.malgyeol.core.database.entity.SpeakerActivityEntity
 import app.malgyeol.core.database.entity.SpeakerEditEntity
 import app.malgyeol.core.database.entity.SpeakerEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
+import app.malgyeol.core.database.entity.TrashClockEntity
 import app.malgyeol.core.database.entity.UtteranceEditEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
 import app.malgyeol.core.database.entity.WordChangeEntity
@@ -42,7 +44,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 
 @Database(
-    version = 4,
+    version = 5,
     entities = [
         FolderEntity::class,
         RecordingEntity::class,
@@ -51,6 +53,7 @@ import kotlinx.coroutines.CoroutineDispatcher
         ProcessingRunEntity::class,
         EngineStateEntity::class,
         RunWordsEntity::class,
+        TrashClockEntity::class,
         TranscriptPieceEntity::class,
         WordEntity::class,
         WordChangeEntity::class,
@@ -72,6 +75,7 @@ abstract class MalgyeolDatabase : RoomDatabase() {
     internal abstract fun transcripts(): TranscriptDao
     internal abstract fun edits(): EditDao
     internal abstract fun dictionary(): DictionaryDao
+    internal abstract fun trash(): TrashDao
 
     companion object {
         const val FILE_NAME = "malgyeol.db"
@@ -83,7 +87,7 @@ internal fun RoomDatabase.Builder<MalgyeolDatabase>.configured(io: CoroutineDisp
     // 기기 SQLite 대신 앱에 든 판을 써서 기기와 PC 시험이 같은 엔진으로 돈다.
     setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(io)
         // 녹음과 전사는 다시 만들 수 없다. 표를 비우고 새로 만드는 길(fallbackToDestructiveMigration)은 쓰지 않는다.
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
 @Module
 @InstallIn(SingletonComponent::class)

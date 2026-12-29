@@ -34,6 +34,8 @@ import app.malgyeol.core.database.model.RecordingState
 import app.malgyeol.core.processing.speakerCountText
 import app.malgyeol.core.processing.title
 import app.malgyeol.core.ui.FolderChoice
+import app.malgyeol.core.ui.MenuAction
+import app.malgyeol.core.ui.MoreMenu
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.ProgressLine
@@ -99,7 +101,7 @@ internal fun RecordingRow(
             Modifier
                 .clickable(onClick = onOpen)
                 .heightIn(min = 76.dp)
-                .padding(start = PanelPadding, top = 12.dp, bottom = 12.dp, end = if (isActive) PanelPadding else 4.dp),
+                .padding(start = PanelPadding, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -107,7 +109,13 @@ internal fun RecordingRow(
                 Summary(recording, madeAt, speakerCount, status)
                 if (status.percent != null) ProgressLine(status.percent / 100f, Modifier.padding(top = 8.dp, bottom = 2.dp, end = 8.dp))
             }
-            if (!isActive) {
+            val delete = { editor.moveToTrash(recording.id) }
+            if (isActive) {
+                MoreMenu(
+                    recording.title,
+                    listOf(MenuAction(UiR.drawable.ic_delete, stringResource(R.string.home_stop_and_delete), delete)),
+                )
+            } else {
                 RecordingMenu(
                     title = recording.title,
                     isFavorite = recording.isFavorite,
@@ -117,7 +125,7 @@ internal fun RecordingRow(
                     onFavorite = { editor.setFavorite(recording.id, it) },
                     onMove = { editor.moveToFolder(recording.id, it) },
                     onExport = onExport,
-                    onDelete = { editor.delete(recording.id) },
+                    onDelete = delete,
                 )
             }
         }
@@ -127,13 +135,18 @@ internal fun RecordingRow(
 // 글자가 커서 줄이 바뀔 때 「57분 31초」 가운데나 점 뒤가 아니라 점 앞에서 바뀌게 한다.
 private const val NO_BREAK = '\u00A0'
 private const val DOT = " ·$NO_BREAK"
-private fun String.unbroken() = replace(' ', NO_BREAK)
+
+/** 제목 아래의 둘째 줄. 「오전 7:41 · 3분 12초 · 화자 4명」. */
+internal fun factsText(vararg facts: String?): String = facts.filterNotNull().joinToString(DOT)
+
+/** 안에서 줄이 바뀌지 않는다. */
+internal fun String.unbroken() = replace(' ', NO_BREAK)
 
 /** 「오전 7:41 · 3분 12초 · 화자 4명 · 전사 실패」. 녹음 중이면 길이는 아직 없고, 전사가 다 된 것은 글 대신 작은 그림으로 알린다. */
 @Composable
 private fun Summary(recording: Recording, madeAt: String, speakerCount: Int?, status: RowStatus) {
     val colors = MaterialTheme.colorScheme
-    val facts = listOfNotNull(
+    val facts = factsText(
         madeAt.unbroken(),
         durationText(recording.durationMillis).unbroken().takeIf { recording.state == RecordingState.SAVED },
         speakerCount?.let { speakerCountText(it, LocalResources.current).unbroken() },
@@ -148,7 +161,7 @@ private fun Summary(recording: Recording, madeAt: String, speakerCount: Int?, st
         StatusTone.FAILED -> SpanStyle(colors.error, fontWeight = FontWeight.SemiBold)
     }
     val text = buildAnnotatedString {
-        append(facts.joinToString(DOT))
+        append(facts)
         if (status.tone != StatusTone.DONE) {
             append(DOT)
             withStyle(emphasis) { append(word) }

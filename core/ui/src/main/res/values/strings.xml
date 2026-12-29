@@ -17,8 +17,6 @@
     <string name="ui_export">내보내기</string>
     <string name="ui_folder_none">폴더 없음</string>
     <string name="ui_folder_new">새 폴더</string>
-    <string name="ui_delete_recording_title">녹음을 삭제할까요?</string>
-    <string name="ui_delete_recording_body">‘%1$s’ 녹음과 전사한 글, 북마크, 메모가 모두 지워져요. 되돌릴 수 없어요.</string>
 
     <string name="ui_hours_minutes">%1$d시간 %2$d분</string>
     <string name="ui_hours">%1$d시간</string>

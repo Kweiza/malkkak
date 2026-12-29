@@ -67,6 +67,23 @@
         <item quantity="other">앱이 꺼져서 ‘%1$s’ 외 %2$d개를 끝까지 가져오지 못했어요. 다시 가져와 주세요.</item>
     </plurals>
 
+    <string name="home_stop_and_delete">녹음을 끝내고 삭제</string>
+    <string name="home_trashed">휴지통으로 옮겼어요</string>
+    <string name="home_trashed_undo">되돌리기</string>
+
+    <string name="trash_title">휴지통</string>
+    <string name="trash_note">%1$d개 · %2$s. 삭제하고 %3$d일이 지나면 저절로 완전히 지워져요.</string>
+    <string name="trash_nothing">휴지통이 비어 있어요. 삭제한 녹음은 여기에 %1$d일 동안 있다가 완전히 지워져요.</string>
+    <string name="trash_days_left">%1$d일 남음</string>
+    <string name="trash_restore">되살리기</string>
+    <string name="trash_restored">되살렸어요</string>
+    <string name="trash_delete">완전히 지우기</string>
+    <string name="trash_delete_title">완전히 지울까요?</string>
+    <string name="trash_delete_body">‘%1$s’ 녹음과 전사한 글, 북마크, 메모가 모두 지워져요. 되돌릴 수 없어요.</string>
+    <string name="trash_empty">비우기</string>
+    <string name="trash_empty_title">휴지통을 비울까요?</string>
+    <string name="trash_empty_body">휴지통에 든 녹음 %1$d개와 전사한 글, 북마크, 메모가 모두 지워져요. 되돌릴 수 없어요.</string>
+
     <string name="home_record">녹음 시작</string>
     <string name="home_recording_open">녹음 화면 열기</string>
 </resources>

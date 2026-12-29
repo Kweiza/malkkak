@@ -41,17 +41,26 @@ class RecordingRecovery @Inject constructor(
     private val _report = MutableStateFlow<RecoveryReport?>(null)
     val report: StateFlow<RecoveryReport?> = _report.asStateFlow()
 
+    /** 저장공간이 꽉 차 DB 를 쓰지 못하면 그대로 두고 다음 실행에서 다시 한다. */
     suspend fun run() = withContext(io) {
-        repository.purgeDeleted()
+        try {
+            repository.finishDeleting()
+            recoverAll()
+        } catch (e: SQLException) {
+            Log.w(TAG, "지우던 것과 끝맺지 못한 녹음을 정리하지 못했다: ${e.withoutMessage()}")
+        }
+    }
+
+    fun acknowledge() {
+        _report.value = null
+    }
+
+    private suspend fun recoverAll() {
         val stored = files.storedIds()
         val known = repository.knownIds()
         val recovered = repository.unfinished().mapNotNull { attempt(it.id, row = it) } +
             (stored - known).mapNotNull { attempt(it, row = null) }
         if (recovered.isNotEmpty()) _report.value = RecoveryReport(recovered.size, recovered.sum())
-    }
-
-    fun acknowledge() {
-        _report.value = null
     }
 
     /**

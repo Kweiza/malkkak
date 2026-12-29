@@ -19,6 +19,16 @@ data class Recording(
     val isImported: Boolean = false,
 )
 
+/**
+ * 휴지통에 든 녹음.
+ *
+ * @property daysLeft 완전히 지워질 때까지 남은 날. 1 이면 하루가 안 남았다.
+ * @property sizeBytes 완전히 지우면 비는 공간.
+ */
+data class TrashedRecording(val recording: Recording, val daysLeft: Int, val sizeBytes: Long)
+
+val List<TrashedRecording>.totalBytes: Long get() = sumOf { it.sizeBytes }
+
 /** 가져온 녹음은 `capture_profile` 이 이것으로 시작한다. */
 const val IMPORT_PROFILE_PREFIX = "import="
 

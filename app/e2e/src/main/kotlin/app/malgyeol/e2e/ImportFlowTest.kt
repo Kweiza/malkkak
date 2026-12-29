@@ -65,6 +65,16 @@ class ImportFlowTest {
     }
 
     @Test
+    fun 가져온_뒤에_삭제한_것은_결과에서도_사라진다() {
+        shared.share(listOf(shared.add(SharedFiles.SHORT, "가 회의.m4a"), shared.add(SharedFiles.SHORT, "나 회의.m4a")))
+        app.seeText("닫기")
+        app.performAccessibilityAction("‘가 회의’ 메뉴 열기")
+        app.tapText("삭제")
+        app.gone(By.text("가 회의.m4a"))
+        app.seeText("나 회의.m4a")
+    }
+
+    @Test
     fun 파일_앱에서_골라_가져온다() {
         shared.add(SharedFiles.SHORT, "고를 파일.m4a")
         app.launch()

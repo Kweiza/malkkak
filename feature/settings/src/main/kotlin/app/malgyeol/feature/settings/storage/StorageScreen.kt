@@ -20,11 +20,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.malgyeol.core.database.Trash
 import app.malgyeol.core.ui.DestructiveDialog
 import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.Panel
@@ -38,37 +37,26 @@ import app.malgyeol.feature.settings.R
 import app.malgyeol.feature.settings.SettingsPage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @HiltViewModel
 internal class StorageViewModel @Inject constructor(private val survey: StorageSurvey) : ViewModel() {
-    private val _use = MutableStateFlow<StorageUse?>(null)
-
-    /** 재기 전이면 null. */
-    val use: StateFlow<StorageUse?> = _use.asStateFlow()
-
-    fun refresh() {
-        viewModelScope.launch { _use.value = survey.measure() }
-    }
+    /** 재기 전이면 null. 모델을 지우고 돌아온 때처럼 화면이 다시 보일 때마다 새로 잰다. */
+    val use: StateFlow<StorageUse?> = survey.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
     fun deleteOriginals() {
-        viewModelScope.launch {
-            survey.deleteOriginals()
-            _use.value = survey.measure()
-        }
+        viewModelScope.launch { survey.deleteOriginals() }
     }
 }
 
 @Composable
-fun StorageRoute(onClose: () -> Unit, onOpenModels: () -> Unit) {
+fun StorageRoute(onClose: () -> Unit, onOpenModels: () -> Unit, onOpenTrash: () -> Unit) {
     val viewModel = hiltViewModel<StorageViewModel>()
     val use by viewModel.use.collectAsStateWithLifecycle()
     var isAsking by rememberSaveable { mutableStateOf(false) }
-    // 모델을 지우고 돌아오면 다시 잰다.
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.refresh() }
     SettingsPage(stringResource(R.string.storage_title), onClose) {
         val shown = use ?: return@SettingsPage
         SectionTitle(stringResource(R.string.storage_section_kept))
@@ -87,6 +75,11 @@ fun StorageRoute(onClose: () -> Unit, onOpenModels: () -> Unit) {
                     Text(stringResource(R.string.storage_originals_delete))
                 }
             }
+            PanelDivider()
+            AmountRow(
+                stringResource(R.string.storage_trash), stringResource(R.string.storage_trash_body, shown.trash.count, Trash.KEPT_DAYS),
+                shown.trash.bytes, onOpenTrash,
+            )
             PanelDivider()
             AmountRow(stringResource(R.string.storage_texts), stringResource(R.string.storage_texts_body), shown.texts)
         }

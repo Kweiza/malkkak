@@ -18,6 +18,7 @@ import app.malgyeol.feature.export.ExportNoticeHost
 import app.malgyeol.feature.export.ExportRoute
 import app.malgyeol.feature.home.HomeRoute
 import app.malgyeol.feature.home.ImportNoticeHost
+import app.malgyeol.feature.home.trash.TrashRoute
 import app.malgyeol.feature.recording.RecordingOutcomeHost
 import app.malgyeol.feature.recording.RecordingRequests
 import app.malgyeol.feature.recording.RecordingRoute
@@ -42,6 +43,7 @@ import kotlinx.serialization.Serializable
 @Serializable private data class Transcript(val recordingId: String, val lineId: Long? = null, val query: String? = null)
 
 @Serializable private data class Export(val recordingId: String)
+@Serializable private data object Trash
 @Serializable private data object Settings
 @Serializable private data object Models
 @Serializable private data object Words
@@ -56,6 +58,7 @@ private const val TRANSITION_MILLIS = 260
 fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostController = rememberNavController()) {
     val close: () -> Unit = { navigation.popBackStack(Home, inclusive = false) }
     val openModels: () -> Unit = { navigation.navigate(Models) { launchSingleTop = true } }
+    val openTrash: () -> Unit = { navigation.navigate(Trash) { launchSingleTop = true } }
     val openExport: (String) -> Unit = { navigation.navigate(Export(it)) { launchSingleTop = true } }
     NavHost(
         navController = navigation,
@@ -75,6 +78,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
                 onOpen = { navigation.navigate(Transcript(it)) { launchSingleTop = true } },
                 onOpenFound = { id, lineId, query -> navigation.navigate(Transcript(id, lineId, query)) { launchSingleTop = true } },
                 onExport = openExport,
+                onTrash = openTrash,
                 onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
             )
         }
@@ -86,6 +90,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
         }
         composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
         val back: () -> Unit = { navigation.popBackStack() }
+        composable<Trash> { TrashRoute(onClose = back) }
         composable<Settings> {
             SettingsRoute(onClose = close, onOpen = { place ->
                 val route: Any = when (place) {
@@ -100,7 +105,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
         }
         composable<Models> { ModelsRoute(onClose = back) }
         composable<Words> { DictionaryRoute(onClose = back) }
-        composable<Storage> { StorageRoute(onClose = back, onOpenModels = openModels) }
+        composable<Storage> { StorageRoute(onClose = back, onOpenModels = openModels, onOpenTrash = openTrash) }
         composable<Licenses> { LicensesRoute(onClose = back) }
         composable<Diagnostics> { DiagnosticsRoute(onClose = back, onBenchmark = { navigation.navigate(Speed) { launchSingleTop = true } }) }
         composable<Speed> { BenchmarkRoute(onClose = back) }
@@ -112,6 +117,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
             if (navigation.currentDestination?.hasRoute<Record>() != true) return@RecordingOutcomeHost
             if (savedId == null) close() else navigation.navigate(Transcript(savedId)) { popUpTo(Home) }
         },
+        onOpenTrash = openTrash,
     )
     ModelGuideHost(onOpenModels = openModels)
     RecoveryNoticeHost()

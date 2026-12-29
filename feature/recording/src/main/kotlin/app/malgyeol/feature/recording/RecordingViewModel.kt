@@ -7,6 +7,7 @@ import app.malgyeol.core.audio.device.MicrophoneCatalog
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.Trash
 import app.malgyeol.core.database.model.Marker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -25,6 +26,7 @@ class RecordingViewModel @Inject constructor(
     internal val requests: RecordingRequests,
     repository: RecordingRepository,
     catalog: MicrophoneCatalog,
+    trash: Trash,
 ) : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
     val markers: StateFlow<List<Marker>> = recorder.state
@@ -35,6 +37,9 @@ class RecordingViewModel @Inject constructor(
         .whileVisible(emptyList())
 
     val microphones: StateFlow<List<Microphone>> = catalog.microphones.whileVisible(emptyList())
+
+    /** 휴지통을 비우면 공간이 생긴다. */
+    val hasTrash: StateFlow<Boolean> = trash.observeCount().map { it > 0 }.whileVisible(false)
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.whileVisible(initial: T) =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)

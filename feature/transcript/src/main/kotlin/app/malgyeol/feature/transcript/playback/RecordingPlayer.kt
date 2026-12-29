@@ -148,11 +148,6 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
         controller?.setPlaybackSpeed(speed)
     }
 
-    /** 녹음이 지워졌을 때. */
-    fun stopIfLoaded() {
-        if (isLoaded) controller?.run { stop(); clearMediaItems() }
-    }
-
     fun release() {
         controller?.removeListener(listener)
         MediaController.releaseFuture(connection)

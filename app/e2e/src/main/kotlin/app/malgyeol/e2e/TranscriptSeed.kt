@@ -95,14 +95,19 @@ fun MalgyeolRobot.seedRecording(
     then: List<String> = emptyList(),
     changes: List<Reworded> = emptyList(),
 ) {
+    val recording = seedAudio(RECORDING, title, seconds)
+    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines, version, changes = changes) + then)
+}
+
+/** [seconds] 초짜리 무음을 녹음 [id] 의 자리에 두고, 그 녹음의 행을 넣는 SQL 을 돌려준다. */
+fun MalgyeolRobot.seedAudio(id: String, title: String, seconds: Int): String {
     val bytes = seconds * 1000 * SAMPLES_PER_MILLI * 2
-    val audio = "files/recordings/$RECORDING/audio.wav"
+    val audio = "files/recordings/$id/audio.wav"
     writeAppFile(audio, wavHeader(bytes))
     // 늘어난 자리는 0, 곧 무음이다.
     shell("run-as $packageName truncate -s ${WAV_HEADER_BYTES + bytes} $audio")
-    val recording = "INSERT INTO recordings VALUES ('$RECORDING', ${title.quoted()}, 1766970000000, ${seconds * 1000}, " +
-        "${WAV_HEADER_BYTES + bytes}, 'SAVED', NULL, 0, 0, NULL, 16000, 1, NULL, NULL)"
-    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines, version, changes = changes) + then)
+    return "INSERT INTO recordings (id, title, created_at, duration_ms, size_bytes, state, is_recovered, is_favorite, sample_rate, channels) " +
+        "VALUES ('$id', ${title.quoted()}, 1766970000000, ${seconds * 1000}, ${WAV_HEADER_BYTES + bytes}, 'SAVED', 0, 0, 16000, 1)"
 }
 
 private fun wavHeader(dataBytes: Int): ByteArray =
@@ -113,9 +118,10 @@ private fun wavHeader(dataBytes: Int): ByteArray =
         .array()
 
 /** 지금 앱의 DB 버전. */
-const val LATEST = 4
+const val LATEST = 5
 
 private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
-private const val RECORDING = "seeded"
+/** [seedRecording] 이 심는 녹음의 id. */
+const val RECORDING = "seeded"
 private const val SAMPLES_PER_MILLI = 16
 private const val WAV_HEADER_BYTES = 44

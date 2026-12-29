@@ -178,11 +178,6 @@ class TranscriptViewModel @AssistedInject constructor(
     /** 화자를 나누면 고친 것이 지워진다고 알리고 답을 기다린다. */
     val isSeparatingAsked = MutableStateFlow(false)
 
-    init {
-        // 화면이 뒤에 있어도 지워진 녹음의 재생은 멈춘다.
-        viewModelScope.launch { repository.observeDetail(recordingId).first { it == null }; player.stopIfLoaded() }
-    }
-
     fun transcribe(choice: StartChoice) = processing.start(recordingId, choice)
 
     /** 글만 있는 녹음의 화자를 나눈다. 지워질 것이 있으면 먼저 묻는다. */

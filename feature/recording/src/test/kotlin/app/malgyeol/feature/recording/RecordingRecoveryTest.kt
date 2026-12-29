@@ -7,8 +7,10 @@ import app.malgyeol.core.audio.wav.WavReader
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.ClockReading
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.Trash
 import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.Recording
@@ -69,6 +71,22 @@ class RecordingRecoveryTest {
 
     private suspend fun all(): Map<String, Recording> =
         alive.observe(RecordingQuery()).first().associateBy { it.id }
+
+    @Test
+    fun `끝맺지 못한 녹음이 휴지통에 있으면 그대로 두고 꺼낸 뒤에 되살린다`() = runTest {
+        val trash = Trash(database, alive, files, { ClockReading(1, 0, null) }, {}, Dispatchers.IO)
+        beginRow(dead, "a")
+        leaveAudio("a", 12_340)
+        trash.put("a")
+
+        recovery.run()
+        assertThat(all()).isEmpty()
+        assertThat(recovery.report.value).isNull()
+
+        trash.restore("a")
+        recovery.run()
+        assertThat(all().getValue("a").durationMillis).isEqualTo(12_340)
+    }
 
     @Test
     fun `행과 파일이 모두 있으면 제목을 지키고 길이를 채운다`() = runTest {

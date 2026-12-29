@@ -73,7 +73,7 @@ internal interface TranscriptDao {
         return FoundInDatabase(lines, if (lines.isEmpty()) emptyList() else allSpeakers())
     }
 
-    /** 모든 녹음의 화자. 녹음마다 id 순서다. 둘로 나눠 보이지 않는 발화는 세지 않는다. */
+    /** 휴지통에 없는 모든 녹음의 화자. 녹음마다 id 순서다. 둘로 나눠 보이지 않는 발화는 세지 않는다. */
     @Query(
         """
         SELECT run.recording_id, speaker.*, EXISTS (
@@ -84,6 +84,7 @@ internal interface TranscriptDao {
                 AND NOT EXISTS (SELECT 1 FROM utterances AS part WHERE part.split_from = said.id)
         ) AS is_used
         FROM speakers AS speaker JOIN processing_runs AS run ON run.id = speaker.run_id
+            JOIN recordings AS kept ON kept.id = run.recording_id AND kept.trashed_at IS NULL
         ORDER BY speaker.id
         """,
     )
@@ -92,7 +93,7 @@ internal interface TranscriptDao {
     // ---- 위의 묶음 안에서만 쓰는 조각 ----
 
     /**
-     * 띄어쓰기를 뺀 글에 [query] 가 든 줄. 녹음마다 앞에서 [limit] 개까지, [expanded] 에 든 녹음은 모두.
+     * 휴지통에 없는 녹음에서, 띄어쓰기를 뺀 글에 [query] 가 든 줄. 녹음마다 앞에서 [limit] 개까지, [expanded] 에 든 녹음은 모두.
      *
      * 화면의 줄과 같은 것을 본다. 둘로 나눈 발화는 빼고, 화자를 나누기 전이면 구간을 본다.
      * 고친 글은 빈칸 하나로만 띄어 저장하므로(`tidy`) 다른 공백은 보지 않아도 된다.
@@ -105,6 +106,7 @@ internal interface TranscriptDao {
             SELECT run.recording_id, said.id AS line_id, said.start_ms, COALESCE(said.edited_text, said.original_text) AS text,
                 1 AS is_attributed
             FROM utterances AS said JOIN processing_runs AS run ON run.id = said.run_id
+                JOIN recordings AS kept ON kept.id = run.recording_id AND kept.trashed_at IS NULL
             WHERE instr(lower(replace(COALESCE(said.edited_text, said.original_text), ' ', '')), :query) > 0
                 AND NOT EXISTS (SELECT 1 FROM utterances AS part WHERE part.split_from = said.id)
             UNION ALL
@@ -113,6 +115,7 @@ internal interface TranscriptDao {
                     piece.begin_sample / 16
                 ), piece.text, 0
             FROM processing_runs AS run JOIN transcript_pieces AS piece ON piece.run_id = run.id
+                JOIN recordings AS kept ON kept.id = run.recording_id AND kept.trashed_at IS NULL
             WHERE NOT EXISTS (SELECT 1 FROM utterances WHERE utterances.run_id = run.id)
                 AND instr(lower(replace(piece.text, ' ', '')), :query) > 0
         ), numbered AS (

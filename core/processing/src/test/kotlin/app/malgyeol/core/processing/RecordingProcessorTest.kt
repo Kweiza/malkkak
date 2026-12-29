@@ -7,11 +7,13 @@ import app.malgyeol.core.audio.PcmFormat
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.ClockReading
 import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.TranscriptRepository
+import app.malgyeol.core.database.Trash
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
@@ -529,6 +531,27 @@ class RecordingProcessorTest {
         withTimeout(20_000) { process.join() }
         assertThat(status("a")).isEqualTo(ProcessingStatus.None)
         assertThat(files.directory("a").exists()).isFalse()
+    }
+
+    @Test
+    fun `처리하는 도중에 휴지통에 넣으면 멈추고, 되살려 이으면 저장한 자리부터 간다`() = runBlocking<Unit> {
+        val trash = Trash(database, recordings, files, { ClockReading(boot = 1, elapsedMillis = 0, networkMillis = null) }, {}, Dispatchers.IO)
+        enqueue("a")
+        transcriber.hangAfter = 2
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        withTimeout(20_000) { transcriber.hung.await() }
+        trash.put("a")
+        withTimeout(20_000) { process.join() }
+        processing.resume("a", now = 1)
+        processor().drain()
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
+
+        transcriber.reset()
+        trash.restore("a")
+        processing.resume("a", now = 2)
+        processor().drain()
+        assertThat(log[2]).isEqualTo("전사 열기 32000")
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
     }
 
     // ---- 가짜 엔진. 1초를 한 조각으로 내고, 시킨 자리에서 멈추거나 실패한다 ----

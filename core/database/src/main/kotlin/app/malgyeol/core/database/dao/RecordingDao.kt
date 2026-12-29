@@ -27,7 +27,8 @@ internal interface RecordingDao {
     @Query(
         """
         SELECT * FROM recordings
-        WHERE (:folderId IS NULL OR folder_id = :folderId)
+        WHERE trashed_at IS NULL
+          AND (:folderId IS NULL OR folder_id = :folderId)
           AND (:favoritesOnly = 0 OR is_favorite = 1)
         ORDER BY
           CASE WHEN :oldestFirst = 1 THEN created_at END ASC,
@@ -37,13 +38,18 @@ internal interface RecordingDao {
     )
     fun observe(folderId: Long?, favoritesOnly: Boolean, oldestFirst: Boolean): Flow<List<RecordingEntity>>
 
-    @Query("SELECT * FROM recordings WHERE id = :id")
+    @Query("SELECT * FROM recordings WHERE id = :id AND trashed_at IS NULL")
     fun observeOne(id: String): Flow<RecordingEntity?>
 
+    /** 휴지통에 있는 것과 지우는 중인 것까지 모두. */
     @Query("SELECT id FROM recordings")
     suspend fun ids(): List<String>
 
-    @Query("SELECT * FROM recordings WHERE state = :state AND capture_session IS NOT :session")
+    /** 휴지통에 있는 것과 지우는 중인 것. */
+    @Query("SELECT id FROM recordings WHERE trashed_at IS NOT NULL")
+    fun observeRemoved(): Flow<List<String>>
+
+    @Query("SELECT * FROM recordings WHERE state = :state AND capture_session IS NOT :session AND trashed_at IS NULL")
     suspend fun leftBy(state: RecordingState, session: String): List<RecordingEntity>
 
     @Query(
@@ -51,7 +57,7 @@ internal interface RecordingDao {
         UPDATE recordings
         SET state = 'SAVED', duration_ms = :durationMillis, size_bytes = :sizeBytes,
             is_recovered = :isRecovered, capture_session = NULL
-        WHERE id = :id
+        WHERE id = :id AND state = 'RECORDING'
         """,
     )
     suspend fun markSaved(id: String, durationMillis: Long, sizeBytes: Long, isRecovered: Boolean)
@@ -67,6 +73,13 @@ internal interface RecordingDao {
 
     @Query("UPDATE recordings SET folder_id = :folderId WHERE id = :id")
     suspend fun setFolder(id: String, folderId: Long?)
+
+    /** 완전히 지우기로 적는다. 되살릴 수 없고 휴지통에도 보이지 않는다. 이미 적혀 있으면 쓰지 않는다. */
+    @Query("UPDATE recordings SET state = 'DELETED', trashed_at = COALESCE(trashed_at, 0) WHERE id = :id AND state != 'DELETED'")
+    suspend fun condemn(id: String)
+
+    @Query("SELECT id FROM recordings WHERE state = 'DELETED'")
+    suspend fun condemned(): List<String>
 
     @Query("DELETE FROM recordings WHERE id = :id")
     suspend fun delete(id: String)
@@ -107,7 +120,7 @@ internal interface FolderDao {
     @Query(
         """
         SELECT folders.id, folders.name, COUNT(recordings.id) AS recording_count
-        FROM folders LEFT JOIN recordings ON recordings.folder_id = folders.id
+        FROM folders LEFT JOIN recordings ON recordings.folder_id = folders.id AND recordings.trashed_at IS NULL
         GROUP BY folders.id
         ORDER BY folders.name COLLATE NOCASE
         """,

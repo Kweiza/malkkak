@@ -58,12 +58,18 @@ internal interface ProcessingDao {
     )
     suspend fun next(): ProcessingRunEntity?
 
+    // 휴지통에 든 녹음은 줄에 세우지 않는다. 넣을 때 하던 것을 멈췄으니([cancel]) 새로 세우는 세 길만 막으면 된다.
+
     /** 앞서 만든 결과까지 지우고 처음부터 다시 줄을 세운다. */
     @Transaction
     suspend fun replaceRuns(recordingId: String, runs: List<ProcessingRunEntity>) {
+        if (!isKept(recordingId)) return
         deleteRuns(recordingId)
         runs.forEach { insertRun(it) }
     }
+
+    @Query("SELECT EXISTS (SELECT 1 FROM recordings WHERE id = :recordingId AND trashed_at IS NULL)")
+    suspend fun isKept(recordingId: String): Boolean
 
     @Query("DELETE FROM processing_runs WHERE recording_id = :recordingId")
     suspend fun deleteRuns(recordingId: String)
@@ -88,6 +94,7 @@ internal interface ProcessingDao {
         UPDATE processing_runs
         SET state = 'QUEUED', pause_reason = NULL, error_code = NULL, error_detail = NULL, idle_starts = 0, updated_at = :now
         WHERE recording_id = :recordingId AND state IN ('PAUSED', 'FAILED', 'CANCELLED')
+            AND EXISTS (SELECT 1 FROM recordings WHERE id = :recordingId AND trashed_at IS NULL)
         """,
     )
     suspend fun requeue(recordingId: String, now: Long)
@@ -98,6 +105,7 @@ internal interface ProcessingDao {
         UPDATE processing_runs
         SET state = 'QUEUED', pause_reason = NULL, error_code = NULL, error_detail = NULL, idle_starts = 0, updated_at = :now
         WHERE recording_id = :recordingId AND stage = 'DIARIZE' AND state IN ('SKIPPED', 'PAUSED', 'FAILED', 'CANCELLED')
+            AND EXISTS (SELECT 1 FROM recordings WHERE id = :recordingId AND trashed_at IS NULL)
         """,
     )
     suspend fun requeueDiarization(recordingId: String, now: Long)

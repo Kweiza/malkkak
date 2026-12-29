@@ -14,6 +14,7 @@ import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.TranscriptRepository
+import app.malgyeol.core.database.Trash
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
@@ -80,6 +81,7 @@ class HomeViewModel @Inject constructor(
     val editor: RecordingEditor,
     val recorder: Recorder,
     val importer: Importer,
+    trash: Trash,
     processing: ProcessingRepository,
     transcripts: TranscriptRepository,
     models: VerifiedModels,
@@ -115,6 +117,14 @@ class HomeViewModel @Inject constructor(
     ) { query, (recordings, findings), folders, (statuses, speakerCounts), model ->
         HomeUiState(recordings, findings, folders, query.toFilter(), query.sort, statuses, speakerCounts, hasModel = model != null)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    val hasTrash: StateFlow<Boolean> =
+        trash.observeCount().map { it > 0 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    init {
+        // 가져온 뒤에 삭제한 것은 가져온 결과에서도 치운다.
+        viewModelScope.launch { repository.observeRemoved().collect { it.forEach(importer.queue::cancel) } }
+    }
 
     fun search(text: String) {
         savedState[KEY_SEARCH] = text

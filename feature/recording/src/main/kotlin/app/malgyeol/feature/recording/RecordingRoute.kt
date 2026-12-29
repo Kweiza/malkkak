@@ -89,7 +89,8 @@ fun RecordingRoute(onClose: () -> Unit, viewModel: RecordingViewModel = hiltView
     val meter by recorder.meter.collectAsStateWithLifecycle()
     val markers by viewModel.markers.collectAsStateWithLifecycle()
     val microphones by viewModel.microphones.collectAsStateWithLifecycle()
-    RecordingScreen(state as? RecorderState.Active, meter, markers, microphones, recorder, onClose)
+    val hasTrash by viewModel.hasTrash.collectAsStateWithLifecycle()
+    RecordingScreen(state as? RecorderState.Active, meter, markers, microphones, hasTrash, recorder, onClose)
 }
 
 private fun Context.canRecord() =

@@ -2,6 +2,7 @@ package app.malgyeol
 
 import android.app.Application
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.database.Trash
 import app.malgyeol.core.importer.ImportQueue
 import app.malgyeol.feature.export.TemporaryExports
 import app.malgyeol.feature.recording.RecordingRecovery
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 @HiltAndroidApp
 class MalgyeolApplication : Application() {
     @Inject lateinit var recovery: Lazy<RecordingRecovery>
+    @Inject lateinit var trash: Lazy<Trash>
     @Inject lateinit var imports: Lazy<ImportQueue>
     @Inject lateinit var exports: Lazy<TemporaryExports>
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
@@ -22,7 +24,11 @@ class MalgyeolApplication : Application() {
         super.onCreate()
         // 추론 프로세스에서도 이 클래스가 뜬다. 녹음 파일과 DB 는 본체만 만진다.
         if (getProcessName() != packageName) return
-        scope.launch { recovery.get().run() }
+        scope.launch {
+            // 지우다 만 것과 끝맺지 못한 녹음을 먼저 정리한 뒤에 날짜를 본다.
+            recovery.get().run()
+            trash.get().deleteExpired()
+        }
         scope.launch { imports.get().clearLeftovers() }
         scope.launch { exports.get().clearOld() }
     }

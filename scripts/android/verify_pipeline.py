@@ -41,6 +41,8 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -62,6 +64,7 @@ PRESET_OFFLINE = 0
 SPEAKERS = 8
 TIME_LIMIT_KEY = "media_processing_fgs_timeout_duration"
 DONE = "__done__"
+ANIMATION = "animator_duration_scale"
 TRANSFER = "/data/local/tmp/malgyeol_transfer"
 
 
@@ -133,8 +136,20 @@ class Device:
     def tap(self, text: str, timeout: float = 90) -> None:
         """글이 [text] 를 품은 것을 찾아 누른다."""
         self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
-        # 화면이 계속 움직이면 화면을 읽지 못한다.
-        self.shell("settings put global animator_duration_scale 0")
+        with self.without_animation():
+            self.tap_when_seen(text, timeout)
+
+    @contextmanager
+    def without_animation(self) -> Iterator[None]:
+        """화면이 계속 움직이면 화면을 읽지 못한다. 읽는 동안만 멈추고 기기에 있던 값으로 되돌린다."""
+        before = self.shell(f"settings get global {ANIMATION}")
+        self.shell(f"settings put global {ANIMATION} 0")
+        try:
+            yield
+        finally:
+            self.shell(f"settings delete global {ANIMATION}" if before == "null" else f"settings put global {ANIMATION} {before}")
+
+    def tap_when_seen(self, text: str, timeout: float) -> None:
         deadline = time.time() + timeout
         seen: list[str] = []
         while time.time() < deadline:

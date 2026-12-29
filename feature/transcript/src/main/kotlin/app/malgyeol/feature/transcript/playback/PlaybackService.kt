@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -12,6 +13,7 @@ import androidx.media3.session.MediaSessionService
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.RecordingRepository
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
@@ -20,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -31,6 +35,7 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class PlaybackService : MediaSessionService() {
     @Inject lateinit var files: RecordingFiles
+    @Inject lateinit var recordings: RecordingRepository
     @Inject lateinit var recorder: Recorder
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -50,6 +55,25 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player).setCallback(FileResolver()).build()
         // 재생 소리가 녹음에 섞이지 않게 한다.
         scope.launch { recorder.state.collect { if (it.isBusy) player.pause() } }
+        stopWhenDeleted(player)
+    }
+
+    /** 어느 화면에서 지웠든, 화면이 없어도 지운 녹음의 소리는 멈춘다. */
+    private fun stopWhenDeleted(player: Player) {
+        val loaded = MutableStateFlow<String?>(null)
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                loaded.value = mediaItem?.mediaId
+            }
+        })
+        scope.launch {
+            loaded.collectLatest { id ->
+                if (id == null) return@collectLatest
+                recordings.awaitRemoved(id)
+                player.stop()
+                player.clearMediaItems()
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session

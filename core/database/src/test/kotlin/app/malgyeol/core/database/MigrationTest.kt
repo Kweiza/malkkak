@@ -61,6 +61,9 @@ class MigrationTest {
         return Tables(columns, select(columns))
     }
 
+    private suspend fun SQLiteConnection.everyTable(): List<String> = rows("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .map { it[0]!! }.filterNot { it.startsWith("sqlite_") || it.startsWith("room_") || it == "android_metadata" }
+
     private suspend fun SQLiteConnection.select(columns: Map<String, String>): Map<String, List<List<String?>>> =
         columns.mapValues { (table, names) -> rows("SELECT $names FROM `$table`") }
 
@@ -127,7 +130,7 @@ class MigrationTest {
     /** 버전 1 과 같은 녹음에, 고쳐 쓴 글과 나눈 줄과 사람이 만든 화자를 더했다. */
     private val version2 = version1.take(8) + listOf(
         "INSERT INTO transcript_pieces VALUES (1, 2, 32000, 48000, '', 1)",
-        "INSERT INTO speakers VALUES (1, 2, 0, '박준성', NULL), (2, 2, 3, NULL, NULL), (4, 2, NULL, NULL, NULL)",
+        "INSERT INTO speakers VALUES (1, 2, 0, '김 부장', NULL), (2, 2, 3, NULL, NULL), (4, 2, NULL, NULL, NULL)",
         "INSERT INTO word_speakers VALUES (1, 0, 1, 0.9, 0, 0, NULL), (1, 1, 2, 0.4, 1, 1, 1), (1, 2, 1, 0.9, 0, 0, NULL)",
         "INSERT INTO utterances ($UTTERANCE_2) VALUES (1, 1, 0, 2, NULL, 0, 900, 1, NULL, 0, NULL, NULL), (2, 1, NULL, NULL, 1, 1000, 2000, NULL, '적어 넣음', 0, NULL, NULL), (3, 1, NULL, NULL, 2, 2000, 3000, NULL, NULL, 0, NULL, NULL)",
         "INSERT INTO utterances ($UTTERANCE_2) VALUES (4, 1, 0, 1, NULL, 0, 700, 1, NULL, 0, NULL, 1), (5, 1, 2, 2, NULL, 800, 900, 1, '삼', 1, 4, 1)",
@@ -143,8 +146,7 @@ class MigrationTest {
         lateinit var before: Tables
         create(file, version = 2) { connection ->
             for (it in version2) connection.execSQL(it)
-            val all = connection.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { it[0]!! }
-            before = connection.tables(all.filterNot { it.startsWith("sqlite_") || it.startsWith("room_") || it == "android_metadata" })
+            before = connection.tables(connection.everyTable())
         }
 
         val database = open(file)
@@ -165,7 +167,7 @@ class MigrationTest {
 
     /** 버전 3 은 버전 2 에 발화의 원문이 붙은 것이다. */
     private val version3 = version2 + listOf(
-        "UPDATE utterances SET original_text = '하나 둘 셋' WHERE id = 1",
+        "UPDATE utterances SET original_text = CASE id WHEN 1 THEN '하나 둘 셋' WHEN 2 THEN '시각 모름' WHEN 4 THEN '하나 둘' WHEN 5 THEN '셋' ELSE '' END",
         "INSERT INTO dictionary_terms VALUES (2, '$DECOMPOSED', 1), (3, '하나뿐', NULL)",
         "INSERT INTO dictionary_aliases VALUES (2, '말껼'), (2, '$DECOMPOSED 앱'), (2, '말결 앱')",
     )
@@ -197,9 +199,42 @@ class MigrationTest {
         assertKept(file, before)
     }
 
+    /** 버전 4 는 버전 3 에 시작할 때의 단어장과 바꿔 적은 자리가 붙은 것이다. */
+    private val version4 = version3 + listOf(
+        "INSERT INTO recordings VALUES ('b', '전사 전', 6, 1000, 50, 'SAVED', NULL, 1, 0, NULL, 16000, 1, NULL, 'import=m4a'), " +
+            "('c', '녹음하다 죽음', 7, 0, 0, 'RECORDING', '죽은 실행', 0, 0, 1, 48000, 1, NULL, NULL)",
+        "INSERT INTO run_words VALUES (1, '셋')",
+        "INSERT INTO word_changes VALUES (1, 0, 0, 5, 6, 2, 2, '셋', '세', 1.5)",
+    )
+
+    @Test
+    fun `버전 4 의 모든 표가 그대로이고 휴지통은 비어 있다`() = runTest {
+        val file = File(folder.root, "old.db")
+        lateinit var before: Tables
+        create(file, version = 4) { connection ->
+            for (it in version4) connection.execSQL(it)
+            before = connection.tables(connection.everyTable())
+        }
+        assertThat(before.rows.filterValues { it.isEmpty() }.keys).containsExactly("engine_states", "speaker_edits")
+
+        val database = open(file)
+        val files = RecordingFiles(folder.root)
+        val recordings = RecordingRepository(database, ProcessSession("시험"), files, Dispatchers.IO)
+        val trash = Trash(database, recordings, files, { ClockReading(boot = 9, elapsedMillis = 1L shl 40, networkMillis = 1L shl 41) }, {}, Dispatchers.IO)
+        // 올라오자마자 날짜가 지난 것을 찾아도 지울 것이 없다.
+        trash.deleteExpired()
+        assertThat(recordings.observe(RecordingQuery()).first().map { it.id }).containsExactly("c", "b", "a").inOrder()
+        assertThat(recordings.unfinished().map { it.id }).containsExactly("c")
+        assertThat(trash.observe().first()).isEmpty()
+        assertThat(TranscriptRepository(database).observe("a").first().lines).hasSize(4)
+        database.close()
+
+        assertKept(file, before)
+    }
+
     @Test
     fun `올라온 DB 와 새로 만든 DB 의 표가 같다`() = runTest {
-        val olds = listOf(1, 2, 3).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
+        val olds = listOf(1, 2, 3, 4).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
         val shapes = (olds + File(folder.root, "new.db")).map { file ->
             open(file).run { transcripts().pieces("a"); close() }
             sql(file) { connection ->

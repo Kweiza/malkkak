@@ -21,6 +21,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -43,7 +44,7 @@ class RecordingRepository @Inject constructor(
         oldestFirst = query.sort == RecordingSort.OLDEST,
     ).map { rows -> rows.map(RecordingEntity::toModel) }
 
-    /** 지워지면 null 이 나온다. */
+    /** 지워지거나 휴지통에 들어가면 null 이 나온다. */
     fun observeDetail(id: String): Flow<RecordingDetail?> = combine(
         recordings.observeOne(id),
         recordings.observeMarkers(id),
@@ -57,6 +58,14 @@ class RecordingRepository @Inject constructor(
             )
         }
     }
+
+    /** 지워지거나 휴지통에 들어갈 때까지 기다린다. 그 녹음으로 하던 일은 이때 멈춘다. */
+    suspend fun awaitRemoved(id: String) {
+        recordings.observeOne(id).first { it == null }
+    }
+
+    /** 휴지통에 들어 있거나 완전히 지우는 중인 녹음의 id. */
+    fun observeRemoved(): Flow<Set<String>> = recordings.observeRemoved().map(List<String>::toSet)
 
     fun observeFolders(): Flow<List<Folder>> =
         folders.observe().map { rows -> rows.map { Folder(it.id, it.name, it.recordingCount) } }
@@ -83,6 +92,7 @@ class RecordingRepository @Inject constructor(
     suspend fun unfinished(): List<Recording> =
         recordings.leftBy(RecordingState.RECORDING, session.id).map(RecordingEntity::toModel)
 
+    /** 휴지통에 있는 것까지. */
     suspend fun knownIds(): Set<String> = recordings.ids().toSet()
 
     suspend fun hasMarkers(id: String): Boolean = recordings.markerCount(id) > 0
@@ -95,19 +105,16 @@ class RecordingRepository @Inject constructor(
 
     suspend fun moveToFolder(id: String, folderId: Long?) = recordings.setFolder(id, folderId)
 
-    /** 녹음 파일과 딸린 기록을 모두 지운다. */
+    /** 녹음 파일과 딸린 기록을 모두 지운다. 되살릴 수 없다. 사용자가 지운 녹음은 [Trash] 에 먼저 넣는다. */
     suspend fun delete(id: String) = withContext(io) {
-        files.markDeleted(id)
-        removeDeleted(id)
+        recordings.condemn(id)
+        // 치우지 못한 파일이 있으면 행을 남겨 다음에 다시 한다. 행만 지우면 남은 파일이 새 녹음으로 되살아난다.
+        // 행은 맨 나중이다. 저장공간이 꽉 찼을 때는 파일이 비운 자리가 있어야 DB 에 적을 수 있다.
+        if (files.markDeleted(id) && files.purge(id)) recordings.delete(id)
     }
 
-    /** 지우다 만 녹음을 마저 지운다. 앱을 켤 때 한 번 부른다. */
-    suspend fun purgeDeleted() = withContext(io) { files.deletedIds().forEach { removeDeleted(it) } }
-
-    private suspend fun removeDeleted(id: String) {
-        recordings.delete(id)
-        files.purge(id)
-    }
+    /** 완전히 지우기로 한 녹음을 모두 지운다. 지우기로 한 것은 DB 에 먼저 적혀 있으므로, 어디서 죽든 다시 부르면 이어서 한다. */
+    suspend fun finishDeleting() = withContext(io) { (recordings.condemned() + files.deletedIds()).forEach { delete(it) } }
 
     suspend fun deleteMarker(id: Long) = recordings.deleteMarker(id)
 
@@ -141,7 +148,7 @@ private fun NewRecording.toEntity(captureSession: String) = RecordingEntity(
     channels = channels,
 )
 
-private fun RecordingEntity.toModel() = Recording(
+internal fun RecordingEntity.toModel() = Recording(
     id = id,
     title = title,
     createdAt = createdAt,

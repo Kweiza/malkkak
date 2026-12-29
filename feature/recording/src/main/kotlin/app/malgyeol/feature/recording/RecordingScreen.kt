@@ -77,6 +77,7 @@ internal fun RecordingScreen(
     meter: CaptureMeter,
     markers: List<Marker>,
     microphones: List<Microphone>,
+    hasTrash: Boolean,
     recorder: Recorder,
     onClose: () -> Unit,
 ) {
@@ -104,7 +105,7 @@ internal fun RecordingScreen(
                 Status(active)
                 Clock(meter.elapsedMillis)
                 LiveWaveform(meter, markers, active.isRunning, Modifier.padding(vertical = gap).fillMaxWidth().height(waveformHeight))
-                InputLine(active, meter) { isPickingMicrophone = true }
+                InputLine(active, meter, hasTrash) { isPickingMicrophone = true }
             }
             val memo: @Composable ColumnScope.() -> Unit = {
                 FilledTonalButton(

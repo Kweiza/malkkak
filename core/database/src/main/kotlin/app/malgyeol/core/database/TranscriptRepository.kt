@@ -52,7 +52,7 @@ class TranscriptRepository @Inject constructor(private val database: MalgyeolDat
         observe(EDIT_TABLES) { database.edits().history(recordingId).toEdits() }
 
     /**
-     * 모든 녹음의 지금 보이는 글에서 [query] 가 나오는 줄. 찾은 녹음만 들어 있다.
+     * 휴지통에 없는 모든 녹음의 지금 보이는 글에서 [query] 가 나오는 줄. 찾은 녹음만 들어 있다.
      *
      * 띄어쓰기를 가리지 않고 말 가운데도 찾는다(`findText` 와 같다). 색인을 두지 않고 훑는다. 한 시간 녹음 200개에서
      * 넉넉히 빠르고, 글을 고칠 때마다 맞춰 둘 것도 없다. 잰 값은 ARCHITECTURE.md 의 「찾기」에 있다.
@@ -62,7 +62,7 @@ class TranscriptRepository @Inject constructor(private val database: MalgyeolDat
     fun observeFound(query: String, expanded: Set<String> = emptySet()): Flow<Map<String, FoundLines>> {
         val wanted = query.filterNot(Char::isWhitespace).lowercaseAscii()
         if (wanted.isEmpty()) return flowOf(emptyMap())
-        return observe(RESULT_TABLES) { database.transcripts().found(wanted, FIRST_FOUND_LINES, expanded).toFoundLines() }
+        return observe(RESULT_TABLES + TRASH_TABLE) { database.transcripts().found(wanted, FIRST_FOUND_LINES, expanded).toFoundLines() }
     }
 
     /** 녹음마다 화자가 몇인지. [Transcript.speakers] 의 수와 같다. 화자를 나누지 않은 녹음은 없다. */
@@ -78,8 +78,11 @@ class TranscriptRepository @Inject constructor(private val database: MalgyeolDat
 
     private companion object {
         val RESULT_TABLES = arrayOf("transcript_pieces", "words", "word_changes", "word_speakers", "speakers", "utterances")
-        val SPEAKER_TABLES = arrayOf("speakers", "utterances")
+        val SPEAKER_TABLES = arrayOf("speakers", "utterances", TRASH_TABLE)
         val EDIT_TABLES = arrayOf("edits", "speakers", "utterances")
+
+        /** 여러 녹음을 함께 보는 것은 녹음이 휴지통에 드나들 때도 달라진다. */
+        const val TRASH_TABLE = "recordings"
     }
 }
 

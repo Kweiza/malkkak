@@ -185,6 +185,7 @@ class RecordingCoordinator @Inject constructor(
         opened.scope.launch { opened.engine.status.collect { status -> updateActive { it.copy(status = status) } } }
         opened.scope.launch { opened.engine.meter.collect { _meter.value = it } }
         opened.scope.launch { microphones.microphones.collect { followMicrophones(opened, it) } }
+        opened.scope.launch { repository.awaitRemoved(id); stop(StopReason.USER) } // 녹음하는 중에 지웠다.
         annotate { repository.setInput(id, microphone?.name, opened.source?.profile.toString()) }
     }
 

@@ -69,9 +69,11 @@
     <string name="storage_originals_delete">원본 지우기</string>
     <string name="storage_originals_ask_title">원본을 모두 지울까요?</string>
     <string name="storage_originals_ask_body">녹음과 글은 남아요. 다만 내보낼 때 받은 파일 그대로는 줄 수 없고, 바꿔 둔 WAV로만 내보낼 수 있어요. 되돌릴 수 없어요.</string>
+    <string name="storage_trash">휴지통</string>
+    <string name="storage_trash_body">%1$d개 · 삭제하고 %2$d일이 지나면 저절로 지워져요.</string>
     <string name="storage_texts">전사한 글</string>
     <string name="storage_texts_body">고친 기록과 자주 쓰는 단어까지예요.</string>
-    <string name="storage_recordings_note">녹음은 목록에서 하나씩 지울 수 있어요. 지우면 소리와 글이 함께 지워져요.</string>
+    <string name="storage_recordings_note">목록에서 삭제한 녹음은 휴지통으로 가요. 휴지통에서 완전히 지워야 공간이 비어요.</string>
     <string name="storage_section_other">앱이 쓰는 것</string>
     <string name="storage_models">모델</string>
     <string name="storage_models_body">모델 관리에서 설치하고 지워요.</string>

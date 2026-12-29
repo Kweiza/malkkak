@@ -510,6 +510,6 @@ private fun DetailActions(recording: Recording, folders: List<Folder>, editor: R
         onFavorite = { editor.setFavorite(recording.id, it) },
         onMove = { editor.moveToFolder(recording.id, it) },
         onExport = onExport,
-        onDelete = { editor.delete(recording.id) },
+        onDelete = { editor.moveToTrash(recording.id) },
     )
 }
