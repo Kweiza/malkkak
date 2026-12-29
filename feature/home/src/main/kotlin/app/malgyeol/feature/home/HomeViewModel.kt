@@ -55,6 +55,9 @@ data class HomeUiState(
     val hasModel: Boolean = true,
 ) {
     val isNarrowed: Boolean get() = filter != HomeFilter.All || searchText.isNotBlank()
+
+    /** 처음 연 것처럼 아무것도 없다. 고르거나 줄 세울 것이 없으니 그런 단추도 보이지 않는다. */
+    val isUntouched: Boolean get() = recordings?.isEmpty() == true && !isNarrowed && folders.isEmpty()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

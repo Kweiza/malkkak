@@ -1,18 +1,14 @@
 package app.malgyeol.feature.home
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,8 +22,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.Folder
+import app.malgyeol.core.ui.BottomSheet
 import app.malgyeol.core.ui.DestructiveDialog
+import app.malgyeol.core.ui.DialogText
 import app.malgyeol.core.ui.NameDialog
+import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.core.ui.R as UiR
 
@@ -37,7 +36,6 @@ private sealed interface FolderDialog {
     data class Delete(val folder: Folder) : FolderDialog
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FolderSheet(
     folders: List<Folder>,
@@ -48,43 +46,29 @@ internal fun FolderSheet(
 ) {
     var dialog by remember { mutableStateOf<FolderDialog?>(null) }
     val close = { dialog = null }
-    ModalBottomSheet(onDismiss) {
-        Column(Modifier.padding(bottom = 20.dp).verticalScroll(rememberScrollState())) {
+    BottomSheet(
+        stringResource(R.string.home_folder_manage),
+        onDismiss,
+        action = {
+            TextButton({ dialog = FolderDialog.Create }) {
+                Icon(painterResource(UiR.drawable.ic_folder_add), contentDescription = null, Modifier.size(20.dp))
+                Text(stringResource(UiR.string.ui_folder_new), Modifier.padding(start = 6.dp))
+            }
+        },
+    ) {
+        if (folders.isEmpty()) DialogText(stringResource(R.string.home_folder_empty))
+        folders.forEach { folder ->
             Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp),
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = SheetPadding, end = 12.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(stringResource(R.string.home_folder_manage), style = MaterialTheme.typography.titleMedium)
-                TextButton({ dialog = FolderDialog.Create }) {
-                    Icon(painterResource(UiR.drawable.ic_folder_add), contentDescription = null)
-                    Text(stringResource(UiR.string.ui_folder_new), Modifier.padding(start = 6.dp))
-                }
-            }
-            if (folders.isEmpty()) {
-                Text(
-                    stringResource(R.string.home_folder_empty),
-                    Modifier.padding(24.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                TitleAndDescription(
+                    folder.name,
+                    stringResource(R.string.home_folder_count, folder.recordingCount),
+                    Modifier.weight(1f),
                 )
-            }
-            folders.forEach { folder ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 24.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TitleAndDescription(
-                        folder.name,
-                        stringResource(R.string.home_folder_count, folder.recordingCount),
-                        Modifier.weight(1f),
-                    )
-                    IconButton({ dialog = FolderDialog.Rename(folder) }) {
-                        Icon(painterResource(UiR.drawable.ic_edit), stringResource(R.string.home_folder_rename))
-                    }
-                    IconButton({ dialog = FolderDialog.Delete(folder) }) {
-                        Icon(painterResource(UiR.drawable.ic_delete), stringResource(UiR.string.ui_delete))
-                    }
-                }
+                FolderButton(UiR.drawable.ic_edit, stringResource(R.string.home_folder_rename_named, folder.name)) { dialog = FolderDialog.Rename(folder) }
+                FolderButton(UiR.drawable.ic_delete, stringResource(R.string.home_folder_delete_named, folder.name)) { dialog = FolderDialog.Delete(folder) }
             }
         }
     }
@@ -114,5 +98,12 @@ internal fun FolderSheet(
             onDismiss = close,
         )
         null -> Unit
+    }
+}
+
+@Composable
+private fun FolderButton(@DrawableRes icon: Int, description: String, onClick: () -> Unit) {
+    IconButton(onClick) {
+        Icon(painterResource(icon), description, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

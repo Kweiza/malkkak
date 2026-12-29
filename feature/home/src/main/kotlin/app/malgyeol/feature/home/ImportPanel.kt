@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +31,8 @@ import app.malgyeol.core.importer.ImportQueue
 import app.malgyeol.core.importer.ImportStatus
 import app.malgyeol.core.importer.Shortfall
 import app.malgyeol.core.ui.Panel
+import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.ProgressLine
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.tabular
@@ -46,11 +47,11 @@ import app.malgyeol.core.ui.R as UiR
 internal fun ImportPanel(items: List<ImportItem>, queue: ImportQueue, onOpen: (recordingId: String) -> Unit) {
     if (items.isEmpty()) return
     Panel(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = PanelPadding, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.home_import_title),
                 Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (items.all(ImportItem::isSettled)) {
@@ -76,8 +77,8 @@ private fun ImportRow(item: ImportItem, onOpen: () -> Unit, onCancel: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            Modifier.weight(1f).padding(start = 20.dp, end = if (item.isSettled) 20.dp else 4.dp, top = 10.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.weight(1f).padding(start = PanelPadding, end = if (item.isSettled) PanelPadding else 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -85,11 +86,7 @@ private fun ImportRow(item: ImportItem, onOpen: () -> Unit, onCancel: () -> Unit
                 style = MaterialTheme.typography.bodyMedium.tabular,
                 color = MaterialTheme.colorScheme.run { if (status is ImportStatus.Failed) error else onSurfaceVariant },
             )
-            if (status is ImportStatus.Working) {
-                val bar = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                val fraction = status.fraction
-                if (fraction == null) LinearProgressIndicator(bar) else LinearProgressIndicator({ fraction }, bar)
-            }
+            if (status is ImportStatus.Working) ProgressLine(status.fraction, Modifier.padding(top = 6.dp, bottom = 2.dp))
         }
         if (!item.isSettled) {
             IconButton(onCancel) {

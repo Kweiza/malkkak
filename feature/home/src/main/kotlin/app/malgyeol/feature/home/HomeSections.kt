@@ -10,9 +10,10 @@ internal sealed interface HomeSection {
     data class Month(val month: YearMonth, val isThisYear: Boolean) : HomeSection
 }
 
-internal fun sectionOf(date: LocalDate, today: LocalDate): HomeSection = when (date) {
-    today -> HomeSection.Today
-    today.minusDays(1) -> HomeSection.Yesterday
+/** 가져온 파일의 시각은 녹음기의 시계를 따라 앞날일 수 있다. 「오늘」에 넣어 같은 달 묶음이 둘로 갈라지지 않게 한다. */
+internal fun sectionOf(date: LocalDate, today: LocalDate): HomeSection = when {
+    date >= today -> HomeSection.Today
+    date == today.minusDays(1) -> HomeSection.Yesterday
     else -> HomeSection.Month(YearMonth.from(date), date.year == today.year)
 }
 

@@ -1,16 +1,27 @@
 package app.malgyeol.core.ui
 
+import android.view.Gravity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,37 +30,108 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+
+/** 대화창과 시트 뒤를 어둡게 하는 정도. 둘이 같아야 한 층으로 보인다. */
+internal const val DIM = 0.45f
+
+/** 대화창의 단추 하나. */
+class DialogAction(val text: String, val isEnabled: Boolean = true, val isDestructive: Boolean = false, val onClick: () -> Unit)
+
+/**
+ * 대화창의 틀. 엄지가 닿게 화면 아래쪽에 띄우고, 단추는 폭을 나눠 가져 넓게 눌린다.
+ *
+ * @param confirm 오른쪽 단추. 고르는 것만으로 일이 끝나는 창이면 비운다.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    confirm: DialogAction?,
+    dismiss: DialogAction? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BasicAlertDialog(
+        onDismiss,
+        // 열리면 TalkBack 이 이름부터 읽는다. 이름표 없는 입력칸도 무엇을 적는 자리인지 안다.
+        Modifier.semantics { paneTitle = title },
+        DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            window?.setGravity(Gravity.BOTTOM)
+            window?.setDimAmount(DIM)
+        }
+        Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(Modifier.padding(top = SheetPadding, bottom = 12.dp)) {
+                Text(
+                    title,
+                    Modifier.padding(horizontal = SheetPadding).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 12.dp), content = content)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (action in listOfNotNull(dismiss, confirm)) DialogButton(action, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogButton(action: DialogAction, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    TextButton(
+        action.onClick,
+        modifier.heightIn(min = 48.dp),
+        enabled = action.isEnabled,
+        colors = ButtonDefaults.textButtonColors(contentColor = if (action.isDestructive) colors.error else colors.primary),
+    ) { Text(action.text, textAlign = TextAlign.Center) }
+}
+
+/** 대화창 안의 설명. */
+@Composable
+fun DialogText(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Text(text, Modifier.padding(horizontal = SheetPadding), color = color, style = MaterialTheme.typography.bodyLarge)
+}
+
+@Composable
+fun cancelAction(onDismiss: () -> Unit) = DialogAction(stringResource(R.string.ui_cancel), onClick = onDismiss)
 
 /** 알리기만 하고 「확인」으로 닫는다. */
 @Composable
 fun NoticeDialog(title: String, body: String, onClose: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(title) },
-        text = { Text(body) },
-        confirmButton = { TextButton(onClose) { Text(stringResource(R.string.ui_ok)) } },
-    )
+    AppDialog(title, onClose, DialogAction(stringResource(R.string.ui_ok), onClick = onClose)) { DialogText(body) }
 }
 
 /** 되돌릴 수 없는 일을 묻는다. */
 @Composable
 fun DestructiveDialog(title: String, body: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(body) },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(); onDismiss() },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text(action) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.ui_cancel)) } },
-    )
+    AppDialog(
+        title, onDismiss,
+        confirm = DialogAction(action, isDestructive = true) { onConfirm(); onDismiss() },
+        dismiss = cancelAction(onDismiss),
+    ) { DialogText(body) }
 }
 
 /** 이름 하나를 받는다. 빈 이름으로는 저장할 수 없다. */
@@ -61,24 +143,19 @@ fun NameDialog(title: String, initial: String, onSave: (String) -> Unit, onDismi
     val canSave = name.text.isNotBlank()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                singleLine = true,
-                isError = error != null,
-                supportingText = error?.let { { Text(it) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (canSave) onSave(name.text) }),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(name.text) }, enabled = canSave) { Text(stringResource(R.string.ui_save)) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.ui_cancel)) } },
-    )
+    AppDialog(
+        title, onDismiss,
+        confirm = DialogAction(stringResource(R.string.ui_save), canSave) { onSave(name.text) },
+        dismiss = cancelAction(onDismiss),
+    ) {
+        AppTextField(
+            name,
+            onValueChange = { name = it },
+            modifier = Modifier.padding(horizontal = SheetPadding).fillMaxWidth().focusRequester(focus),
+            singleLine = true,
+            error = error,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (canSave) onSave(name.text) }),
+        )
+    }
 }

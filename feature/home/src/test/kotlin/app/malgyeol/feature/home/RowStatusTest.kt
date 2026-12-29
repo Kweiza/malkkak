@@ -10,7 +10,7 @@ import org.junit.Test
 class RowStatusTest {
     @Test
     fun `모델이 없어도 이미 전사한 녹음은 전사됨이다`() {
-        assertThat(status(ProcessingStatus.Done, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_done))
+        assertThat(status(ProcessingStatus.Done, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_done, StatusTone.DONE))
         assertThat(status(null, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_model_missing))
         assertThat(status(null, hasModel = true)).isEqualTo(RowStatus(R.string.home_status_waiting))
     }
@@ -18,17 +18,17 @@ class RowStatusTest {
     @Test
     fun `진행률은 그 단계 안에서의 것이고 올림하지 않는다`() {
         assertThat(status(ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.999f)))
-            .isEqualTo(RowStatus(R.string.home_status_transcribing, 99))
+            .isEqualTo(RowStatus(R.string.home_status_transcribing, StatusTone.BUSY, 99))
         assertThat(status(ProcessingStatus.Running(RunStage.DIARIZE, 0f)))
-            .isEqualTo(RowStatus(R.string.home_status_diarizing, 0))
+            .isEqualTo(RowStatus(R.string.home_status_diarizing, StatusTone.BUSY, 0))
     }
 
     @Test
     fun `녹음 중이면 처리 상태보다 녹음이 먼저다`() {
         assertThat(rowStatus(recording(RecordingState.RECORDING), isActive = true, null, hasModel = true))
-            .isEqualTo(RowStatus(R.string.home_status_recording))
+            .isEqualTo(RowStatus(R.string.home_status_recording, StatusTone.RECORDING))
         assertThat(rowStatus(recording(RecordingState.RECORDING), isActive = false, null, hasModel = true))
-            .isEqualTo(RowStatus(R.string.home_status_unfinished))
+            .isEqualTo(RowStatus(R.string.home_status_unfinished, StatusTone.FAILED))
     }
 
     private fun status(processing: ProcessingStatus?, hasModel: Boolean = true) =
