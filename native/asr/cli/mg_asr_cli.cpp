@@ -34,6 +34,7 @@ constexpr const char * kUsage =
     "  --start-sample N             이 샘플부터 이어서 전사\n"
     "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
     "  --words 파일                 자주 쓰는 단어. 한 줄에 하나, 발음 별칭은 탭으로 나눠 뒤에 쓴다\n"
+    "  --rehear                     글이 3초 이상 비었는데 말소리가 있는 곳을 다시 듣는다\n"
     "  --npu <폴더>                 encoder 를 NPU 에서. part0_ctx.onnx ... 이 있는 폴더. Android 만\n"
     "  --npu-lib <폴더>             libmalgyeol_npu.so 와 그것이 쓰는 라이브러리가 있는 폴더\n"
     "  --npu-batch N                한 번에 NPU 로 보낼 조각 수. 기본 0(라이브러리가 정함)\n"
@@ -52,6 +53,7 @@ struct Options {
     int                      threads      = 0;
     long long                start_sample = 0;
     std::string              words;
+    bool                     rehear       = false;
     bool                     pieces       = false;
     bool                     verbose      = false;
     std::string              rest_file;
@@ -121,6 +123,8 @@ Options parse(int argc, char ** argv) {
             options.scratch = value();
         } else if (arg == "--words") {
             options.words = value();
+        } else if (arg == "--rehear") {
+            options.rehear = true;
         } else if (arg == "--npu") {
             options.npu_model = value();
         } else if (arg == "--npu-lib") {
@@ -306,6 +310,30 @@ void print_changes(const mg_asr_result * result) {
     std::printf("], ");
 }
 
+// 다시 들어 되찾은 말과 다시 들은 길이. --pieces 없이도 늘 쓴다. first_word 는 이 파일의 words 에서다.
+void print_recovered(const mg_asr_result * result) {
+    std::printf("\"recovered\": [");
+    const char * separator = "";
+    int32_t      before    = 0;
+    int32_t      spans     = 0;
+    int64_t      samples   = 0;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(result); ++i) {
+        const mg_asr_piece * piece = mg_asr_result_piece(result, i);
+        for (int32_t k = 0; k < piece->recovered_count; ++k) {
+            const mg_asr_recovered & r = piece->recovered[k];
+            const std::string        text(piece->text + r.text_begin, piece->text + r.text_end);
+            std::printf("%s{\"first_word\": %d, \"word_count\": %d, \"text\": %s, \"start_ms\": %lld, \"end_ms\": %lld}",
+                        separator, before + r.first_word, r.word_count, quoted(text.c_str()).c_str(),
+                        static_cast<long long>(r.start_ms), static_cast<long long>(r.end_ms));
+            separator = ", ";
+        }
+        before += piece->word_count;
+        spans += piece->reheard_count;
+        samples += piece->reheard_samples;
+    }
+    std::printf("], \"reheard_count\": %d, \"reheard_samples\": %lld, ", spans, static_cast<long long>(samples));
+}
+
 const char * state_name(mg_asr_status status) {
     switch (status) {
         case MG_ASR_OK: return "ok";
@@ -336,6 +364,7 @@ void print_result(const std::string &         file,
     std::printf("], \"piece_count\": %d, ", pieces);
     print_redo_summary(result);
     print_changes(result);
+    print_recovered(result);
     if (options.pieces) {
         std::printf("\"started_s\": %.3f, \"pieces\": [", progress.started);
         for (int32_t i = 0; i < pieces; ++i) {
@@ -519,6 +548,7 @@ int main(int argc, char ** argv) {
     params.style         = options.style;
     params.scratch_dir   = options.scratch.empty() ? nullptr : options.scratch.c_str();
     params.word_list     = words;
+    params.rehear_missed = options.rehear;
     params.on_piece      = on_piece;
     params.cancel        = g_stop = mg_asr_cancel_token_new();
     std::signal(SIGTERM, on_terminate);

@@ -71,6 +71,7 @@ struct mg_asr_result {
         std::vector<mg_asr_part> parts;
         std::deque<std::string>  originals;
         std::vector<mg_asr_change> changes;
+        std::vector<mg_asr_recovered> recovered;
         mg_asr_piece             view = {};
     };
 
@@ -267,6 +268,14 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                                   change.n_words, timed ? piece.words[first].start_ms : -1,
                                   timed ? piece.words[last].end_ms : -1, original.c_str(), change.gain });
     }
+    piece.recovered.reserve(static_cast<size_t>(in->n_recovered));
+    for (int32_t i = 0; i < in->n_recovered; ++i) {
+        const transcribe_recovered & r     = in->recovered[i];
+        const size_t                 first = static_cast<size_t>(r.first_word);
+        const size_t                 last  = first + static_cast<size_t>(r.n_words) - 1;
+        piece.recovered.push_back({ r.text_begin, r.text_end, r.first_word, r.n_words, piece.words[first].start_ms,
+                                    piece.words[last].end_ms });
+    }
     const bool redone  = !piece.parts.empty();
     const bool changed = !piece.changes.empty();
     piece.view = { in->index,
@@ -282,7 +291,11 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                    redone ? piece.parts.data() : nullptr,
                    in->n_parts,
                    changed ? piece.changes.data() : nullptr,
-                   in->n_changes };
+                   in->n_changes,
+                   piece.recovered.empty() ? nullptr : piece.recovered.data(),
+                   in->n_recovered,
+                   in->n_reheard,
+                   in->reheard_samples };
     if (run.params.on_piece != nullptr) {
         run.params.on_piece(&piece.view, run.params.user_data);
     }
@@ -404,6 +417,7 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
     if (params.word_list != nullptr && !params.word_list->words.empty()) {
         transcribe_set_alternatives_callback(engine.session, offer_words, &run);
     }
+    transcribe_set_rehear_missed(engine.session, params.rehear_missed);
     const auto              started = std::chrono::steady_clock::now();
     const transcribe_status status  = transcribe_run(engine.session, pcm + params.start_sample,
                                                      static_cast<int>(n_samples - params.start_sample), &run_params);

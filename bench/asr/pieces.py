@@ -114,6 +114,7 @@ class Listener:
         self.engine = f"{model.name}|{backend}"
         self.cache = sqlite3.connect(cache, timeout=60)
         self.cache.execute("create table if not exists heard (span text primary key, words text)")
+        self.cache.execute("create table if not exists runs (run text primary key, record text)")
 
     def _key(self, job: Job, language: str) -> str:
         path, (begin, end) = job
@@ -123,6 +124,14 @@ class Listener:
         """[글, 시작, 끝](ms, 구간의 처음부터) 목록"""
         row = self.cache.execute("select words from heard where span = ?", (self._key(job, language),)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def _engine(self, listing: Path, count: int, language: str, *options: str) -> list[dict]:
+        command = [*self.command, "--language", language, *options, "--list", str(listing)]
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+        records = [json.loads(line) for line in done.stdout.splitlines()]
+        if len(records) != count or any(record["status"] not in ("ok", "truncated") for record in records):
+            raise RuntimeError(f"{listing.read_text().split()[0]}: 전사가 끝나지 않았다\n{done.stderr[-500:]}")
+        return records
 
     def _run(self, jobs: list[Job], language: str) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -134,11 +143,7 @@ class Listener:
                     samples, _ = soundfile.read(path, start=begin, stop=end, dtype="float32")
                     soundfile.write(piece, samples, RATE, subtype="FLOAT")
                     lines.write(f"{piece}\n")
-            command = [*self.command, "--language", language, "--list", str(listing)]
-            done = subprocess.run(command, capture_output=True, text=True, check=False)
-        records = [json.loads(line) for line in done.stdout.splitlines()]
-        if len(records) != len(jobs) or any(record["status"] not in ("ok", "truncated") for record in records):
-            raise RuntimeError(f"{jobs[0][0].name}: 전사가 끝나지 않았다\n{done.stderr[-500:]}")
+            records = self._engine(listing, len(jobs), language)
         rows = [
             (self._key(job, language), json.dumps(record["words"], ensure_ascii=False))
             for job, record in zip(jobs, records, strict=True)
@@ -152,6 +157,27 @@ class Listener:
         for at in range(0, len(missing), BATCH):
             self._run(missing[at : at + BATCH], language)
         return [_moved(self._find(job, language), job[1][0] * 1000 // RATE) for job in jobs]
+
+    def whole(self, paths: list[Path], language: str, *options: str) -> list[dict]:
+        """파일을 나누지 않고 엔진에 맡긴 결과(mg-asr 의 JSON). options 는 mg-asr 의 것이다."""
+
+        def find(path: Path) -> dict | None:
+            row = self.cache.execute("select record from runs where run = ?", (key(path),)).fetchone()
+            return json.loads(row[0]) if row else None
+
+        def key(path: Path) -> str:
+            return "|".join([self.engine, path.name, language, *options])
+
+        missing = [path for path in paths if find(path) is None]
+        if missing:
+            with tempfile.TemporaryDirectory() as folder:
+                listing = Path(folder) / "list"
+                listing.write_text("".join(f"{path}\n" for path in missing))
+                records = self._engine(listing, len(missing), language, *options)
+            rows = [(key(path), json.dumps(record, ensure_ascii=False)) for path, record in zip(missing, records, strict=True)]
+            self.cache.executemany("insert or replace into runs values (?, ?)", rows)
+            self.cache.commit()
+        return [find(path) for path in paths]
 
     def hear(self, path: Path, spans: list[Span], language: str) -> list[list[Word]]:
         return self.hear_all([(path, span) for span in spans], language)

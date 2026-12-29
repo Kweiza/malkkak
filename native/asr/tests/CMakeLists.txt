@@ -8,6 +8,11 @@ add_executable(test_word_list test_word_list.cpp ${MG_ASR_WORD_SOURCES})
 target_include_directories(test_word_list PRIVATE ../src)
 add_test(NAME word_list COMMAND test_word_list)
 
+set(MG_COHERE_SOURCE "${MG_TRANSCRIBE_SOURCE}/src/arch/cohere_v2")
+add_executable(test_missed test_missed.cpp "${MG_COHERE_SOURCE}/missed.cpp" "${MG_COHERE_SOURCE}/piece.cpp")
+target_include_directories(test_missed PRIVATE "${MG_COHERE_SOURCE}")
+add_test(NAME missed COMMAND test_missed)
+
 add_executable(test_c_abi test_c_abi.c)
 target_link_libraries(test_c_abi PRIVATE malgyeol_asr)
 add_test(NAME c_abi COMMAND test_c_abi)
@@ -31,12 +36,25 @@ add_test(NAME redo COMMAND test_redo)
 add_executable(test_host_encoder test_host_encoder.cpp cpu_encoder.cpp ../src/malgyeol_asr.cpp ../src/pcm_source.cpp
     ${MG_ASR_WORD_SOURCES})
 target_include_directories(test_host_encoder PRIVATE ../include ../src
-    "${MG_TRANSCRIBE_SOURCE}/src" "${MG_TRANSCRIBE_SOURCE}/src/arch/cohere_v2")
+    "${MG_TRANSCRIBE_SOURCE}/src" "${MG_COHERE_SOURCE}")
 target_link_libraries(test_host_encoder PRIVATE transcribe ggml)
 target_compile_definitions(test_host_encoder PRIVATE MG_ASR_SEQUENCE_CAP=72 MG_RUNTIME_COMMIT="test")
 add_test(NAME host_encoder COMMAND test_host_encoder)
-set_tests_properties(model redo host_encoder PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
-foreach(name IN ITEMS test_pcm_source test_word_list test_c_abi test_model test_redo test_host_encoder)
+# 빠진 말 다시 듣기. 한 번은 있는 그대로, 한 번은 한도를 줄여 다시 푼 토막 안에서.
+foreach(name IN ITEMS rehear rehear_redone)
+    add_executable(test_${name} test_rehear.cpp cpu_encoder.cpp ../src/malgyeol_asr.cpp ../src/pcm_source.cpp
+        ${MG_ASR_WORD_SOURCES})
+    target_include_directories(test_${name} PRIVATE ../include ../src
+        "${MG_TRANSCRIBE_SOURCE}/src" "${MG_COHERE_SOURCE}")
+    target_link_libraries(test_${name} PRIVATE transcribe ggml)
+    target_compile_definitions(test_${name} PRIVATE MG_RUNTIME_COMMIT="test")
+    add_test(NAME ${name} COMMAND test_${name})
+endforeach()
+target_compile_definitions(test_rehear_redone PRIVATE MG_ASR_SEQUENCE_CAP=56)
+set_tests_properties(model redo host_encoder rehear rehear_redone PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
+foreach(name IN ITEMS test_pcm_source test_word_list test_missed test_c_abi test_model test_redo test_host_encoder
+        test_rehear test_rehear_redone)
     target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
 endforeach()

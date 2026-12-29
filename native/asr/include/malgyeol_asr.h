@@ -115,6 +115,19 @@ typedef struct mg_asr_change {
 } mg_asr_change;
 
 /*
+ * 다시 들어 되찾은 말 하나. mg_asr_params.rehear_missed 를 본다. 조각의 글과 단어에 제자리에
+ * 들어 있고, 여기에는 어디가 그런 말인지만 있다. 나머지 글은 다시 듣지 않았을 때와 같다.
+ */
+typedef struct mg_asr_recovered {
+    int32_t text_begin; /* 조각의 text 에서(바이트) */
+    int32_t text_end;
+    int32_t first_word; /* 조각의 words 에서 */
+    int32_t word_count;
+    int64_t start_ms; /* 입력 전체의 처음부터. 첫 단어의 시작 */
+    int64_t end_ms;   /* 마지막 단어의 끝 */
+} mg_asr_recovered;
+
+/*
  * 런타임이 나눈 조각 하나(35초 이하). 라이브러리만 만들고, 칸은 뒤에만 더한다.
  *
  * 모델이 같은 말을 되풀이하다 출력 길이 한도에 걸린 조각은 같은 음성을 더 짧게 나눠
@@ -142,6 +155,12 @@ typedef struct mg_asr_piece {
     /* 자주 쓰는 단어로 달라진 자리. 차례대로이고 겹치지 않는다. 없으면 NULL, 0 이다. */
     const mg_asr_change * changes;
     int32_t               change_count;
+
+    /* 다시 들어 되찾은 말. 차례대로이고 겹치지 않는다. 없으면 NULL, 0 이다. */
+    const mg_asr_recovered * recovered;
+    int32_t                  recovered_count;
+    int32_t                  reheard_count;   /* 다시 들은 구간의 수. 되찾은 말이 없어도 센다 */
+    int64_t                  reheard_samples; /* 그 길이. NPU 에서는 길이보다 수가 시간을 정한다 */
 } mg_asr_piece;
 
 /*
@@ -204,6 +223,19 @@ typedef struct mg_asr_params {
      * 지문(mg_asr_word_list_fingerprint)이 같을 때만 한다. 다르면 처음부터 다시 전사한다.
      */
     const mg_asr_word_list * word_list;
+
+    /*
+     * 빠진 말 다시 듣기. 기본은 false 이고, 그때 결과는 이 기능이 없을 때와 비트까지 같다.
+     *
+     * 한 조각에 크기가 많이 다른 목소리가 있으면 모델이 작은 목소리를 통째로 건너뛰는 일이 있다.
+     * 켜면 조각에서 3초 이상 글이 빈 구간 가운데 단어 시각에 쓰는 CTC 헤드가 말소리로 읽는 곳만
+     * 같은 모델로 따로 다시 듣고, 거기서 나온 말을 빈 자리에 끼운다(mg_asr_piece.recovered).
+     *   - 이미 받아 적은 말은 바꾸지 않는다. 다시 듣는 구간은 조각을 벗어나지 않고 18.1초를 넘지
+     *     않으므로 이어하기, 취소, 밖의 encoder 는 끈 때와 똑같이 쓴다.
+     *   - 되찾은 말은 작게 들린 말이라 다른 말보다 자주 틀린다. 화면은 되찾은 말임을 보인다.
+     *   - 이어하기는 앞서와 같은 값으로 한다.
+     */
+    bool rehear_missed;
 } mg_asr_params;
 
 typedef struct mg_asr_backend_info {
@@ -367,8 +399,8 @@ MG_ASR_API mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
 /*
  * 단어로 쓸 수 있는가. 한글, 로마자, 숫자로 된 소리가 둘은 있어야 하고 위의 한도를 지켜야
  * 한다. 앞뒤 빈칸, 겹친 빈칸, 줄바꿈 같은 제어 문자, 깨진 UTF-8 은 받지 않는다. 한글은
- * 완성형(NFC)으로 준다. 그림 문자처럼 모델이 적을 수 없는 글자가 든 단어는 받기는 하지만
- * 전사에 쓰이지 않는다.
+ * 완성형(NFC)으로 준다. "<unk>" 처럼 모델의 특수 토큰 이름이 든 단어는 받기는 하지만 전사에
+ * 쓰이지 않는다.
  */
 MG_ASR_API bool mg_asr_list_word_valid(const mg_asr_list_word * word);
 

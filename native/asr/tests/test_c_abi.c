@@ -114,6 +114,7 @@ int main(void) {
     CHECK(strcmp(params.language, "ko") == 0);
     CHECK(params.style == MG_ASR_STYLE_VERBATIM);
     CHECK(params.start_sample == 0 && params.cancel == NULL && params.on_piece == NULL && params.word_list == NULL);
+    CHECK(!params.rehear_missed);
 
     CHECK(mg_asr_open(NULL, MG_ASR_BACKEND_CPU, 0, &engine) == MG_ASR_INVALID_ARGUMENT);
     CHECK(engine == NULL);

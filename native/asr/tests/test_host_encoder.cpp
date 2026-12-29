@@ -115,7 +115,7 @@ int main() {
     const Result  all    = run(cpu_engine, pcm, plain, MG_ASR_OK);
     const int32_t pieces = mg_asr_result_piece_count(all.get());
     CHECK(pieces == 3);
-    int redone = 0;  // 한 번 만에 풀렸다면 다시 푼 토막의 수가 encode 를 더 거친 수다
+    int redone = 0;  // 다시 푼 토막
     for (int32_t i = 0; i < pieces; ++i) {
         redone += mg_asr_result_piece(all.get(), i)->part_count;
     }
@@ -125,6 +125,7 @@ int main() {
     CHECK(std::strcmp(own.device, "cpu") == 0 && !own.is_host && own.batches == 0 && own.error == nullptr);
 
     CpuEncoder cpu(env.model, env.threads);
+    int        split_again = -1;  // 다시 풀다가 또 나눈 토막. 나누기 전에도 한 번 encode 를 거친다. 묶음 크기와 상관없다
 
     // 묶음 크기가 어떻든 글, 단어, 시각, 토막이 비트까지 같다.
     for (const int batch : { 2, 1, 100 }) {
@@ -137,7 +138,9 @@ int main() {
         CHECK(std::strcmp(report.device, "시험") == 0 && report.is_host && report.error == nullptr);
         CHECK(report.batches == host.calls && report.pieces == host.pieces && report.encode_ms > 0);
         CHECK(report.nodes_accelerator == 7 * report.batches && report.nodes_cpu == report.batches);
-        CHECK(host.calls > (pieces + batch - 1) / batch && host.pieces == pieces + redone);  // 다시 푼 토막도 왔다
+        const int extra = host.pieces - pieces - redone;  // 다시 푼 토막도 모두 왔다
+        CHECK(host.calls > (pieces + batch - 1) / batch && extra >= 0 && (split_again < 0 || extra == split_again));
+        split_again = extra;
         std::printf("묶음 %d: 부름 %d번, 조각과 토막 %d개\n", batch, host.calls.load(), host.pieces.load());
     }
 
@@ -175,11 +178,11 @@ int main() {
         struct Rest {
             Host * host;
             int    pauses = 0;
-            int    redone = 0;  // 여기까지 다시 푼 토막. 저마다 한 번씩 부른다
+            int    redone = 0;  // 여기까지 다시 푼 토막과, 또 나눈 토막 모두. 저마다 한 번씩 부른다
         };
         Host          host{ cpu };
         const Engine  engine = open_with(env, host, 1);
-        Rest          rest{ &host };
+        Rest          rest{ &host, 0, split_again };
         mg_asr_params params = plain;
         params.user_data     = &rest;
         params.on_piece      = [](const mg_asr_piece * piece, void * user_data) {

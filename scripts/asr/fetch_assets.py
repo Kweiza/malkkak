@@ -5,7 +5,7 @@
   python3 scripts/asr/fetch_assets.py official-model gguf-q8
   python3 scripts/asr/fetch_assets.py --verify     # 받지 않고 SHA-256 만 확인
 
-목록과 해시는 assets.lock.json 에 있다. 저장소가 모두 공개라 로그인 토큰을 쓰지 않는다.
+목록과 해시는 assets.lock.json 에 있다. 압축은 풀지 않는다(쓰는 스크립트가 푼다). 저장소가 모두 공개라 로그인 토큰을 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -84,7 +84,9 @@ def main() -> int:
             ok &= fetch_git(group["url"], dest, group["commit"], args.verify)
             continue
         for rel, expected in group["files"].items():
-            url = f"{group['url']}/resolve/{group['revision']}/{rel}"
+            # 판 번호가 없는 곳은 해시만으로 고정한다
+            base = f"{group['url']}/resolve/{group['revision']}" if "revision" in group else group["url"]
+            url = f"{base}/{rel}"
             target = dest / (Path(rel).name if group.get("flatten") else rel)
             ok &= fetch_file(url, target, expected, args.verify)
     return 0 if ok else 1

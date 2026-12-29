@@ -66,6 +66,7 @@ class Audio:
     turns: list[int]  # 정답에서 말하는 사람이 바뀌는 자리(샘플)
     alone: list[Word] | None  # 발화를 하나씩 따로 돌린 단어. 회의에는 없다
     seconds: np.ndarray | None = None  # 회의의 정답 단어가 시작하는 시각
+    scored: tuple[float, float] = (0.0, np.inf)  # 이 사이(ms)의 단어만 채점한다
 
     @cached_property
     def samples(self) -> np.ndarray:
@@ -74,7 +75,13 @@ class Audio:
     def units(self, words: list[Word]) -> tuple[list[str], np.ndarray]:
         """단어들을 정답과 견줄 단위로 편 것과 그 시각(ms)."""
         condition = SPACED if self.language == "en" else NORMALIZED
-        found = [(unit, P.middle(word)) for word in words for unit in _units(normalize(word.text, condition), self.language)]
+        first, last = self.scored
+        found = [
+            (unit, P.middle(word))
+            for word in words
+            if first <= P.middle(word) <= last
+            for unit in units_of(normalize(word.text, condition), self.language)
+        ]
         return [unit for unit, _ in found], np.array([at for _, at in found])
 
     def errors(self, words: list[Word]) -> np.ndarray:
@@ -85,6 +92,14 @@ class Audio:
                 out[op.src_start : op.src_end] += 1
             elif op.tag == "insert":
                 out[max(0, op.src_start - 1)] += op.dest_end - op.dest_start
+        return out
+
+    def missing(self, words: list[Word]) -> np.ndarray:
+        """정답 하나하나가 아예 빠졌는지(0 이나 1)."""
+        out = np.zeros(len(self.reference))
+        for op in Levenshtein.opcodes(self.reference, self.units(words)[0]):
+            if op.tag == "delete":
+                out[op.src_start : op.src_end] = 1
         return out
 
     def times(self) -> np.ndarray:
@@ -100,7 +115,21 @@ class Audio:
         return np.interp(np.arange(len(out)), np.flatnonzero(known), out[known])
 
 
-def _units(text: str, language: str) -> list[str]:
+def made_audio(path: Path, alone: dict[str, Transcript] | None = None) -> Audio:
+    """발화를 이어 만든 한국어 음성. 이은 자리와 정답은 옆의 .json 에 있다. alone 은 발화를 하나씩 따로 돌린 것이다."""
+    segments = json.loads(path.with_suffix(".json").read_text())
+    texts = [units_of(normalize(segment["text"], NORMALIZED), "ko") for segment in segments]
+    return Audio(
+        path,
+        "ko",
+        [unit for text in texts for unit in text],
+        np.repeat(np.arange(len(texts)), [len(text) for text in texts]),
+        [segment["begin_sample"] for segment in segments[1:]],
+        expected_words(segments, alone) if alone else None,
+    )
+
+
+def units_of(text: str, language: str) -> list[str]:
     return text.split() if language == "en" else list(text.replace(" ", ""))
 
 
@@ -152,16 +181,7 @@ class Study:
             parts = [part for split in splits for part in joinable(chosen[split], alone[split], split)[layout == "tight"]]
             # 고르는 두 묶음에 같은 발화가 들지 않게 하나는 뒤에서부터 채운다
             write_joined(path, parts[::-1] if name == "tune-tight" else parts, 60 if purpose == "tune" else None)
-        segments = json.loads(path.with_suffix(".json").read_text())
-        texts = [_units(normalize(segment["text"], NORMALIZED), "ko") for segment in segments]
-        return Audio(
-            path,
-            "ko",
-            [unit for text in texts for unit in text],
-            np.repeat(np.arange(len(texts)), [len(text) for text in texts]),
-            [segment["begin_sample"] for segment in segments[1:]],
-            expected_words(segments, {file: found for split in splits for file, found in alone[split].items()}),
-        )
+        return made_audio(path, {file: found for split in splits for file, found in alone[split].items()})
 
     def meetings(self, name: str) -> list[Audio]:
         judge = name.startswith("judge")
@@ -170,7 +190,7 @@ class Study:
             words = [
                 (unit, word)
                 for word in load_ami_words(AMI / "manual-1.6.2/words", meeting)
-                for unit in _units(normalize(word.text, SPACED), "en")
+                for unit in units_of(normalize(word.text, SPACED), "en")
             ]
             seconds = np.array([word.start for _, word in words])
             turns = [

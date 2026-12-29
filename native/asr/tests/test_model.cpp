@@ -83,13 +83,13 @@ void word_list_changes_only_what_it_reports(mg_asr_engine * engine, const std::v
     mg_asr_result_free(listed);
     mg_asr_word_list_free(list);
 
-    // 모델이 적을 수 없는 단어는 쓰이지 않는다: 특수 토큰의 이름, 모르는 글자. 별칭과 비슷하게만
-    // 들리면 별칭으로 채점하므로, 적을 꼴은 따로 걸러야 한다.
+    // 모델이 적을 수 없는 단어는 쓰이지 않는다: 특수 토큰의 이름이 든 것. 별칭과 비슷하게만 들리면
+    // 별칭으로 채점하므로, 적을 꼴은 따로 걸러야 한다. 어휘에 없는 글자는 바이트 토큰으로 적을 수 있다.
     std::vector<std::string> unwritable, readings;
     for (int32_t i = 0; i < mg_asr_result_word_count(plain); ++i) {
         const std::string word = hangul_only(mg_asr_result_word(plain, i)->text);
         for (const std::string & reading : { word, slightly_off(word) }) {
-            unwritable.push_back(i % 2 == 0 ? "<unk>" + word : word + "\xF0\x9F\x98\x80");
+            unwritable.push_back(i % 2 == 0 ? "<unk>" + word : word + "<unk>");
             readings.push_back(reading);
         }
     }

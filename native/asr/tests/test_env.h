@@ -21,8 +21,9 @@ struct TestEnv {
     bool           ready;
 };
 
-inline TestEnv test_env() {
-    TestEnv      env  = { std::getenv("MG_ASR_TEST_MODEL"), std::getenv("MG_ASR_TEST_WAV"), MG_ASR_BACKEND_CPU, 0, false };
+// 녹음을 다른 변수로 받는 시험은 그 이름을 준다.
+inline TestEnv test_env(const char * wav_variable = "MG_ASR_TEST_WAV") {
+    TestEnv      env  = { std::getenv("MG_ASR_TEST_MODEL"), std::getenv(wav_variable), MG_ASR_BACKEND_CPU, 0, false };
     const char * name = std::getenv("MG_ASR_TEST_BACKEND");
     if (name != nullptr && std::strcmp(name, "metal") == 0) {
         env.backend = MG_ASR_BACKEND_METAL;
@@ -34,7 +35,7 @@ inline TestEnv test_env() {
     }
     env.ready = env.model != nullptr && env.wav != nullptr;
     if (!env.ready) {
-        std::puts("MG_ASR_TEST_MODEL, MG_ASR_TEST_WAV 가 없어 건너뛴다");
+        std::printf("MG_ASR_TEST_MODEL, %s 가 없어 건너뛴다\n", wav_variable);
     }
     return env;
 }
