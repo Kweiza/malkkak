@@ -5,20 +5,11 @@
 """
 
 import json
-import os
-import subprocess
-from pathlib import Path
 
 import pytest
+from native_cli import BACKEND, MODELS, transcribe
 
-from runs import HOME
-
-REPO = Path(__file__).resolve().parents[3]
-CLI = Path(os.environ.get("MG_ASR_CLI", REPO / "native/asr/build/host/mg-asr"))
-MODELS = HOME / "models/cohere-transcribe-2.0"
 OFFICIAL_TESTS = MODELS / "official/tests"
-BACKEND = os.environ.get("MG_ASR_TEST_BACKEND", "cpu")
-THREADS = os.environ.get("MG_ASR_TEST_THREADS", "0")  # 바쁜 컴퓨터에서 CPU 로 돌릴 때는 줄여야 빨리 끝난다
 WORD_TOLERANCE_S = 0.08  # 정렬 헤드의 한 칸
 
 
@@ -32,21 +23,9 @@ def korean_samples():
 @pytest.mark.parametrize("style", ["verbatim", "clean"])
 @pytest.mark.parametrize("precision", ["F16", "Q8_0"])
 def test_matches_the_official_transcripts(precision, style):
-    model = MODELS / f"gguf/cohere-transcribe-2.0-{precision}.gguf"
     samples = korean_samples()
-    if not (CLI.exists() and model.exists() and samples):
-        pytest.skip("mg-asr 나 모델이 없다")
-    if precision == "F16" and BACKEND == "cpu":
-        pytest.skip("F16 을 CPU 로 돌리면 F32 로 올려 약 13 GB 를 쓴다")
-    paths = [str(OFFICIAL_TESTS / sample["audio"]) for sample in samples]
-    done = subprocess.run(
-        [str(CLI), "--model", str(model), "--backend", BACKEND, "--threads", THREADS, "--style", style, *paths],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    results = [json.loads(line) for line in done.stdout.splitlines()]
-    assert len(results) == len(samples) > 0
+    paths = [OFFICIAL_TESTS / sample["audio"] for sample in samples]
+    results = transcribe(precision, "--style", style, audio=paths)
     for sample, result in zip(samples, results, strict=True):
         expected = sample["outputs"][style]
         assert result["text"] == expected["transcript"]

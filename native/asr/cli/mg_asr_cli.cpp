@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@ constexpr const char * kUsage =
     "  --list <파일>                한 줄에 WAV 경로 하나\n"
     "  --start-sample N             이 샘플부터 이어서 전사\n"
     "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
+    "  --words 파일                 자주 쓰는 단어. 한 줄에 하나, 발음 별칭은 탭으로 나눠 뒤에 쓴다\n"
     "  --pieces                     조각별 구간, 글, 끝난 시각도 쓴다. 다시 푼 조각은 처음 글과 토막까지\n"
     "  --verbose                    런타임 로그를 표준 오류로\n";
 
@@ -36,6 +38,7 @@ struct Options {
     mg_asr_style             style        = MG_ASR_STYLE_VERBATIM;
     int                      threads      = 0;
     long long                start_sample = 0;
+    std::string              words;
     bool                     pieces       = false;
     bool                     verbose      = false;
     std::vector<std::string> files;
@@ -97,6 +100,8 @@ Options parse(int argc, char ** argv) {
             options.start_sample = std::atoll(value().c_str());
         } else if (arg == "--scratch") {
             options.scratch = value();
+        } else if (arg == "--words") {
+            options.words = value();
         } else if (arg == "--pieces") {
             options.pieces = true;
         } else if (arg == "--verbose") {
@@ -111,6 +116,43 @@ Options parse(int argc, char ** argv) {
         usage_error("모델과 WAV 가 있어야 한다");
     }
     return options;
+}
+
+// 단어 파일을 읽어 목록을 만든다. 쓸 수 없는 줄이 있으면 그 줄을 알리고 멈춘다.
+mg_asr_word_list * read_word_list(const std::string & path) {
+    std::ifstream in(path);
+    if (!in) {
+        usage_error("단어 파일을 못 읽었다: " + path);
+    }
+    std::vector<std::vector<std::string>> rows;
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream       fields(line);
+        std::vector<std::string> row;
+        for (std::string field; std::getline(fields, field, '\t');) {
+            row.push_back(field);
+        }
+        if (!row.empty()) {
+            rows.push_back(row);
+        }
+    }
+    std::vector<std::vector<const char *>> readings;
+    std::vector<mg_asr_list_word>          words;
+    readings.reserve(rows.size());
+    for (const auto & row : rows) {
+        std::vector<const char *> & own = readings.emplace_back();
+        for (size_t i = 1; i < row.size(); ++i) {
+            own.push_back(row[i].c_str());
+        }
+        words.push_back({ row[0].c_str(), own.data(), static_cast<int32_t>(own.size()) });
+        if (!mg_asr_list_word_valid(&words.back())) {
+            usage_error("쓸 수 없는 단어: " + row[0]);
+        }
+    }
+    mg_asr_word_list * list = nullptr;
+    if (mg_asr_word_list_new(words.data(), static_cast<int32_t>(words.size()), &list) != MG_ASR_OK) {
+        usage_error("단어가 너무 많다: " + path);
+    }
+    return list;
 }
 
 // 기기를 켠 뒤로 흐른 초. Android 의 /proc/uptime 과 같은 시계라 온도 기록과 맞춰 볼 수 있다.
@@ -189,6 +231,31 @@ void print_redo_summary(const mg_asr_result * result) {
     std::printf("\"redone_pieces\": %d, \"failed_samples\": [%s], ", redone, failed.c_str());
 }
 
+// 자주 쓰는 단어로 달라진 자리. --pieces 없이도 늘 쓴다. first_word 는 이 파일의 words 에서의
+// 자리라, words 의 그 낱말들을 original 로 바꾸면 단어를 등록하지 않은 글이 된다.
+void print_changes(const mg_asr_result * result) {
+    std::printf("\"changes\": [");
+    const char * separator = "";
+    int32_t      before    = 0;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(result); ++i) {
+        const mg_asr_piece * piece = mg_asr_result_piece(result, i);
+        for (int32_t k = 0; k < piece->change_count; ++k) {
+            const mg_asr_change & change = piece->changes[k];
+            const std::string     text(piece->text + change.text_begin, piece->text + change.text_end);
+            const int32_t         first = change.first_word >= 0 ? before + change.first_word : -1;
+            std::printf("%s{\"list_index\": %d, \"first_word\": %d, \"word_count\": %d, \"original\": %s, "
+                        "\"text\": %s, \"start_ms\": %lld, \"end_ms\": %lld, \"score_gap\": %.3f}",
+                        separator, change.list_index, first, change.word_count, quoted(change.original).c_str(),
+                        quoted(text.c_str()).c_str(),
+                        static_cast<long long>(change.start_ms), static_cast<long long>(change.end_ms),
+                        static_cast<double>(change.score_gap));
+            separator = ", ";
+        }
+        before += piece->word_count;
+    }
+    std::printf("], ");
+}
+
 void print_result(const std::string &         file,
                   mg_asr_status               status,
                   const mg_asr_result *       result,
@@ -210,6 +277,7 @@ void print_result(const std::string &         file,
     }
     std::printf("], \"piece_count\": %d, ", pieces);
     print_redo_summary(result);
+    print_changes(result);
     if (options.pieces) {
         std::printf("\"started_s\": %.3f, \"pieces\": [", progress.started);
         for (int32_t i = 0; i < pieces; ++i) {
@@ -263,6 +331,7 @@ int main(int argc, char ** argv) {
         mg_asr_set_log_callback(print_log, nullptr);
     }
 
+    mg_asr_word_list *  words   = options.words.empty() ? nullptr : read_word_list(options.words);
     mg_asr_engine *     engine  = nullptr;
     const auto          started = std::chrono::steady_clock::now();
     const mg_asr_status opened  = mg_asr_open(options.model.c_str(), options.backend, options.threads, &engine);
@@ -282,6 +351,7 @@ int main(int argc, char ** argv) {
     params.style         = options.style;
     params.start_sample  = options.start_sample;
     params.scratch_dir   = options.scratch.empty() ? nullptr : options.scratch.c_str();
+    params.word_list     = words;
     params.on_piece      = on_piece;
     params.cancel        = g_stop = mg_asr_cancel_token_new();
     std::signal(SIGTERM, on_terminate);
@@ -308,6 +378,7 @@ int main(int argc, char ** argv) {
         }
     }
     std::signal(SIGTERM, SIG_DFL);
+    mg_asr_word_list_free(words);
     mg_asr_cancel_token_free(params.cancel);
     mg_asr_close(engine);
     return stopped ? 128 + SIGTERM : failures == 0 ? 0 : 1;

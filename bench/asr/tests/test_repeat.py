@@ -7,14 +7,12 @@ AMI 녹음(scripts/diar/fetch_assets.sh ami), 모델, 빌드한 mg-asr 가 없�
 
 import hashlib
 import itertools
-import json
 import re
-import subprocess
 from dataclasses import dataclass
 
 import pytest
 import soundfile
-from test_golden import BACKEND, CLI, MODELS, THREADS
+from native_cli import transcribe
 
 from runs import HOME
 
@@ -73,12 +71,9 @@ def longest_repeat(text):
 @pytest.mark.parametrize("precision", ["F16", "Q8_0"])
 @pytest.mark.parametrize("loop", LOOPS, ids=lambda loop: f"{loop.recording.split('/')[1].split('.')[0]}-{loop.loop_begin}")
 def test_only_the_looping_piece_is_decoded_again(loop, precision, tmp_path):
-    model = MODELS / f"gguf/cohere-transcribe-2.0-{precision}.gguf"
     recording = HOME / "datasets/ami" / loop.recording
-    if not (CLI.exists() and model.exists() and recording.exists()):
-        pytest.skip("mg-asr, 모델, AMI 녹음 가운데 없는 것이 있다")
-    if precision == "F16" and BACKEND == "cpu":
-        pytest.skip("F16 을 CPU 로 돌리면 F32 로 올려 약 13 GB 를 쓴다")
+    if not recording.exists():
+        pytest.skip("AMI 녹음이 없다")
 
     spans = [(loop.begin, loop.end), (loop.begin, loop.loop_begin), (loop.loop_end, loop.end)]
     paths = []
@@ -86,14 +81,7 @@ def test_only_the_looping_piece_is_decoded_again(loop, precision, tmp_path):
         audio, rate = soundfile.read(recording, start=begin, stop=end, dtype="int16")
         paths.append(tmp_path / f"{number}.wav")
         soundfile.write(paths[-1], audio, rate, subtype="PCM_16")
-    done = subprocess.run(
-        [str(CLI), "--model", str(model), "--backend", BACKEND, "--threads", THREADS]
-        + ["--language", "en", "--pieces", *map(str, paths)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    together, before_alone, after_alone = (json.loads(line) for line in done.stdout.splitlines())
+    together, before_alone, after_alone = transcribe(precision, "--language", "en", "--pieces", audio=paths)
 
     before, looping, after = together["pieces"]
     assert (looping["begin_sample"], looping["end_sample"]) == (

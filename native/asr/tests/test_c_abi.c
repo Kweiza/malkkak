@@ -25,7 +25,87 @@ static const char * write_gguf_header(const char * name, unsigned char file_type
     return path;
 }
 
+static mg_asr_status make_list(const mg_asr_list_word * words, int32_t count) {
+    mg_asr_word_list *  list   = (mg_asr_word_list *) 1;
+    const mg_asr_status status = mg_asr_word_list_new(words, count, &list);
+    CHECK((status == MG_ASR_OK) == (list != NULL));
+    mg_asr_word_list_free(list);
+    return status;
+}
+
+static bool valid(const char * text) {
+    const mg_asr_list_word word = { text, NULL, 0 };
+    CHECK((make_list(&word, 1) == MG_ASR_OK) == mg_asr_list_word_valid(&word));
+    return mg_asr_list_word_valid(&word);
+}
+
+static void check_word_list(void) {
+    CHECK(valid("피그마") && valid("Figma") && valid("One UI") && valid("GPU") && valid("도커 2"));
+    CHECK(!valid(NULL) && !valid("") && !valid(" ") && !valid("...") && !valid("아"));
+    CHECK(!valid(" 피그마") && !valid("피그마 ") && !valid("원  유아이") && !valid("피그\n마") && !valid("피그\t마"));
+    CHECK(!valid("피그\xFF마") && !valid("\xED\x94"));
+    /* 'A', '1', '+' 를 두 바이트로 늘려 적은 것, 반쪽 대리쌍, 유니코드 밖 */
+    CHECK(!valid("\xC1\x81\xC1\x81") && !valid("\xC0\xB1\xC0\xB1") && !valid("\xC0\xAB\xC0\xAB"));
+    CHECK(!valid("피그마\xED\xA0\x80") && !valid("피그마\xF4\x90\x80\x80"));
+
+    char longest[MG_ASR_LIST_MAX_BYTES + 2];
+    memset(longest, 'a', sizeof longest);
+    longest[MG_ASR_LIST_MAX_BYTES + 1] = '\0';
+    CHECK(!valid(longest));
+    longest[MG_ASR_LIST_MAX_BYTES] = '\0';
+    CHECK(valid(longest));
+
+    const char * readings[MG_ASR_LIST_MAX_READINGS + 1];
+    for (int i = 0; i <= MG_ASR_LIST_MAX_READINGS; ++i) {
+        readings[i] = "피그마";
+    }
+    mg_asr_list_word word = { "Figma", readings, MG_ASR_LIST_MAX_READINGS };
+    CHECK(mg_asr_list_word_valid(&word));
+    readings[1] = "?";
+    CHECK(!mg_asr_list_word_valid(&word));
+    readings[1]        = "휘그마";
+    word.reading_count = MG_ASR_LIST_MAX_READINGS + 1;
+    CHECK(!mg_asr_list_word_valid(&word));
+    word.reading_count = -1;
+    CHECK(!mg_asr_list_word_valid(&word));
+    word.readings      = NULL;
+    word.reading_count = 1;
+    CHECK(!mg_asr_list_word_valid(&word) && !mg_asr_list_word_valid(NULL));
+
+    static mg_asr_list_word many[MG_ASR_LIST_MAX_WORDS + 1];
+    for (int i = 0; i <= MG_ASR_LIST_MAX_WORDS; ++i) {
+        many[i].text = "피그마";
+    }
+    CHECK(make_list(many, MG_ASR_LIST_MAX_WORDS) == MG_ASR_OK);
+    CHECK(make_list(many, MG_ASR_LIST_MAX_WORDS + 1) == MG_ASR_INVALID_ARGUMENT);
+    many[1].text = "";
+    CHECK(make_list(many, 2) == MG_ASR_INVALID_ARGUMENT); /* 하나라도 못 쓰면 */
+    CHECK(make_list(NULL, 0) == MG_ASR_OK && make_list(NULL, 1) == MG_ASR_INVALID_ARGUMENT);
+    CHECK(make_list(many, -1) == MG_ASR_INVALID_ARGUMENT);
+    CHECK(mg_asr_word_list_new(many, 1, NULL) == MG_ASR_INVALID_ARGUMENT);
+
+    /* 지문은 차례와 상관없고 내용이 다르면 다르다 */
+    const mg_asr_list_word one[2] = { { "Figma", readings, 2 }, { "도커", NULL, 0 } };
+    const mg_asr_list_word two[2] = { { "도커", NULL, 0 }, { "Figma", readings, 2 } };
+    mg_asr_word_list *     a      = NULL;
+    mg_asr_word_list *     b      = NULL;
+    CHECK(mg_asr_word_list_new(one, 2, &a) == MG_ASR_OK && mg_asr_word_list_new(two, 2, &b) == MG_ASR_OK);
+    CHECK(strlen(mg_asr_word_list_fingerprint(a)) == 16);
+    CHECK(strcmp(mg_asr_word_list_fingerprint(a), mg_asr_word_list_fingerprint(b)) == 0);
+    mg_asr_word_list_free(b);
+    CHECK(mg_asr_word_list_new(one, 1, &b) == MG_ASR_OK);
+    CHECK(strcmp(mg_asr_word_list_fingerprint(a), mg_asr_word_list_fingerprint(b)) != 0);
+    mg_asr_word_list_free(a);
+    mg_asr_word_list_free(b);
+    CHECK(mg_asr_word_list_new(NULL, 0, &a) == MG_ASR_OK);
+    CHECK(strcmp(mg_asr_word_list_fingerprint(a), "") == 0 && strcmp(mg_asr_word_list_fingerprint(NULL), "") == 0);
+    mg_asr_word_list_free(a);
+    mg_asr_word_list_free(NULL);
+}
+
 int main(void) {
+    check_word_list();
+
     mg_asr_engine * engine = (mg_asr_engine *) 1;
     mg_asr_result * result = (mg_asr_result *) 1;
     const float     pcm[2] = { 0.0f, 0.0f };
@@ -33,7 +113,7 @@ int main(void) {
     const mg_asr_params params = mg_asr_default_params();
     CHECK(strcmp(params.language, "ko") == 0);
     CHECK(params.style == MG_ASR_STYLE_VERBATIM);
-    CHECK(params.start_sample == 0 && params.cancel == NULL && params.on_piece == NULL);
+    CHECK(params.start_sample == 0 && params.cancel == NULL && params.on_piece == NULL && params.word_list == NULL);
 
     CHECK(mg_asr_open(NULL, MG_ASR_BACKEND_CPU, 0, &engine) == MG_ASR_INVALID_ARGUMENT);
     CHECK(engine == NULL);

@@ -76,5 +76,28 @@
       "data/ko_kr/test.tsv": "cf2f7c8765f6203e3c46ef620d5e936d3f331b6e8865455557777dd1347517f5",
       "data/ko_kr/audio/test.tar.gz": "3489e529f2aad18d3357b746c5f955941d258b79dc60d8a102d5bced2a223184"
     }
+  },
+  "fleurs-ko-train-dev": {
+    "license": "CC-BY-4.0",
+    "url": "https://huggingface.co/datasets/google/fleurs",
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "dest": "datasets/fleurs-ko_kr",
+    "flatten": true,
+    "files": {
+      "data/ko_kr/dev.tsv": "6b236de107c6a1672233f6d710d26adfdb55570a3e6e35aca9dc4ff2be01cea4",
+      "data/ko_kr/audio/dev.tar.gz": "496edcb5323e75b4a2830f5b5623684a0baf86d3728101853fd4fe503372157c",
+      "data/ko_kr/train.tsv": "5a943f1fdbb8534c09ac8a81d94418c0f04b030d56a1485ec72f57a9a34d7a58",
+      "data/ko_kr/audio/train.tar.gz": "985d45a1ab3967f6851761bac8f7f325360eba3381ffed96f9ce920d3c24e9d9"
+    }
+  },
+  "hike": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/datasets/thetaone-ai/HiKE",
+    "revision": "255609b24005e1fcce3f8b3a452260aaf2872cc9",
+    "dest": "datasets/hike",
+    "flatten": true,
+    "files": {
+      "data/test-00000-of-00001.parquet": "cc807d5e31c92df85a46445b28df2b239f7fb33943a35502161af61c1ee8b4d0"
+    }
   }
 }

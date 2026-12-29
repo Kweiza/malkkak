@@ -2,6 +2,7 @@
 #include "check.h"
 #include "malgyeol_asr.h"
 #include "pcm_source.h"
+#include "test_changes.h"
 #include "test_env.h"
 
 #include <chrono>
@@ -39,6 +40,61 @@ void on_piece(const mg_asr_piece * piece, void * user_data) {
         seen.reenter_file      = mg_asr_transcribe_file(seen.reenter, "/nonexistent.wav", nullptr, &result);
     }
     mg_asr_cancel(seen.cancel_after_first);
+}
+
+// list 를 등록해도 결과가 plain 과 같다. list 는 여기서 놓는다.
+void check_unchanged(mg_asr_engine * engine, const std::vector<float> & pcm, mg_asr_word_list * list, const mg_asr_result * plain) {
+    mg_asr_params params   = mg_asr_default_params();
+    params.word_list       = list;
+    mg_asr_result * listed = nullptr;
+    CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), static_cast<int64_t>(pcm.size()), &params, &listed) == MG_ASR_OK);
+    CHECK(std::strcmp(mg_asr_result_text(listed), mg_asr_result_text(plain)) == 0);
+    check_same_words(listed, plain);
+    for (int32_t i = 0; i < mg_asr_result_piece_count(listed); ++i) {
+        CHECK(mg_asr_result_piece(listed, i)->change_count == 0);
+    }
+    mg_asr_result_free(listed);
+    mg_asr_word_list_free(list);
+}
+
+void word_list_changes_only_what_it_reports(mg_asr_engine * engine, const std::vector<float> & pcm, const mg_asr_result * plain) {
+    const auto         n    = static_cast<int64_t>(pcm.size());
+    mg_asr_word_list * list = make_list(joined_pairs(plain));
+    mg_asr_params      params = mg_asr_default_params();
+    params.word_list          = list;
+    mg_asr_result * listed    = nullptr;
+    CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), n, &params, &listed) == MG_ASR_OK);
+    int changes = 0;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(listed); ++i) {
+        changes += check_changes(*mg_asr_result_piece(listed, i), *mg_asr_result_piece(plain, i));
+    }
+    std::printf("자주 쓰는 단어로 바뀐 자리 %d개\n", changes);
+    CHECK(changes > 0);
+
+    // 이어 해도 나머지가 같다.
+    params.start_sample     = mg_asr_result_piece(listed, 0)->end_sample;
+    mg_asr_result * resumed = nullptr;
+    CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), n, &params, &resumed) == MG_ASR_OK);
+    check_same_words(resumed, listed, mg_asr_result_piece(listed, 0)->word_count);
+    mg_asr_result_free(resumed);
+    mg_asr_result_free(listed);
+    mg_asr_word_list_free(list);
+
+    // 모델이 적을 수 없는 단어는 쓰이지 않는다: 특수 토큰의 이름, 모르는 글자. 별칭과 비슷하게만
+    // 들리면 별칭으로 채점하므로, 적을 꼴은 따로 걸러야 한다.
+    std::vector<std::string> unwritable, readings;
+    for (int32_t i = 0; i < mg_asr_result_word_count(plain); ++i) {
+        const std::string word = hangul_only(mg_asr_result_word(plain, i)->text);
+        for (const std::string & reading : { word, slightly_off(word) }) {
+            unwritable.push_back(i % 2 == 0 ? "<unk>" + word : word + "\xF0\x9F\x98\x80");
+            readings.push_back(reading);
+        }
+    }
+    check_unchanged(engine, pcm, make_list(unwritable, readings), plain);
+
+    // 빈 목록은 없는 것과 같다.
+    CHECK(mg_asr_word_list_new(nullptr, 0, &list) == MG_ASR_OK);
+    check_unchanged(engine, pcm, list, plain);
 }
 
 }  // namespace
@@ -106,13 +162,7 @@ int main() {
     mg_asr_result * remainder = nullptr;
     CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), n, &params, &remainder) == MG_ASR_OK);
     CHECK(resumed.begins.size() + 1 == all.begins.size());
-    const int32_t skipped = mg_asr_result_piece(full, 0)->word_count;
-    CHECK(mg_asr_result_word_count(remainder) + skipped == mg_asr_result_word_count(full));
-    for (int32_t i = 0; i < mg_asr_result_word_count(remainder); ++i) {
-        const mg_asr_word * a = mg_asr_result_word(remainder, i);
-        const mg_asr_word * b = mg_asr_result_word(full, i + skipped);
-        CHECK(std::strcmp(a->text, b->text) == 0 && a->start_ms == b->start_ms && a->end_ms == b->end_ms);
-    }
+    check_same_words(remainder, full, mg_asr_result_piece(full, 0)->word_count);
     mg_asr_result_free(remainder);
     params.start_sample = 0;
 
@@ -158,6 +208,8 @@ int main() {
         mg_asr_cancel_token_free(params.cancel);
     }
     CHECK(stopped_early > 0);
+
+    word_list_changes_only_what_it_reports(engine, pcm, full);
 
     // 취소 뒤에도 엔진은 멀쩡하고 결과가 그대로다.
     mg_asr_result * again = nullptr;

@@ -4,6 +4,7 @@
 #include "check.h"
 #include "malgyeol_asr.h"
 #include "pcm_source.h"
+#include "test_changes.h"
 #include "test_env.h"
 
 #include <chrono>
@@ -141,6 +142,26 @@ int main() {
         check_same(*mg_asr_result_piece(resumed, i), *mg_asr_result_piece(all, i + 1));
     }
     mg_asr_result_free(resumed);
+
+    // 다시 푼 토막에도 자주 쓰는 단어가 쓰이고, 바뀐 자리는 조각의 글과 단어에서 센다.
+    mg_asr_word_list * list   = make_list(joined_pairs(all));
+    Totals             changed;
+    params                    = mg_asr_default_params();
+    params.on_piece           = on_piece;
+    params.user_data          = &changed;
+    params.word_list          = list;
+    mg_asr_result * listed    = nullptr;
+    CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), n, &params, &listed) == MG_ASR_TRUNCATED);
+    int in_redone = 0;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(listed); ++i) {
+        const mg_asr_piece & piece = *mg_asr_result_piece(listed, i);
+        const int            count = check_changes(piece, *mg_asr_result_piece(all, i));
+        in_redone += piece.parts != nullptr ? count : 0;
+    }
+    std::printf("다시 푼 조각에서 바뀐 자리 %d개\n", in_redone);
+    CHECK(in_redone > 0 && changed.solved == totals.solved && changed.failed == totals.failed);
+    mg_asr_result_free(listed);
+    mg_asr_word_list_free(list);
 
     // 다시 푸는 도중에 취소하면 하던 조각은 버리고 끝난 조각만 남는다. 거의 모든 시간이 다시
     // 푸는 데 들어가므로 여러 때에 취소하면 그 한가운데가 걸린다.

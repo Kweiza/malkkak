@@ -32,7 +32,9 @@ set(TRANSCRIBE_VULKAN ${MG_ASR_VULKAN} CACHE BOOL "" FORCE)
 set(TRANSCRIBE_BUILD_TOOLS ${MG_ASR_TOOLS} CACHE BOOL "" FORCE)
 include(cmake/TranscribeCpp.cmake)
 
-add_library(malgyeol_asr SHARED src/malgyeol_asr.cpp src/pcm_source.cpp)
+# native/jni 가 이 타깃의 SOURCES 를 이 폴더에서의 상대 경로로 읽는다. 시험도 뒤의 목록을 쓴다.
+set(MG_ASR_WORD_SOURCES src/word_list.cpp src/sound.cpp src/particles.cpp)
+add_library(malgyeol_asr SHARED src/malgyeol_asr.cpp src/pcm_source.cpp ${MG_ASR_WORD_SOURCES})
 target_include_directories(malgyeol_asr PUBLIC include PRIVATE src)
 target_link_libraries(malgyeol_asr PRIVATE transcribe ggml)
 target_compile_options(malgyeol_asr PRIVATE -Wall -Wextra -Werror)

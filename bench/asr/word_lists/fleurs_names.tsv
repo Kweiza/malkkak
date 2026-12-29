@@ -1,0 +1,246 @@
+train	81	마로치도르
+train	79	마루치도어
+train	1227	Ring	링
+train	1227	ADT
+train	348	프란시스제크 코왈
+train	384	트리그바손
+train	281	쾰른
+train	978	링구아
+train	1326	그로닝
+train	92	로딘
+train	1184	매슬로우
+train	405	유보트
+train	185	볼로니아
+train	72	사키스 케차기글로
+train	1433	사프미
+train	691	톤레삽
+train	1	스탠포드
+train	160	햄린
+train	160	트렉스
+train	99	페어뱅크스
+train	486	아대륙
+train	892	로쏘해
+train	1296	오야폭
+train	1037	파고 파고
+train	1037	니우에
+train	382	데인로
+train	74	트리안타필로풀로스
+train	74	Zoungla	종글라
+train	1469	고슬링
+train	1390	히피케푸니에
+train	279	깅리치
+train	1065	플렛
+train	283	빌니우스
+train	233	위구르족
+train	224	블레이크
+train	95	이루크츠크
+train	153	버진
+train	178	애틀랜타
+train	1320	사우스셰틀랜드
+train	38	에미상
+train	38	세서미 스트리트
+train	497	사리풀
+train	497	스코폴라민
+train	159	존슨
+train	1432	발라스브라마니안
+train	276	리프 스턴스
+train	383	구스럼
+train	1471	나인스 워드
+train	597	셀라
+train	853	로토루아
+train	1319	스핑크스
+train	1382	한림원
+train	60	파올로
+train	754	왜건
+train	377	가스층
+train	893	크레바스
+train	893	트랙터
+dev	1515	마텔리
+dev	1519	갭 이어
+dev	1523	올블랙스
+dev	1527	마키 크레젤
+dev	1527	안나 오가진스카
+dev	1527	박종석
+dev	1527	슈퍼대회전
+dev	1529	제이미 시미노프
+dev	1533	APS
+dev	1534	Timbuktu	팀북투
+dev	1538	포인트 마리온
+dev	1538	페어몬트
+dev	1538	버팔로 피츠버그
+dev	1540	쿤달리니
+dev	1542	고든 존드로
+dev	1543	에볼라
+dev	1556	다비드 클뢰커 에렌슈트랄
+dev	1564	Moll	몰
+dev	1567	라스 카니타스
+dev	1568	로마니
+dev	1568	집시
+dev	1571	코모로스
+dev	1571	마요트
+dev	1578	라카 싱
+dev	1578	바잔
+dev	1584	비슈케크
+dev	1590	만타
+dev	1591	뉴트 깅리치
+dev	1591	릭 페리
+dev	1591	미셸 바흐만
+dev	1601	오셀롯
+dev	1604	NSA
+dev	1604	캠프 데이비드 어코드
+dev	1605	갈라파고스
+dev	1606	Casa Branca	카사 브랑카
+dev	1609	로빈 우타파
+dev	1615	아리스다고
+dev	1617	크루거
+dev	1617	모잠비크
+dev	1617	짐바브웨
+dev	1617	크로커다일
+dev	1618	센티넬
+dev	1618	빈슨
+dev	1619	카탈로니아
+dev	1621	비잔틴
+dev	1630	알리 벨라스케스
+dev	1630	아담 홀
+dev	1637	마리 앙투아네트
+dev	1637	마리 테레즈
+dev	1637	루이 샤를
+dev	1637	베르사유
+dev	1644	밀러
+dev	1646	오클랜드
+dev	1648	가나안
+dev	1650	록햄프턴
+dev	1652	몰도바
+dev	1653	NPWS
+test	1660	괴테
+test	1660	피히테
+test	1660	슐레겔
+test	1663	코차모 밸리
+test	1663	요세미티
+test	1665	팔레스타인
+test	1669	찬드라 셰카르 솔랑키
+test	1670	플래그스태프
+test	1670	노던 아리조나
+test	1670	글렌 쿠싱
+test	1678	올리버 색스
+test	1679	에어로스미스
+test	1684	아피아
+test	1684	사모아
+test	1684	우폴루
+test	1690	USOC
+test	1695	파 엠브 올리
+test	1699	비슈케크
+test	1700	크러스트
+test	1700	마리아
+test	1701	자그로스
+test	1703	마르텔리
+test	1704	팀북투
+test	1705	드래군
+test	1708	에드 데이비
+test	1708	노먼 램
+test	1712	순다르반스
+test	1712	벵갈
+test	1715	카탈로니아
+test	1716	TMZ
+test	1716	세풀베다
+test	1722	쿠오모
+test	1725	ASUS Eee PC
+test	1725	IT Month
+test	1725	타이베이
+test	1738	티라노사우르스
+test	1739	메카
+test	1744	로스비
+test	1749	비시
+test	1751	카트리나
+test	1751	뉴올리언스
+test	1752	험프백 첩
+test	1759	말라라 발라수브라마니아
+test	1759	신시내티
+test	1759	블루 애쉬
+test	1760	모사사우루스
+test	1763	궁수자리
+test	1764	베드로
+test	1765	아순시온
+test	1765	파라과이
+test	1776	던랩 브로드사이드
+test	1780	쿤달리니
+test	1780	만트라
+test	1781	마다가스카르
+test	1784	그린란드
+test	1784	Erik the Red
+test	1798	TogiNet Radio
+test	1799	카파네도
+test	1804	아이티
+test	1813	카탈루냐
+test	1813	카탈로니아
+test	1816	듀발
+test	1816	밀러
+test	1817	솅겐
+test	1822	다루 이 바드야
+test	1822	카사블랑카
+test	1822	술탄
+test	1826	깁슨
+test	1831	플리트비체
+test	1833	아리스토텔레스
+test	1834	파티마
+test	1844	크러스트
+test	1847	웡칸셍
+test	1847	리셴룽
+test	1848	가지안테프
+test	1849	내셔널 트레저
+test	1858	다니엘 란타뉴
+test	1862	FAA
+test	1862	NextGen
+test	1863	차크라
+test	1864	키르치네르
+test	1864	부에노스아이레스
+test	1865	상트페테르부르크
+test	1876	마리아나
+test	1877	크리스티나 페르난데스 데 키르치네르
+test	1877	부에노스아이레스
+test	1877	라 플라타
+test	1885	MDT
+test	1887	리긴스
+test	1891	라카 싱
+test	1891	차판 보그 바잔
+test	1891	라주 칸델왈
+test	1893	순다르반
+test	1893	맹그로브
+test	1896	USOC
+test	1897	사헬
+test	1899	무함마드
+test	1899	누어
+test	1899	히라
+test	1902	그레이트 야머스
+test	1902	제임스 페이젯
+test	1911	솅겐
+test	1926	아리스토텔레스
+test	1927	엔젤
+test	1927	컨티넘
+test	1929	델 포트로
+test	1945	카사블랑카
+test	1951	고마
+test	1951	니라공고
+test	1960	비버
+test	1964	던랩 브로드 사이드
+test	1965	푸후투카와
+test	1966	Martelly
+test	1967	레이튼
+test	1975	바티칸
+test	1976	사친 텐둘카르
+test	1976	라훌 드라비드
+test	1978	스프링복스
+test	1979	포클랜드
+test	1983	시빌리스
+test	1983	시비스
+test	1983	시비타스
+test	1993	제리
+test	1994	로맨스어
+test	1996	미첼 골리
+test	1996	올드리치 젤리넥
+test	1997	XDR-TB
+test	1999	브레진스키
+test	1999	케네디
+test	1999	린든 존슨
+test	2004	마샤드
+test	2008	발리 아젠다

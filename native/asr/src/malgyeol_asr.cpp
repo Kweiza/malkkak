@@ -3,7 +3,10 @@
 #include "gguf.h"
 #include "pcm_source.h"
 #include "transcribe.h"
+#include "utf8.h"
+#include "word_list.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -23,6 +26,10 @@
 
 struct mg_asr_cancel_token {
     std::atomic<bool> cancelled{ false };
+};
+
+struct mg_asr_word_list {
+    mg::WordList words;
 };
 
 struct mg_asr_engine {
@@ -47,6 +54,8 @@ struct mg_asr_result {
         std::string              first_text;
         std::deque<std::string>  part_texts;
         std::vector<mg_asr_part> parts;
+        std::deque<std::string>  originals;
+        std::vector<mg_asr_change> changes;
         mg_asr_piece             view = {};
     };
 
@@ -183,11 +192,28 @@ struct Run {
     const mg_asr_params & params;
     int64_t               total_samples;
     mg_asr_result &       result;
+
+    // 런타임이 다음에 부를 때까지 들고 있어야 하는 것
+    std::vector<mg::WordCandidate>      candidates = {};
+    std::vector<transcribe_alternative> offered    = {};
 };
 
 bool should_abort(void * user_data) {
     const mg_asr_cancel_token * token = static_cast<const Run *>(user_data)->params.cancel;
     return token != nullptr && token->cancelled.load(std::memory_order_relaxed);
+}
+
+// 받아 적은 글에서 등록한 단어일 만한 자리를 런타임에 내놓는다. tag 는 단어의 번호다.
+int32_t offer_words(const char * const * words, int32_t n_words, const transcribe_alternative ** out, void * user_data) {
+    Run & run      = *static_cast<Run *>(user_data);
+    run.candidates = run.params.word_list->words.find(std::vector<std::string>(words, words + n_words));
+    run.offered.clear();
+    for (const mg::WordCandidate & c : run.candidates) {
+        run.offered.push_back({ c.first_word, c.n_words, c.text.c_str(), c.spoken.empty() ? nullptr : c.spoken.c_str(),
+                                c.bonus, c.entry });
+    }
+    *out = run.offered.data();
+    return static_cast<int32_t>(run.offered.size());
 }
 
 void collect_piece(const transcribe_piece * in, void * user_data) {
@@ -212,7 +238,19 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                                     part.truncated });
         }
     }
-    const bool redone = !piece.parts.empty();
+    piece.changes.reserve(static_cast<size_t>(in->n_changes));
+    for (int32_t i = 0; i < in->n_changes; ++i) {
+        const transcribe_change & change   = in->changes[i];
+        const std::string &       original = piece.originals.emplace_back(change.original);
+        const bool                timed    = change.first_word >= 0;
+        const size_t              first    = timed ? static_cast<size_t>(change.first_word) : 0;
+        const size_t              last     = first + static_cast<size_t>(change.n_words) - 1;
+        piece.changes.push_back({ static_cast<int32_t>(change.tag), change.text_begin, change.text_end, change.first_word,
+                                  change.n_words, timed ? piece.words[first].start_ms : -1,
+                                  timed ? piece.words[last].end_ms : -1, original.c_str(), change.gain });
+    }
+    const bool redone  = !piece.parts.empty();
+    const bool changed = !piece.changes.empty();
     piece.view = { in->index,
                    in->n_pieces,
                    begin + in->begin_sample,
@@ -224,7 +262,9 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                    in->truncated,
                    redone ? piece.first_text.c_str() : nullptr,
                    redone ? piece.parts.data() : nullptr,
-                   in->n_parts };
+                   in->n_parts,
+                   changed ? piece.changes.data() : nullptr,
+                   in->n_changes };
     if (run.params.on_piece != nullptr) {
         run.params.on_piece(&piece.view, run.params.user_data);
     }
@@ -281,12 +321,16 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
 
     transcribe_set_abort_callback(engine.session, should_abort, &run);
     transcribe_set_piece_callback(engine.session, collect_piece, &run);
+    if (params.word_list != nullptr && !params.word_list->words.empty()) {
+        transcribe_set_alternatives_callback(engine.session, offer_words, &run);
+    }
     const auto              started = std::chrono::steady_clock::now();
     const transcribe_status status  = transcribe_run(engine.session, pcm + params.start_sample,
                                                      static_cast<int>(n_samples - params.start_sample), &run_params);
     const double            total   = elapsed_ms(started);
     transcribe_set_abort_callback(engine.session, nullptr, nullptr);
     transcribe_set_piece_callback(engine.session, nullptr, nullptr);
+    transcribe_set_alternatives_callback(engine.session, nullptr, nullptr);
 
     const mg_asr_status mapped = from_runtime(status);
     if (mapped == MG_ASR_OK || mapped == MG_ASR_CANCELLED || mapped == MG_ASR_TRUNCATED) {
@@ -294,6 +338,31 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
         *out = result.release();
     }
     return mapped;
+}
+
+bool valid_list_text(const char * text) {
+    if (text == nullptr) {
+        return false;
+    }
+    const std::string all = text;
+    if (all.empty() || all.size() > MG_ASR_LIST_MAX_BYTES || all.front() == ' ' || all.back() == ' ' ||
+        all.find("  ") != std::string::npos) {
+        return false;
+    }
+    for (const mg::CodePoint & c : mg::decode_utf8(all)) {
+        if (c.value < 0x20 || c.value == 0x7F || c.value == 0xFFFD) {
+            return false;
+        }
+    }
+    return mg::WordList::usable(all);
+}
+
+bool valid_list_word(const mg_asr_list_word & word) {
+    if (!valid_list_text(word.text) || word.reading_count < 0 || word.reading_count > MG_ASR_LIST_MAX_READINGS ||
+        (word.reading_count > 0 && word.readings == nullptr)) {
+        return false;
+    }
+    return std::all_of(word.readings, word.readings + word.reading_count, valid_list_text);
 }
 
 // C 경계 밖으로 예외가 나가지 않게 한다.
@@ -469,6 +538,43 @@ mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
         }
         return opened == MG_ASR_OK ? run_locked(*engine, source.data(), source.size(), chosen, out) : opened;
     });
+}
+
+bool mg_asr_list_word_valid(const mg_asr_list_word * word) {
+    bool valid = false;
+    guarded([&] {
+        valid = word != nullptr && valid_list_word(*word);
+        return MG_ASR_OK;
+    });
+    return valid;
+}
+
+mg_asr_status mg_asr_word_list_new(const mg_asr_list_word * words, int32_t count, mg_asr_word_list ** out) {
+    if (out == nullptr) {
+        return MG_ASR_INVALID_ARGUMENT;
+    }
+    *out = nullptr;
+    return guarded([&]() -> mg_asr_status {
+        if (count < 0 || count > MG_ASR_LIST_MAX_WORDS || (count > 0 && words == nullptr) ||
+            !std::all_of(words, words + count, valid_list_word)) {
+            return MG_ASR_INVALID_ARGUMENT;
+        }
+        std::vector<mg::ListedWord> listed;
+        for (int32_t i = 0; i < count; ++i) {
+            const mg_asr_list_word & word = words[i];
+            listed.push_back({ word.text, { word.readings, word.readings + word.reading_count } });
+        }
+        *out = std::make_unique<mg_asr_word_list>(mg_asr_word_list{ mg::WordList(std::move(listed)) }).release();
+        return MG_ASR_OK;
+    });
+}
+
+void mg_asr_word_list_free(mg_asr_word_list * list) {
+    delete list;
+}
+
+const char * mg_asr_word_list_fingerprint(const mg_asr_word_list * list) {
+    return list != nullptr ? list->words.fingerprint().c_str() : "";
 }
 
 mg_asr_cancel_token * mg_asr_cancel_token_new(void) {

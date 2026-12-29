@@ -91,6 +91,29 @@ typedef struct mg_asr_part {
 } mg_asr_part;
 
 /*
+ * 「자주 쓰는 단어」 로 달라진 자리 하나. 조각의 글과 단어에는 바뀐 말이 들어 있고,
+ * 여기에 원래 말이 있다. 되돌리려면 그 자리에 original 을 놓는다. 시각은 바뀐 말의
+ * 단어(words[first_word] 부터 word_count 개)에서 온다.
+ */
+typedef struct mg_asr_change {
+    int32_t      list_index; /* 이번 목록에 넣은 차례. 지문은 차례를 안 보니 저장할 때는 단어를 적어 둔다 */
+    int32_t      text_begin; /* 조각의 text 에서 바뀐 자리(바이트). 조사와 문장부호까지 낱말 단위다 */
+    int32_t      text_end;
+    int32_t      first_word; /* 조각의 words 에서. 시각을 못 맞췄거나 띄어 쓰지 않는 글이면 -1, 개수 0 */
+    int32_t      word_count;
+    int64_t      start_ms; /* 입력 전체의 처음부터. first_word 가 -1 이면 이것도 -1 */
+    int64_t      end_ms;
+    const char * original; /* 단어를 등록하지 않았으면 나왔을 말 */
+
+    /*
+     * 같은 음성에서 모델이 매긴 두 글의 점수 차이(자연로그): log P(바꾼 글) - log P(원래 글).
+     * 모델은 원래 말을 골랐으므로 거의 늘 0 보다 작다. 작을수록 원래 말을 더 믿었다는 뜻이다.
+     * 별칭과 소리가 비슷해서 바꾼 자리는 단어 대신 별칭을 넣은 글로 매긴 값이다.
+     */
+    float score_gap;
+} mg_asr_change;
+
+/*
  * 런타임이 나눈 조각 하나(35초 이하). 라이브러리만 만들고, 칸은 뒤에만 더한다.
  *
  * 모델이 같은 말을 되풀이하다 출력 길이 한도에 걸린 조각은 같은 음성을 더 짧게 나눠
@@ -114,6 +137,10 @@ typedef struct mg_asr_piece {
     const char *        first_text; /* 처음 풀어 한도에 걸린 글 */
     const mg_asr_part * parts;      /* 차례대로, 조각을 빈틈없이 덮는다 */
     int32_t             part_count;
+
+    /* 자주 쓰는 단어로 달라진 자리. 차례대로이고 겹치지 않는다. 없으면 NULL, 0 이다. */
+    const mg_asr_change * changes;
+    int32_t               change_count;
 } mg_asr_piece;
 
 /*
@@ -121,6 +148,33 @@ typedef struct mg_asr_piece {
  * end_sample / total_samples 다. 포인터는 부르는 동안만 유효하다.
  */
 typedef void (*mg_asr_piece_callback)(const mg_asr_piece * piece, void * user_data);
+
+/*
+ * 자주 쓰는 단어. 등록한 말이 음성에 나오면 등록한 꼴로 적히게 한다.
+ *
+ * 모델은 공식으로 문맥 단어를 받지 않는다. 그래서 조각을 다 받아 적은 뒤 등록한 단어와
+ * 비슷하게 들리는 자리를 찾고, 그 단어를 넣은 글을 모델이 같은 음성에서 다시 채점하게 해
+ * 원래 글과 견준다. 점수가 크게 뒤지지 않을 때만 바꾸고, 비슷한 소리가 없는 자리에 단어를
+ * 새로 끼워 넣지 않는다. 그래도 소리가 비슷한 다른 말을 바꾸는 일이 드물게 있으니 화면은
+ * 바뀐 자리(mg_asr_change)를 보이고 되돌릴 수 있게 한다.
+ *
+ *   - 「피그마」 로 들리는 말을 「Figma」 로 적으려면 readings 에 「피그마」 를 넣는다. 로마자로
+ *     된 단어는 철자로 소리를 어림하지만 자주 틀린다. 읽는 법을 넣어야 잘 맞는다.
+ *   - 조사와 문장부호는 그대로 둔다. 받침이 달라지면 조사를 맞춘다(은/는, 이/가 등).
+ *   - 단어가 없는 목록과 NULL 은 같다. 그때 결과는 이 기능이 없을 때와 비트까지 같다.
+ *   - 언어나 style 을 가리지 않고, 다시 푼 조각에도 똑같이 쓰인다.
+ */
+typedef struct mg_asr_word_list mg_asr_word_list;
+
+typedef struct mg_asr_list_word {
+    const char *         text;     /* 적을 꼴. 낱말 사이는 빈칸 하나 */
+    const char * const * readings; /* 발음 별칭. 없으면 NULL, 0 */
+    int32_t              reading_count;
+} mg_asr_list_word;
+
+#define MG_ASR_LIST_MAX_WORDS    1000
+#define MG_ASR_LIST_MAX_READINGS 8   /* 단어 하나에 */
+#define MG_ASR_LIST_MAX_BYTES    120 /* 단어나 별칭 하나. 한글 40자 */
 
 typedef struct mg_asr_params {
     const char * language; /* "ko" 등 14개 언어 코드, 또는 "auto" */
@@ -143,6 +197,12 @@ typedef struct mg_asr_params {
     mg_asr_cancel_token * cancel; /* 없으면 NULL */
     mg_asr_piece_callback on_piece;
     void *                user_data;
+
+    /*
+     * 자주 쓰는 단어. 없으면 NULL. 전사가 끝날 때까지 놓지 않는다. 이어하기는 앞서와
+     * 지문(mg_asr_word_list_fingerprint)이 같을 때만 한다. 다르면 처음부터 다시 전사한다.
+     */
+    const mg_asr_word_list * word_list;
 } mg_asr_params;
 
 typedef struct mg_asr_backend_info {
@@ -201,7 +261,7 @@ MG_ASR_API void          mg_asr_close(mg_asr_engine * engine);
 /* 문자열은 엔진을 닫을 때까지 유효하다. */
 MG_ASR_API mg_asr_status mg_asr_get_backend_info(const mg_asr_engine * engine, mg_asr_backend_info * out);
 
-/* language = "ko", style = verbatim, 나머지는 0. */
+/* language = "ko", style = verbatim, 나머지는 0 과 NULL. */
 MG_ASR_API mg_asr_params mg_asr_default_params(void);
 
 /*
@@ -225,6 +285,28 @@ MG_ASR_API mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
                                                 const char *          wav_path,
                                                 const mg_asr_params * params,
                                                 mg_asr_result **      out);
+
+/*
+ * 단어로 쓸 수 있는가. 한글, 로마자, 숫자로 된 소리가 둘은 있어야 하고 위의 한도를 지켜야
+ * 한다. 앞뒤 빈칸, 겹친 빈칸, 줄바꿈 같은 제어 문자, 깨진 UTF-8 은 받지 않는다. 한글은
+ * 완성형(NFC)으로 준다. 그림 문자처럼 모델이 적을 수 없는 글자가 든 단어는 받기는 하지만
+ * 전사에 쓰이지 않는다.
+ */
+MG_ASR_API bool mg_asr_list_word_valid(const mg_asr_list_word * word);
+
+/*
+ * words 는 베껴 두므로 부른 뒤에 놓아도 된다. 하나라도 쓸 수 없거나 한도를 넘으면
+ * MG_ASR_INVALID_ARGUMENT 이고 *out 은 NULL 이다. 목록 하나를 여러 전사에 써도 된다.
+ */
+MG_ASR_API mg_asr_status mg_asr_word_list_new(const mg_asr_list_word * words, int32_t count, mg_asr_word_list ** out);
+MG_ASR_API void          mg_asr_word_list_free(mg_asr_word_list * list);
+
+/*
+ * 목록의 지문, 16진수 16자. 단어와 별칭, 고르는 규칙이 같으면 같고 등록한 차례는 상관없다.
+ * NULL 이나 빈 목록이면 빈 글이다. 전사 설정에 함께 적어 두고, 이어하기 전에 견준다.
+ * 목록을 놓을 때까지 유효하다.
+ */
+MG_ASR_API const char * mg_asr_word_list_fingerprint(const mg_asr_word_list * list);
 
 /* 토큰 하나는 전사 한 번에 쓴다. 한 번 취소하면 되돌리지 않는다. */
 MG_ASR_API mg_asr_cancel_token * mg_asr_cancel_token_new(void);
