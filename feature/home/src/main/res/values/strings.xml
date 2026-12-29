@@ -40,6 +40,32 @@
     <string name="home_empty_body">아래 단추를 누르면 바로 녹음을 시작해요. 녹음은 이 기기 안에만 저장돼요.</string>
     <string name="home_empty_filtered">여기에 맞는 녹음이 없어요</string>
 
+    <string name="home_empty_import">가지고 있는 녹음 파일 가져오기</string>
+
+    <string name="home_import">파일 가져오기</string>
+    <string name="home_import_title">가져오는 파일</string>
+    <string name="home_import_close">닫기</string>
+    <string name="home_import_cancel_all">모두 취소</string>
+    <string name="home_import_cancel">%1$s 가져오기 취소</string>
+    <string name="home_import_open">녹음 열기</string>
+    <string name="home_import_waiting">차례를 기다리는 중</string>
+    <string name="home_import_working">가져오는 중 %1$d%%</string>
+    <string name="home_import_working_length">가져오는 중 · %1$s까지</string>
+    <string name="home_import_done">%1$s 가져왔어요. 누르면 열려요.</string>
+    <string name="home_import_done_broken">파일이 중간부터 깨져 있어 앞의 %1$s만 가져왔어요. 누르면 열려요.</string>
+    <string name="home_import_done_shorter">%1$s 가져왔어요. 파일에는 %2$s라고 적혀 있지만 소리는 여기까지만 들어 있어요.</string>
+    <string name="home_import_failed_unreadable">읽을 수 없는 파일이에요. 깨졌거나 이 기기가 모르는 형식일 수 있어요.</string>
+    <string name="home_import_failed_no_audio">이 파일에는 소리가 들어 있지 않아요.</string>
+    <string name="home_import_failed_unsupported">이 기기가 풀 수 없는 소리 형식이에요.</string>
+    <string name="home_import_failed_space">저장공간이 모자라요. 공간을 비운 뒤 다시 가져와 주세요.</string>
+    <string name="home_import_failed_time">오늘 쓸 수 있는 처리 시간을 다 썼어요. 앱을 다시 열고 가져와 주세요.</string>
+    <string name="home_import_failed_save">저장하지 못했어요. 다시 가져와 주세요.</string>
+    <string name="home_import_interrupted_title">가져오지 못한 파일이 있어요</string>
+    <string name="home_import_interrupted_body">앱이 꺼져서 ‘%1$s’ 파일을 끝까지 가져오지 못했어요. 다시 가져와 주세요.</string>
+    <plurals name="home_import_interrupted_body_many">
+        <item quantity="other">앱이 꺼져서 ‘%1$s’ 외 %2$d개를 끝까지 가져오지 못했어요. 다시 가져와 주세요.</item>
+    </plurals>
+
     <string name="home_record">녹음 시작</string>
     <string name="home_recording_open">녹음 화면 열기</string>
 </resources>

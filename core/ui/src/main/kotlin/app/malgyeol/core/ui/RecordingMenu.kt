@@ -45,6 +45,7 @@ fun RecordingMenu(
     onRename: (String) -> Unit,
     onFavorite: (Boolean) -> Unit,
     onMove: (folderId: Long?) -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -69,6 +70,7 @@ fun RecordingMenu(
                 stringResource(if (isFavorite) R.string.ui_favorite_remove else R.string.ui_favorite_add),
             ) { onFavorite(!isFavorite) }
             item(R.drawable.ic_folder_move, stringResource(R.string.ui_folder_move)) { dialog = OpenDialog.MOVE }
+            item(R.drawable.ic_upload, stringResource(R.string.ui_export), onExport)
             item(R.drawable.ic_delete, stringResource(R.string.ui_delete)) { dialog = OpenDialog.DELETE }
         }
     }

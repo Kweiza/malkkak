@@ -9,6 +9,7 @@ android {
 dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:database"))
+    implementation(project(":core:importer"))
     implementation(project(":core:inference"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.datastore.preferences)

@@ -67,6 +67,7 @@ private fun TranscriptSnapshot.line(row: UtteranceEntity, people: Map<Long, Spea
     val untimed = row.piece?.let(pieces::get)
     val said = if (row.firstWord != null && row.lastWord != null) words.subList(row.firstWord, row.lastWord + 1) else emptyList()
     val speaker = row.speakerId?.let(people::get)
+    val original = untimed?.text?.trim() ?: said.joinToString(" ") { it.text }
     return TranscriptLine(
         id = row.id,
         startMillis = row.startMillis,
@@ -76,7 +77,8 @@ private fun TranscriptSnapshot.line(row: UtteranceEntity, people: Map<Long, Spea
             said.all { it.isUncertain == true } -> LineSpeaker.Likely(speaker)
             else -> LineSpeaker.Known(speaker)
         },
-        text = row.editedText ?: untimed?.text?.trim() ?: said.joinToString(" ") { it.text },
+        text = row.editedText ?: original,
+        originalText = original,
         words = said.map(WordRow::toLineWord),
         isFailed = untimed?.isFailed == true && row.editedText == null,
     )

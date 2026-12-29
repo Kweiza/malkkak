@@ -46,6 +46,7 @@ star star
 star_fill star _fill1
 stop stop _fill1
 text article
+upload upload
 usb usb
 warning warning
 LIST

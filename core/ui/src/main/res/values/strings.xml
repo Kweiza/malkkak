@@ -13,6 +13,7 @@
     <string name="ui_favorite_add">즐겨찾기에 추가</string>
     <string name="ui_favorite_remove">즐겨찾기에서 빼기</string>
     <string name="ui_folder_move">폴더로 옮기기</string>
+    <string name="ui_export">내보내기</string>
     <string name="ui_folder_none">폴더 없음</string>
     <string name="ui_folder_new">새 폴더</string>
     <string name="ui_delete_recording_title">녹음을 삭제할까요?</string>

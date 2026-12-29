@@ -72,6 +72,24 @@ class MergedManifestTest {
         assertThat(processes).containsExactly("app.malgyeol.core.engine.host.EngineService", ":engine")
     }
 
+    @Test
+    fun `밖에 열어 둔 화면은 본 화면과 공유 받기 둘뿐이고 파일 제공자는 닫혀 있다`() {
+        val open = listOf("activity", "activity-alias").flatMap { manifest.elements(it) }
+            .filter { it.android("exported") == "true" && it.android("name").startsWith("app.malgyeol") }
+        assertThat(open.map { it.android("name") })
+            .containsExactly("app.malgyeol.MainActivity", "app.malgyeol.core.importer.ShareReceiverActivity")
+
+        val share = open.single { it.android("name").endsWith("ShareReceiverActivity") }
+        fun named(tag: String, attribute: String) = share.getElementsByTagName(tag).let { list ->
+            (0 until list.length).map { (list.item(it) as Element).android(attribute) }
+        }
+        assertThat(named("action", "name")).containsExactly("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE")
+        assertThat(named("data", "mimeType")).containsExactly("audio/*", "video/*", "application/ogg")
+
+        val provider = manifest.elements("provider").single { it.android("name").endsWith("ExportFileProvider") }
+        assertThat(provider.android("exported")).isEqualTo("false")
+    }
+
     private fun Document.elements(tag: String): List<Element> =
         getElementsByTagName(tag).let { list -> (0 until list.length).map { list.item(it) as Element } }
 

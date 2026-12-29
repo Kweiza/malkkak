@@ -14,7 +14,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import app.malgyeol.feature.export.ExportRoute
 import app.malgyeol.feature.home.HomeRoute
+import app.malgyeol.feature.home.ImportNoticeHost
 import app.malgyeol.feature.recording.RecordingOutcomeHost
 import app.malgyeol.feature.recording.RecordingRequests
 import app.malgyeol.feature.recording.RecordingRoute
@@ -28,6 +30,7 @@ import kotlinx.serialization.Serializable
 @Serializable private data object Home
 @Serializable private data object Record
 @Serializable private data class Transcript(val recordingId: String)
+@Serializable private data class Export(val recordingId: String)
 @Serializable private data object Settings
 @Serializable private data object Models
 
@@ -37,6 +40,7 @@ private const val TRANSITION_MILLIS = 260
 fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostController = rememberNavController()) {
     val close: () -> Unit = { navigation.popBackStack(Home, inclusive = false) }
     val openModels: () -> Unit = { navigation.navigate(Models) { launchSingleTop = true } }
+    val openExport: (String) -> Unit = { navigation.navigate(Export(it)) { launchSingleTop = true } }
     NavHost(
         navController = navigation,
         startDestination = Home,
@@ -53,11 +57,16 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
                     navigation.navigate(Record) { launchSingleTop = true }
                 },
                 onOpen = { navigation.navigate(Transcript(it)) { launchSingleTop = true } },
+                onExport = openExport,
                 onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
             )
         }
         composable<Record> { RecordingRoute(onClose = close) }
-        composable<Transcript> { TranscriptRoute(it.toRoute<Transcript>().recordingId, onClose = close, onOpenModels = openModels) }
+        composable<Transcript> { entry ->
+            val id = entry.toRoute<Transcript>().recordingId
+            TranscriptRoute(id, onClose = close, onExport = { openExport(id) }, onOpenModels = openModels)
+        }
+        composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
         composable<Settings> { SettingsRoute(onClose = close, onOpenModels = openModels) }
         composable<Models> { ModelsRoute(onClose = { navigation.popBackStack() }) }
     }
@@ -71,4 +80,6 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
     )
     ModelGuideHost(onOpenModels = openModels)
     RecoveryNoticeHost()
+    // 녹음하는 중에 파일이 들어오면 녹음 화면을 치우지 않는다. 진행 상황은 알림에도 있다.
+    ImportNoticeHost(onArrived = { if (navigation.currentDestination?.hasRoute<Record>() != true) close() })
 }

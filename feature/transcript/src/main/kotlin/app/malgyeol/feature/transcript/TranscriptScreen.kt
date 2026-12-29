@@ -60,7 +60,7 @@ import app.malgyeol.core.ui.R as UiR
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onOpenModels: () -> Unit) {
+fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onExport: () -> Unit, onOpenModels: () -> Unit) {
     val viewModel = hiltViewModel<TranscriptViewModel, TranscriptViewModel.Factory>(key = recordingId) {
         it.create(recordingId)
     }
@@ -81,7 +81,7 @@ fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onOpenModels: () -
             TopAppBar(
                 title = {},
                 navigationIcon = { BackButton(onClose) },
-                actions = { if (shown != null) DetailActions(shown.recording, folders, viewModel.editor) },
+                actions = { if (shown != null) DetailActions(shown.recording, folders, viewModel.editor, onExport) },
             )
         },
         bottomBar = {
@@ -159,7 +159,7 @@ fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onOpenModels: () -
 }
 
 @Composable
-private fun DetailActions(recording: Recording, folders: List<Folder>, editor: RecordingEditor) {
+private fun DetailActions(recording: Recording, folders: List<Folder>, editor: RecordingEditor, onExport: () -> Unit) {
     val choices = remember(folders) { folders.map { FolderChoice(it.id, it.name) } }
     IconButton({ editor.setFavorite(recording.id, !recording.isFavorite) }) {
         Icon(
@@ -175,6 +175,7 @@ private fun DetailActions(recording: Recording, folders: List<Folder>, editor: R
         onRename = { editor.rename(recording.id, it) },
         onFavorite = { editor.setFavorite(recording.id, it) },
         onMove = { editor.moveToFolder(recording.id, it) },
+        onExport = onExport,
         onDelete = { editor.delete(recording.id) },
     )
 }

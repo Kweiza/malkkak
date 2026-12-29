@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export_title">내보내기</string>
+    <string name="export_untitled">녹음</string>
+    <string name="export_section_what">내보낼 것</string>
+    <string name="export_audio">원본 오디오</string>
+    <string name="export_audio_recorded">녹음한 그대로 · %1$s · %2$s</string>
+    <string name="export_audio_imported">가져온 파일 그대로 · %1$s · %2$s</string>
+    <string name="export_audio_missing">소리 파일이 없거나 아직 마무리하지 못했어요</string>
+    <string name="export_txt">글 (TXT)</string>
+    <string name="export_txt_body">어디서나 열리는 글 파일</string>
+    <string name="export_srt">자막 (SRT)</string>
+    <string name="export_srt_body">영상 편집기와 재생기가 가장 널리 읽는 자막</string>
+    <string name="export_vtt">자막 (VTT)</string>
+    <string name="export_vtt_body">웹 영상에 쓰는 자막</string>
+    <string name="export_md">마크다운 (MD)</string>
+    <string name="export_md_body">노트 앱에 붙이기 좋은 글</string>
+    <string name="export_json">데이터 (JSON)</string>
+    <string name="export_json_body">단어마다의 시각과 화자까지 담은 파일</string>
+    <string name="export_no_text">글과 자막은 전사가 끝난 녹음만 내보낼 수 있어요.</string>
+
+    <string name="export_section_options">넣을 것</string>
+    <string name="export_option_speakers">화자</string>
+    <string name="export_option_speakers_body">누가 말했는지 적어요. 확실하지 않은 곳은 그렇다고 함께 적어요.</string>
+    <string name="export_option_names">화자 이름</string>
+    <string name="export_option_names_body">끄면 붙인 이름 대신 ‘화자 1’처럼 번호로 적어요.</string>
+    <string name="export_option_times">시각</string>
+    <string name="export_option_times_body">말한 시각을 함께 적어요.</string>
+    <string name="export_option_edited">고친 글</string>
+    <string name="export_option_edited_body">끄면 모델이 받아 적은 원문 그대로 내보내요.</string>
+
+    <string name="export_save">저장</string>
+    <string name="export_share">공유</string>
+    <string name="export_saved_title">저장했어요</string>
+    <string name="export_saved_body">고른 자리에 파일을 저장했어요.</string>
+    <string name="export_failed_title">내보내지 못했어요</string>
+    <string name="export_failed_body">파일을 끝까지 쓰지 못했어요. 저장공간과 고른 자리를 확인하고 다시 해 주세요.</string>
+
+    <!-- 내보낸 파일 안에 들어가는 말. -->
+    <string name="export_label_speaker">화자 %1$d</string>
+    <string name="export_label_speaker_unknown">화자 모름</string>
+    <string name="export_label_uncertain">추정</string>
+    <string name="export_label_partly_uncertain">일부 불확실</string>
+    <string name="export_label_overlapped">겹쳐 말함</string>
+    <string name="export_label_failed">전사하지 못한 부분</string>
+</resources>

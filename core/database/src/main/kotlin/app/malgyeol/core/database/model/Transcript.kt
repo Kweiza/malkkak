@@ -17,6 +17,8 @@ data class TranscriptLine(
     val words: List<LineWord>,
     /** 전사하지 못한 구간. 사람이 글을 적어 넣으면 false 가 된다. */
     val isFailed: Boolean = false,
+    /** 모델이 받아 적은 그대로의 글. 전사하지 못한 구간이면 비어 있다. */
+    val originalText: String = text,
 )
 
 data class LineWord(

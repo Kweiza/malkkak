@@ -17,10 +17,13 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:database` | Room 표, 저장소, 처리 대기열, 지우기 | common, inference |
 | `:core:processing` | 녹음 하나를 끝까지 처리하는 순서, 쉬기와 이어 하기, 처리 서비스와 알림 | common, audio, database, inference, ui |
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
+| `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
+| `:core:export` | 전사 결과를 TXT, SRT, VTT, JSON, Markdown 글로 만드는 순수 함수. 자기 입력 모델만 안다. 순수 JVM | 없음 |
 | `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘 | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
-| `:feature:home` | 목록, 폴더, 찾기 | common, audio, database, inference, ui |
+| `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, ui |
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기) | common, audio, database, inference, processing, ui |
+| `:feature:export` | 내보내기 화면, 고른 자리에 저장하기와 공유하기 | common, database, export, importer, ui |
 | `:feature:settings` | 소리 처리와 전사 장치 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 앱 정보 | common, audio, inference, modelmanager, processing, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
@@ -70,6 +73,51 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 앱만 죽으면 이미 쓴 것은 모두 남습니다. 전원이 끊기면 마지막 fsync 뒤 최대 2초쯤을 잃을 수 있습니다(설계값, 실기기 미검증).
 
 지울 때는 폴더 이름을 `<id>.deleted` 로 바꾸고, 행을 지우고, 파일을 지웁니다. 중간에 죽어도 지운 녹음이 되살아나지 않습니다.
+
+## 가져오기
+
+```
+공유 메뉴 ─▶ ShareReceiverActivity ─┐
+파일 고르기(SAF) ─▶ 홈 ─────────────┴▶ ImportService ─▶ ImportQueue ─▶ RecordingImporter
+                                                                    │ MediaExtractor, MediaCodec
+     files/imports/<실행>/<id>/audio.wav  ◀─ 모노로 섞고 빈 시간 채우기 ─┘
+                     └─ 다 되면 폴더째 옮김 ─▶ files/recordings/<id>/
+```
+
+- 가져온 소리는 **이 앱의 녹음과 같은 꼴**(16비트 모노 WAV)이 됩니다. 재생, 처리, 지우기가 녹음과 가져온 것을 가리지 않습니다. 표본율은 원래 것을 지키고, 48kHz 를 넘을 때만 48kHz 로 낮춥니다. 다채널은 ITU 계수로 섞고 저음 채널은 뺍니다.
+- 몇만 표본씩 풀어 바로 파일에 씁니다. 한 시간짜리도 메모리에 다 올리지 않습니다.
+- 한 번에 하나씩 합니다. 줄은 메모리에만 있습니다. 다른 앱이 건넨 읽기 권한은 앱이 죽으면 사라져서 이어 할 수 없기 때문입니다. 대신 끝내지 못한 파일의 이름을 다음 실행 때 알립니다.
+- 읽기 권한은 받은 화면의 수명과 같습니다. 그 화면은 바로 닫히므로 `ClipData` 로 서비스에 다시 넘깁니다. 권한이 없는 주소를 넘기려 하면 시스템이 예외를 던지므로, 그 파일만 못 읽는 것으로 끝나게 하나씩 나눠 보냅니다.
+- 서비스 종류는 Android 15 부터 `mediaProcessing`, 14 에서는 `dataSync` 입니다(14 에는 앞의 것이 없습니다).
+
+### 원본도 둘지
+
+받은 파일이 해독한 WAV 의 **절반 이하일 때만** 같은 폴더에 `original.<확장자>` 로 그대로 둡니다. 한 시간 기준으로 WAV 는 346MB(48kHz), 128kbps M4A 는 58MB, 256kbps 는 115MB 입니다. 휴대폰 녹음은 원본을 함께 두어도 1.2~1.3배이고, 내보낼 때 받은 그대로(스테레오, 원래 압축) 돌려줄 수 있습니다. 영상과 무손실 파일은 몇 배로 커지는데 말소리로는 WAV 보다 나을 것이 없어 두지 않습니다. 원본을 둘 공간이 모자라면 WAV 만 두고 가져오기는 성공입니다.
+
+공간은 쓰면서 셉니다. 풀린 크기를 미리 알 수 없어서입니다(파일에 적힌 길이가 틀리기도 합니다). 녹음할 자리로 512MB 를 남기고, 거기에 닿으면 멈추고 치웁니다.
+
+### 시간축
+
+전사 시각이 원본 파일의 시각과 같아야 그 영상의 자막으로 쓸 수 있습니다.
+
+- 영상에서 소리가 늦게 시작하거나 도중에 끊긴 곳은 무음으로 채웁니다(`Timeline`). 바로 앞 조각에서 뛰었고 처음부터 센 자리로도 모자랄 때만 빈 곳으로 봅니다. 한쪽만 보면 OGG 나 시계가 느린 기기의 파일에서 말 사이에 무음이 낍니다.
+- 파일에 적힌 길이는 믿지 않습니다. 소리가 끝날 때까지 풀고, 적힌 것보다 짧으면 화면에 알립니다. 길이가 틀리면 추출기가 셈한 끝 무음(`encoder-padding`)도 틀려 소리가 통째로 밀리므로(확인한 예에서 192ms) 있을 수 없는 값은 버립니다.
+- 해독기의 입력 버퍼보다 큰 조각은 G.711 에서 나옵니다. 나눠 넣습니다.
+
+### 죽었을 때
+
+`files/imports/` 아래의 것은 아직 녹음이 아닙니다. 폴더 이름이 이번 실행의 표식이라, 다음에 켤 때 다른 표식의 폴더를 모두 지웁니다. 다 풀린 뒤에 행을 넣고, 폴더를 옮기고, 행을 `SAVED` 로 바꿉니다. 그 사이에 죽으면 녹음의 복구가 이어서 마무리합니다.
+
+## 내보내기
+
+`:core:export` 는 `ExportDocument` 를 받아 글을 돌려주는 순수 함수 `render` 하나입니다. DB 를 모릅니다. 파일로 쓰고 공유하는 일은 `:feature:export` 의 `ExportWriter` 가 합니다.
+
+- 화자가 불확실하면 **모든 형식**에서 그렇다고 적습니다. 발화의 화자가 맞아도 몇 단어가 불확실하면 「일부 불확실」로 가릅니다. 나누지 않은 녹음에는 화자 자리를 만들지 않습니다.
+- 자막은 한 줄 40칸(한글은 두 칸), 두 줄, 7초를 넘지 않게 단어 시각에서 끊습니다. SRT 는 겹치는 자막을 다루지 못하는 재생기가 많아 차례로 세우고, VTT 는 함께 말한 시각을 그대로 둡니다. SRT 는 CRLF 와 쉼표, VTT 는 LF 와 점을 쓰고 `&`, `<`, `>` 를 바꿔 적습니다.
+- 고친 글로 자막을 만들 때는 원문과 같은 단어의 시각을 쓰고, 새로 쓴 말은 그 사이를 나눕니다.
+- 소리는 받은 원본이 있으면 그것을, 없으면 WAV 를 내보냅니다.
+- 나가는 길은 사용자가 고른 자리(`CREATE_DOCUMENT`)와 공유 창 둘뿐입니다. 공유하는 소리는 복사하지 않고 읽기 권한만 줍니다. 공유하는 글은 `cache/exports/` 에 만들고, 받는 앱이 다 읽었는지 알 길이 없어 한 시간이 지난 것을 다음에 공유하거나 앱을 켤 때 지웁니다.
+- 전사 결과는 `StoredTranscripts` 가 DB 의 것을 옮겨 담습니다. 전사가 끝까지 가지 않은 녹음은 소리만 고를 수 있습니다. 앞부분만 있는 글을 전체처럼 내보내지 않기 위해서입니다. 전사하지 못한 구간은 빠뜨리지 않고 그렇다고 적습니다.
 
 ## DB
 
@@ -208,7 +256,14 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 죽은 녹음 찾기와 등록 | `feature/recording` `RecordingRecoveryTest` |
 | 끊김, 뒤집힌 비트, 다른 크기, 공간 부족, 쓰지 못하는 저장소, 앱이 죽음, 손상 복구, 업데이트, 파일 설치 | `core/modelmanager` `DownloadTest`, `LocalInstallTest` |
 | 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
-| 두 판의 권한, 백업 규칙 | `app` `MergedManifestTest` |
+| 채널 섞기, 표본 형식, 빈 시간 채우기, 못 믿을 길이 | `core/importer` `DecodeRulesTest` |
+| 원본 보관 규칙, 제목과 확장자, 시각. 줄의 차례, 취소, 실패, 죽은 뒤 치우기 | `core/importer` `ImportRulesTest`, `ImportQueueTest` |
+| 형식마다 기준 출력과 한 글자도 다르지 않음(`UPDATE_GOLDEN=1` 로 다시 만듦) | `core/export` `GoldenTest` |
+| 자막의 줄 길이, 겹침, 1시간 넘는 시각, 특수 문자, 불확실한 화자 | `core/export` `SubtitleTest`, `SpeakerTest`, `MarkdownTest` |
+| 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때 | `feature/export` `ExportWriterTest` |
+| 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
+| 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
+| 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |
 | 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때 | `app/e2e` (기기나 에뮬레이터) |
@@ -232,3 +287,5 @@ lint 는 릴리스 빌드와 한 명령에 넣지 않습니다. 생성 코드를
 | 몇 시간짜리 녹음, 4GB 를 넘는 녹음 | 파일 형식만 단위 시험 통과, 실기기 미검증 |
 | 전원이 끊겼을 때 잃는 길이 | 미검증 |
 | 배터리 소모, One UI 의 배터리 최적화가 녹음을 끊는지 | 미검증 |
+| Samsung 음성 녹음 앱의 공유 단추로 가져오기, 삼성 해독기로 풀기 | 같은 꼴의 파일로 에뮬레이터만 확인, 실기기 미검증 |
+| 받는 앱(메신저, 자막 재생기)이 내보낸 파일을 여는지 | 미검증. 자막은 ffprobe 로만 읽어 봄 |

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_share_label">녹음으로 가져오기</string>
+    <string name="import_untitled">가져온 녹음</string>
+    <string name="import_input_name">가져온 %1$s 파일</string>
+    <string name="import_input_name_unknown">가져온 파일</string>
+
+    <string name="import_channel">가져오기</string>
+    <string name="import_working">파일을 가져오는 중</string>
+    <string name="import_count">%2$d개 가운데 %1$d번째</string>
+    <string name="import_finished">가져오기가 끝났어요</string>
+    <plurals name="import_result_done">
+        <item quantity="other">%1$d개를 가져왔어요.</item>
+    </plurals>
+    <plurals name="import_result_failed">
+        <item quantity="other">%1$d개는 가져오지 못했어요.</item>
+    </plurals>
+</resources>

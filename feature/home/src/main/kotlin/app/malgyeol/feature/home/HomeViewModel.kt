@@ -18,6 +18,7 @@ import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingQuery
 import app.malgyeol.core.database.model.RecordingSort
+import app.malgyeol.core.importer.Importer
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -64,6 +65,7 @@ class HomeViewModel @Inject constructor(
     private val repository: RecordingRepository,
     val editor: RecordingEditor,
     val recorder: Recorder,
+    val importer: Importer,
     processing: ProcessingRepository,
     models: VerifiedModels,
 ) : ViewModel() {

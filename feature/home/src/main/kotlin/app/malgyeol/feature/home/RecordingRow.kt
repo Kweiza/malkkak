@@ -73,6 +73,7 @@ internal fun RecordingRow(
     shape: Shape,
     hasDivider: Boolean,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     editor: RecordingEditor,
     modifier: Modifier = Modifier,
 ) {
@@ -112,6 +113,7 @@ internal fun RecordingRow(
                         onRename = { editor.rename(recording.id, it) },
                         onFavorite = { editor.setFavorite(recording.id, it) },
                         onMove = { editor.moveToFolder(recording.id, it) },
+                        onExport = onExport,
                         onDelete = { editor.delete(recording.id) },
                     )
                 }

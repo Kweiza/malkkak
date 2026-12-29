@@ -2,6 +2,8 @@ package app.malgyeol.feature.home
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -76,22 +79,30 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import app.malgyeol.core.ui.R as UiR
 
+/** 어느 파일을 풀 수 있는지는 기기가 정하므로 종류를 더 좁히지 않는다. OGG 를 application 으로 알려 주는 앱도 있다. */
+private val IMPORTABLE_TYPES = arrayOf("audio/*", "video/*", "application/ogg")
+
 /** @param onRecord 녹음 화면을 연다. 이미 녹음 중이면 그 녹음이 보인다. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeRoute(
     onRecord: (folderId: Long?) -> Unit,
     onOpen: (recordingId: String) -> Unit,
+    onExport: (recordingId: String) -> Unit,
     onSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recorderState by viewModel.recorder.state.collectAsStateWithLifecycle()
+    val imports by viewModel.importer.queue.items.collectAsStateWithLifecycle()
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var isManagingFolders by rememberSaveable { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val activeId = (recorderState as? RecorderState.Active)?.recordingId
     val closeSearch = { isSearching = false; viewModel.search("") }
+    val folderId = (state.filter as? HomeFilter.InFolder)?.id
+    val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { viewModel.importer.start(it, folderId) }
+    val pickFiles = { picker.launch(IMPORTABLE_TYPES) }
 
     ReportDrawnWhen { state.recordings != null }
     BackHandler(isSearching, closeSearch)
@@ -101,22 +112,23 @@ fun HomeRoute(
             if (isSearching) {
                 SearchBar(state.searchText, viewModel::search, closeSearch)
             } else {
-                HomeBar(state.sort, viewModel::sortBy, onSearch = { isSearching = true }, onSettings, scroll)
+                HomeBar(state.sort, viewModel::sortBy, onImport = pickFiles, onSearch = { isSearching = true }, onSettings, scroll)
             }
         },
         bottomBar = {
             RecordBar(
                 isRecording = recorderState.isBusy,
                 elapsed = { viewModel.recorder.meter.collectAsStateWithLifecycle().value.elapsedMillis },
-                onClick = { onRecord((state.filter as? HomeFilter.InFolder)?.id) },
+                onClick = { onRecord(folderId) },
             )
         },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
             Filters(state.filter, state.folders, viewModel::show, onManage = { isManagingFolders = true })
+            ImportPanel(imports, viewModel.importer.queue, onOpen)
             val recordings = state.recordings ?: return@Column
             if (recordings.isEmpty()) {
-                EmptyList(state.isNarrowed)
+                EmptyList(state.isNarrowed, onImport = pickFiles)
                 return@Column
             }
             val today = LocalDate.now()
@@ -140,6 +152,7 @@ fun HomeRoute(
                             onOpen = {
                                 if (recording.id == activeId) onRecord(null) else onOpen(recording.id)
                             },
+                            onExport = { onExport(recording.id) },
                             editor = viewModel.editor,
                             modifier = Modifier.animateItem(),
                         )
@@ -176,6 +189,7 @@ private fun HomeSection.text(): String = when (this) {
 private fun HomeBar(
     sort: RecordingSort,
     onSort: (RecordingSort) -> Unit,
+    onImport: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     scroll: TopAppBarScrollBehavior,
@@ -183,6 +197,9 @@ private fun HomeBar(
     LargeTopAppBar(
         title = { Text(stringResource(R.string.home_title)) },
         actions = {
+            IconButton(onImport) {
+                Icon(painterResource(UiR.drawable.ic_download), stringResource(R.string.home_import))
+            }
             IconButton(onSearch) {
                 Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.home_search))
             }
@@ -279,7 +296,7 @@ private fun Filters(selected: HomeFilter, folders: List<Folder>, onSelect: (Home
 }
 
 @Composable
-private fun EmptyList(isNarrowed: Boolean) {
+private fun EmptyList(isNarrowed: Boolean, onImport: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 40.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
@@ -294,6 +311,7 @@ private fun EmptyList(isNarrowed: Boolean) {
                 stringResource(R.string.home_empty_body),
                 color = muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
             )
+            TextButton(onImport) { Text(stringResource(R.string.home_empty_import)) }
         }
     }
 }

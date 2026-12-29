@@ -1,0 +1,336 @@
+package app.malgyeol.core.importer
+
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.room3.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import app.malgyeol.core.audio.capture.StorageProbe
+import app.malgyeol.core.audio.wav.WavReader
+import app.malgyeol.core.common.ProcessSession
+import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.MalgyeolDatabase
+import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.model.Recording
+import app.malgyeol.core.database.model.RecordingQuery
+import app.malgyeol.core.database.model.RecordingState
+import app.malgyeol.core.importer.decode.AudioDecoder
+import app.malgyeol.core.importer.decode.DeclaredLength
+import app.malgyeol.core.importer.decode.DecodeEnd
+import app.malgyeol.core.importer.decode.DecodedAudio
+import app.malgyeol.core.importer.decode.PcmEncoding
+import app.malgyeol.core.importer.decode.PcmLayout
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import java.io.FileDescriptor
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** 해독기만 가짜로 바꾸고 파일과 DB 는 진짜로 쓴다. 진짜 해독은 scripts/android/verify_import.py 가 기기에서 본다. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ImportQueueTest {
+    @get:Rule val folder = TemporaryFolder()
+    private lateinit var database: MalgyeolDatabase
+    private lateinit var repository: RecordingRepository
+    private lateinit var files: RecordingFiles
+    private var freeBytes = 10L * 1024 * 1024 * 1024
+    private val decoder = FakeDecoder()
+
+    @Before
+    fun setUp() {
+        files = RecordingFiles(folder.newFolder("recordings"))
+        database = Room.databaseBuilder<MalgyeolDatabase>(
+            RuntimeEnvironment.getApplication(), folder.root.resolve("test.db").path,
+        ).setDriver(BundledSQLiteDriver()).build()
+        repository = RecordingRepository(database, ProcessSession("지금"), files, Dispatchers.IO)
+    }
+
+    @After
+    fun tearDown() = database.close()
+
+    private val staged: File get() = folder.root.resolve("imports")
+
+    private fun queue(session: String = "지금"): ImportQueue {
+        val staging = ImportStaging(staged, ProcessSession(session))
+        val storage = StorageProbe { freeBytes }
+        val sources = object : SourceFiles {
+            override fun describe(uri: Uri): SourceInfo {
+                val file = File(checkNotNull(uri.path))
+                return SourceInfo(file.name, extensionOf(file.name), 1_700_000_000_000)
+            }
+
+            override fun open(uri: Uri): ParcelFileDescriptor {
+                val file = File(checkNotNull(uri.path))
+                if (!file.exists()) throw ImportException(ImportProblem.UNREADABLE)
+                return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+        }
+        val importer = RecordingImporter(
+            RuntimeEnvironment.getApplication(), sources, decoder, staging, files, repository, storage, Dispatchers.IO,
+        )
+        return ImportQueue(importer, sources, staging, storage, Dispatchers.IO)
+    }
+
+    private fun source(name: String, bytes: Int = 1_000): Uri =
+        Uri.fromFile(folder.root.resolve(name).apply { writeBytes(ByteArray(bytes) { it.toByte() }) })
+
+    private suspend fun recordings(): List<Recording> = repository.observe(RecordingQuery()).first()
+
+    /** 가져오는 자리에 남은 파일. */
+    private fun leftovers(): List<String> = staged.walk().filter(File::isFile).map { it.name }.toList()
+
+    @Test
+    fun `가져온 파일은 녹음이 되고 원본이 함께 남는다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("주간 회의.m4a")), folderId = null)
+        queue.drain()
+
+        val item = queue.items.value.single()
+        assertThat(item.status).isEqualTo(ImportStatus.Done(durationMillis = 2_000))
+        val recording = recordings().single()
+        assertThat(recording.id).isEqualTo(item.id)
+        assertThat(recording.title).isEqualTo("주간 회의")
+        assertThat(recording.state).isEqualTo(RecordingState.SAVED)
+        assertThat(recording.isRecovered).isFalse()
+        assertThat(recording.durationMillis).isEqualTo(2_000)
+        assertThat(recording.createdAt).isEqualTo(1_700_000_000_000)
+        assertThat(recording.inputName).isEqualTo("가져온 M4A 파일")
+        assertThat(recording.channels).isEqualTo(1)
+
+        val original = checkNotNull(files.importedOriginal(item.id))
+        assertThat(original.name).isEqualTo("original.m4a")
+        assertThat(original.readBytes()).isEqualTo(ByteArray(1_000) { it.toByte() })
+        assertThat(recording.sizeBytes).isEqualTo(files.audio(item.id).length() + 1_000)
+        assertThat(files.directory(item.id).list()!!.toList()).containsExactly("audio.wav", "original.m4a")
+        assertThat(leftovers()).isEmpty()
+    }
+
+    @Test
+    fun `표본은 하나도 바뀌지 않고 WAV 에 담긴다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("a.wav")), null)
+        queue.drain()
+        WavReader(files.audio(queue.items.value.single().id)).use { wav ->
+            assertThat(wav.format.sampleRateHz).isEqualTo(48_000)
+            val bytes = ByteArray(wav.frames.toInt() * 2)
+            var at = 0
+            val part = ByteArray(4_096)
+            while (true) {
+                val count = wav.read(part)
+                if (count < 0) break
+                part.copyInto(bytes, at, 0, count)
+                at += count
+            }
+            assertThat(bytes).isEqualTo(decoder.monoBytes())
+        }
+    }
+
+    @Test
+    fun `48kHz 를 넘으면 낮추고 길이는 지킨다`() = runBlocking<Unit> {
+        decoder.layout = PcmLayout(96_000, 2, 0xC, PcmEncoding.S16)
+        val queue = queue()
+        queue.add(listOf(source("a.flac")), null)
+        queue.drain()
+        val recording = recordings().single()
+        assertThat(recording.sampleRateHz).isEqualTo(48_000)
+        assertThat(recording.durationMillis).isEqualTo(2_000)
+    }
+
+    @Test
+    fun `도중에 표본율이 바뀌어도 시간이 늘거나 줄지 않는다`() = runBlocking<Unit> {
+        decoder.laterLayout = PcmLayout(24_000, 1, 0, PcmEncoding.S16)
+        val queue = queue()
+        queue.add(listOf(source("a.ogg")), null)
+        queue.drain()
+        assertThat(abs(recordings().single().durationMillis - 2_000)).isAtMost(1)
+    }
+
+    @Test
+    fun `큰 원본은 두지 않는다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("영상.mp4", bytes = 150_000)), null)
+        queue.drain()
+        val recording = recordings().single()
+        assertThat(files.importedOriginal(recording.id)).isNull()
+        assertThat(recording.sizeBytes).isEqualTo(files.audio(recording.id).length())
+    }
+
+    @Test
+    fun `하나가 실패해도 나머지는 가져오고 실패한 것은 흔적이 없다`() = runBlocking<Unit> {
+        val queue = queue()
+        decoder.failure = 77L to ImportProblem.NO_AUDIO
+        queue.add(
+            listOf(source("소리 없음.mp4", 77), Uri.fromFile(folder.root.resolve("없는 파일.mp3")), source("정상.mp3")), null,
+        )
+        queue.drain()
+        assertThat(queue.items.value.map { it.status }).containsExactly(
+            ImportStatus.Failed(ImportProblem.NO_AUDIO),
+            ImportStatus.Failed(ImportProblem.UNREADABLE),
+            ImportStatus.Done(2_000),
+        ).inOrder()
+        assertThat(recordings().map { it.title }).containsExactly("정상")
+        assertThat(files.storedIds()).hasSize(1)
+        assertThat(leftovers()).isEmpty()
+
+        queue.dismissSettled()
+        assertThat(queue.items.value).isEmpty()
+    }
+
+    @Test
+    fun `한 표본도 없으면 가져오지 못한 것이다`() = runBlocking<Unit> {
+        decoder.pieces = 0
+        val queue = queue()
+        queue.add(listOf(source("빈 것.m4a")), null)
+        queue.drain()
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Failed(ImportProblem.NO_AUDIO))
+        assertThat(recordings()).isEmpty()
+    }
+
+    @Test
+    fun `도중에 깨진 파일은 앞부분을 남기고 그렇다고 말한다`() = runBlocking<Unit> {
+        decoder.end = DecodeEnd.BROKEN
+        val queue = queue()
+        queue.add(listOf(source("깨짐.mp3")), null)
+        queue.drain()
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Done(2_000, Shortfall.Broken))
+        assertThat(recordings()).hasSize(1)
+    }
+
+    @Test
+    fun `적힌 길이가 열 배 길거나 짧아도 실제 소리만큼 가져온다`() = runBlocking<Unit> {
+        val queue = queue()
+        decoder.declaredMillis = 200
+        queue.add(listOf(source("짧게 적힘.m4a")), null)
+        queue.drain()
+        decoder.declaredMillis = 20_000
+        queue.add(listOf(source("길게 적힘.m4a")), null)
+        queue.drain()
+        assertThat(queue.items.value.map { it.status })
+            .containsExactly(ImportStatus.Done(2_000), ImportStatus.Done(2_000, Shortfall.Shorter(20_000))).inOrder()
+    }
+
+    @Test
+    fun `공간이 모자라면 쓰던 것을 지우고 녹음할 자리를 남긴다`() = runBlocking<Unit> {
+        freeBytes = SpaceGuard.ROOM_FOR_RECORDING + 1_000
+        val queue = queue()
+        queue.add(listOf(source("a.m4a")), null)
+        queue.drain()
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Failed(ImportProblem.NO_SPACE))
+        assertThat(recordings()).isEmpty()
+        assertThat(leftovers()).isEmpty()
+    }
+
+    @Test
+    fun `하고 있는 것을 그만두면 지우고 다음 것으로 넘어간다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("그만둘 것.m4a"), source("기다리다 그만둘 것.m4a"), source("남길 것.m4a")), null)
+        val (first, second, third) = queue.items.value.map { it.id }
+        val reached = CompletableDeferred<Unit>()
+        val released = CountDownLatch(1)
+        decoder.onPiece = { reached.complete(Unit); released.await() }
+        val worker = launch { queue.drain() }
+        reached.await()
+        queue.cancel(first)
+        queue.cancel(second)
+        released.countDown()
+        worker.join()
+        assertThat(queue.items.value.map { it.id }).containsExactly(third)
+        assertThat(recordings().map { it.title }).containsExactly("남길 것")
+        assertThat(leftovers()).isEmpty()
+    }
+
+    @Test
+    fun `줄이 통째로 멈추면 남은 것에 까닭을 적는다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("a.m4a"), source("b.m4a")), null)
+        val reached = CompletableDeferred<Unit>()
+        val released = CountDownLatch(1)
+        decoder.onPiece = { reached.complete(Unit); released.await() }
+        val worker = launch { queue.drain() }
+        reached.await()
+        worker.cancel()
+        queue.abort(ImportProblem.TIME_LIMIT)
+        released.countDown()
+        worker.join()
+        assertThat(queue.items.value.map { it.status }.distinct()).containsExactly(ImportStatus.Failed(ImportProblem.TIME_LIMIT))
+        assertThat(recordings()).isEmpty()
+    }
+
+    @Test
+    fun `앱이 죽으면 가져오던 것을 지우고 이름을 알린다`() = runBlocking<Unit> {
+        val dead = ImportStaging(staged, ProcessSession("죽은 실행"))
+        dead.create("1", "나 회의.m4a")
+        File(dead.directory("1"), "audio.wav").writeBytes(ByteArray(100))
+        dead.create("2", "가 회의.m4a")
+        val alive = queue()
+        alive.add(listOf(source("지금 것.m4a")), null)
+
+        alive.clearLeftovers()
+
+        assertThat(alive.interrupted.value).containsExactly("가 회의.m4a", "나 회의.m4a").inOrder()
+        assertThat(staged.list()!!.toList()).containsExactly("지금")
+        // 녹음 복구가 볼 자리에는 처음부터 아무것도 없었다.
+        assertThat(files.storedIds()).isEmpty()
+        alive.drain()
+        assertThat(recordings()).hasSize(1)
+
+        alive.acknowledgeInterrupted()
+        alive.clearLeftovers()
+        assertThat(alive.interrupted.value).isEmpty()
+    }
+
+    /** 1초짜리 조각 둘을 낸다. */
+    private class FakeDecoder : AudioDecoder {
+        var layout = PcmLayout(48_000, 1, 0, PcmEncoding.S16)
+        var laterLayout: PcmLayout? = null
+        var pieces = 2
+        var end = DecodeEnd.COMPLETE
+        var declaredMillis: Long? = null
+        var onPiece: (Int) -> Unit = {}
+
+        /** 이 크기의 파일이면 이 까닭으로 실패한다. */
+        var failure: Pair<Long, ImportProblem>? = null
+
+        private fun piece(layout: PcmLayout, second: Int): ByteBuffer {
+            val buffer = ByteBuffer.allocate(layout.sampleRateHz * layout.channels * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (frame in 0 until layout.sampleRateHz) repeat(layout.channels) {
+                buffer.putShort(((second * 7 + frame * 13) % 65_536 - 32_768).toShort())
+            }
+            return buffer.apply { flip() }
+        }
+
+        fun monoBytes(): ByteArray = (0 until pieces).map { piece(layout, it).array() }.reduce(ByteArray::plus)
+
+        override fun decode(source: FileDescriptor, audio: DecodedAudio, checkActive: () -> Unit): DecodeEnd {
+            val size = FileInputStream(source).channel.size()
+            failure?.let { (failingSize, problem) -> if (size == failingSize) throw ImportException(problem) }
+            audio.begin(declaredMillis?.let { DeclaredLength(it * 1000, isEstimated = false) })
+            audio.format(layout)
+            for (index in 0 until pieces) {
+                val current = if (index > 0) laterLayout ?: layout else layout
+                audio.format(current)
+                audio.pcm(piece(current, index), index * 1_000_000L)
+                onPiece(index + 1)
+                checkActive()
+            }
+            return end
+        }
+    }
+}
