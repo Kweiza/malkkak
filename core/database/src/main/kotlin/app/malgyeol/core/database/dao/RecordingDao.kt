@@ -50,7 +50,7 @@ internal interface RecordingDao {
     fun observeRemoved(): Flow<List<String>>
 
     @Query("SELECT * FROM recordings WHERE state = :state AND capture_session IS NOT :session AND trashed_at IS NULL")
-    suspend fun leftBy(state: RecordingState, session: String): List<RecordingEntity>
+    fun observeLeftBy(state: RecordingState, session: String): Flow<List<RecordingEntity>>
 
     @Query(
         """

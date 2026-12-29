@@ -18,7 +18,9 @@ import app.malgyeol.core.database.model.RecordingQuery
 import app.malgyeol.core.database.model.RecordingState
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -73,7 +75,7 @@ class RecordingRecoveryTest {
         alive.observe(RecordingQuery()).first().associateBy { it.id }
 
     @Test
-    fun `끝맺지 못한 녹음이 휴지통에 있으면 그대로 두고 꺼낸 뒤에 되살린다`() = runTest {
+    fun `끝맺지 못한 녹음이 휴지통에 있으면 그대로 두고, 꺼내면 앱을 다시 켜지 않아도 되살린다`() = runTest {
         val trash = Trash(database, alive, files, { ClockReading(1, 0, null) }, {}, Dispatchers.IO)
         beginRow(dead, "a")
         leaveAudio("a", 12_340)
@@ -83,8 +85,15 @@ class RecordingRecoveryTest {
         assertThat(all()).isEmpty()
         assertThat(recovery.report.value).isNull()
 
+        // 지켜보기 시작했다는 표시. 이것이 끝맺어졌으면 휴지통의 것은 이미 한 번 지나친 것이다.
+        beginRow(dead, "먼저")
+        leaveAudio("먼저", 1_000)
+        backgroundScope.launch { recovery.watch() }
+        assertThat(recovery.report.filterNotNull().first()).isEqualTo(RecoveryReport(1, 1_000))
+        recovery.acknowledge()
+
         trash.restore("a")
-        recovery.run()
+        assertThat(recovery.report.filterNotNull().first()).isEqualTo(RecoveryReport(1, 12_340))
         assertThat(all().getValue("a").durationMillis).isEqualTo(12_340)
     }
 

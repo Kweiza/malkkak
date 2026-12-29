@@ -8,9 +8,9 @@ import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.audio.waveform.WaveformStore
-import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.DictionaryRepository
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
@@ -20,7 +20,6 @@ import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSplit
 import app.malgyeol.core.database.model.MarkerKind
-import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RecordingDetail
 import app.malgyeol.core.database.model.SpeakerPick
 import app.malgyeol.core.database.model.TextChange
@@ -29,12 +28,10 @@ import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.database.model.reverting
 import app.malgyeol.core.inference.ModelRole
-import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.Processing
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.StartChoice
-import app.malgyeol.core.processing.TranscriptDefaults
 import app.malgyeol.feature.transcript.playback.RecordingPlayer
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -42,7 +39,6 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -98,7 +94,7 @@ class TranscriptViewModel @AssistedInject constructor(
     dictionary: DictionaryRepository,
     processingSettings: ProcessingSettings,
     val editor: RecordingEditor,
-    @param:ApplicationScope private val appScope: CoroutineScope,
+    private val edits: EditRunner,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -113,13 +109,20 @@ class TranscriptViewModel @AssistedInject constructor(
 
     val folders: StateFlow<List<Folder>> = repository.observeFolders().whileVisible(emptyList())
 
-    /** 새로 전사할 때 먼저 골라 두는 방식. */
-    val defaultStyle: StateFlow<TranscriptStyle> =
-        processingSettings.defaults.map { it.style }.whileVisible(TranscriptDefaults().style)
-
-    /** 이 녹음을 전사할 때 쓸 단어의 수. */
-    val wordCount: StateFlow<Int> =
+    /** 단어가 많으면 고르는 데 시간이 걸린다. 그동안 [setup] 이 기다리지 않게 0 이나 전에 센 것으로 둔다. */
+    private val wordCount: StateFlow<Int> =
         dictionary.observeListed(recordingId).map { it.size }.flowOn(Dispatchers.Default).whileVisible(0)
+
+    /** 읽기 전이면 null. */
+    internal val setup: StateFlow<ProcessingSetup?> = combine(
+        statuses.observeStatus(recordingId),
+        models.observe(ModelRole.TRANSCRIPTION),
+        models.observe(ModelRole.DIARIZATION),
+        processingSettings.defaults,
+        wordCount,
+    ) { status, model, speakerModel, defaults, wordCount ->
+        ProcessingSetup(status, model != null, speakerModel != null, defaults.hasSpeakers, defaults.style, wordCount)
+    }.whileVisible(null)
 
     /** 몇 시간짜리 녹음은 처음 한 번 읽는 데 몇 초 걸린다. 그동안은 null. */
     val waveform: StateFlow<FloatArray?> = flow {
@@ -135,22 +138,12 @@ class TranscriptViewModel @AssistedInject constructor(
 
     val isRecorderBusy: StateFlow<Boolean> = recorder.state.map { it.isBusy }.whileVisible(false)
 
-    /** 읽기 전이면 null. */
-    val hasModel: StateFlow<Boolean?> = models.observe(ModelRole.TRANSCRIPTION).map { it != null }.whileVisible(null)
-
-    /** 읽기 전이면 null. */
-    val hasSpeakerModel: StateFlow<Boolean?> = models.observe(ModelRole.DIARIZATION).map { it != null }.whileVisible(null)
-
-    /** 새로 전사하면 화자도 나누기로 해 두었다. */
-    val wantsSpeakers: StateFlow<Boolean> = processingSettings.defaults.map { it.hasSpeakers }.whileVisible(false)
-    val status: StateFlow<ProcessingStatus?> = statuses.observeStatus(recordingId).whileVisible(null)
-
     private val version = MutableStateFlow(TranscriptVersion.CORRECTED)
     internal val page: StateFlow<TranscriptPage?> = version
         .flatMapLatest { version -> transcripts.observe(recordingId, version).map { TranscriptPage(it, version) } }
         .flowOn(Dispatchers.Default)
         .whileVisible(null)
-    val edits: StateFlow<List<TranscriptEdit>> = transcripts.observeEdits(recordingId).whileVisible(emptyList())
+    val history: StateFlow<List<TranscriptEdit>> = transcripts.observeEdits(recordingId).whileVisible(emptyList())
 
     /** null 이면 찾는 중이 아니다. */
     val query = MutableStateFlow<String?>(null)
@@ -211,10 +204,10 @@ class TranscriptViewModel @AssistedInject constructor(
     }
 
     fun addBookmark(positionMillis: Long) {
-        appScope.launch { repository.addMarker(recordingId, positionMillis, MarkerKind.BOOKMARK, text = null, now = now()) }
+        edits.launch { repository.addMarker(recordingId, positionMillis, MarkerKind.BOOKMARK, text = null, now = now()) }
     }
 
-    // ---- 고치기. 화면이 먼저 닫혀도 끝까지 저장한다 ----
+    // ---- 고치기 ----
 
     /** null 이면 원문으로 되돌린다. */
     fun setText(lineId: Long, text: String?) = edit(DoneKind.TEXT) { setText(lineId, text, it) }
@@ -238,11 +231,11 @@ class TranscriptViewModel @AssistedInject constructor(
     fun unmergeSpeaker(speakerId: Long) = edit(DoneKind.UNMERGE) { unmergeSpeaker(speakerId, it) }
 
     private fun edit(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) {
-        appScope.launch { transcriptEditor.change(now())?.let { notice.value = EditNotice.Done(it, kind) } }
+        edits.launch { transcriptEditor.change(now())?.let { notice.value = EditNotice.Done(it, kind) } }
     }
 
     fun undo(editId: Long) {
-        appScope.launch { notice.value = EditNotice.Undone(transcriptEditor.undo(editId, now())) }
+        edits.launch { notice.value = EditNotice.Undone(transcriptEditor.undo(editId, now())) }
     }
 
     override fun onCleared() = player.release()

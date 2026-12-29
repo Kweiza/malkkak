@@ -29,6 +29,7 @@ import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Gap
 import app.malgyeol.core.database.model.GapKind
@@ -65,6 +66,7 @@ import kotlinx.coroutines.sync.withLock
 class RecordingCoordinator @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val repository: RecordingRepository,
+    private val edits: EditRunner,
     private val files: RecordingFiles,
     private val sources: AudioRecordSourceFactory,
     private val microphones: MicrophoneCatalog,
@@ -75,12 +77,15 @@ class RecordingCoordinator @Inject constructor(
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) : Recorder {
     /** @property scope 이 녹음이 도는 동안만 사는 일. */
-    private class Session(val id: String, val scope: CoroutineScope) {
+    private class Session(val id: String, val scope: CoroutineScope, val notes: NoteWriter) {
         lateinit var engine: CaptureEngine
 
         @Volatile var source: AudioRecordSource? = null
         @Volatile var microphone: Microphone? = null
+        @Volatile var draft: Memo? = null
     }
+
+    private class Memo(val text: String, val positionMillis: Long)
 
     private val lifecycle = Mutex()
 
@@ -128,12 +133,17 @@ class RecordingCoordinator @Inject constructor(
 
     override fun addBookmark() {
         val current = session ?: return
-        addMarker(current.id, current.engine.positionMillis, MarkerKind.BOOKMARK, null)
+        addMarker(current, current.engine.positionMillis, MarkerKind.BOOKMARK, null)
     }
 
     override fun addMemo(text: String, positionMillis: Long) {
         val current = session ?: return
-        if (text.isNotBlank()) addMarker(current.id, positionMillis, MarkerKind.MEMO, text.trim())
+        current.draft = null
+        addMemo(current, Memo(text, positionMillis))
+    }
+
+    override fun draftMemo(text: String, positionMillis: Long) {
+        session?.draft = Memo(text, positionMillis)
     }
 
     override fun acknowledge() {
@@ -151,7 +161,7 @@ class RecordingCoordinator @Inject constructor(
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val title = context.defaultRecordingTitle(now)
-        val opened = Session(id, scope + SupervisorJob(scope.coroutineContext[Job]))
+        val opened = Session(id, scope + SupervisorJob(scope.coroutineContext[Job]), NoteWriter(scope + io))
         opened.microphone = microphone
         var writer: WavWriter? = null
         try {
@@ -166,7 +176,7 @@ class RecordingCoordinator @Inject constructor(
                 },
                 writer = writer,
                 storage = storage,
-                listener = listenerFor(id),
+                listener = listenerFor(opened),
             )
             opened.engine.start()
         } catch (e: PcmSourceException) {
@@ -186,7 +196,7 @@ class RecordingCoordinator @Inject constructor(
         opened.scope.launch { opened.engine.meter.collect { _meter.value = it } }
         opened.scope.launch { microphones.microphones.collect { followMicrophones(opened, it) } }
         opened.scope.launch { repository.awaitRemoved(id); stop(StopReason.USER) } // 녹음하는 중에 지웠다.
-        annotate { repository.setInput(id, microphone?.name, opened.source?.profile.toString()) }
+        opened.notes.write { repository.setInput(id, microphone?.name, opened.source?.profile.toString()) }
     }
 
     /** 시작하지 못한 녹음의 흔적을 지운다. 표본은 아직 하나도 없다. */
@@ -200,9 +210,9 @@ class RecordingCoordinator @Inject constructor(
         }
     }
 
-    private fun listenerFor(id: String) = object : CaptureEngine.Listener {
+    private fun listenerFor(opened: Session) = object : CaptureEngine.Listener {
         override fun onGap(gap: CaptureGap) {
-            annotate { repository.addGap(id, Gap(gap.positionMillis, gap.lostMillis, gap.reason.toKind())) }
+            opened.notes.write { repository.addGap(opened.id, Gap(gap.positionMillis, gap.lostMillis, gap.reason.toKind())) }
         }
 
         override fun onMustStop(reason: StopReason) = stop(reason)
@@ -228,20 +238,14 @@ class RecordingCoordinator @Inject constructor(
         updateActive { it.copy(microphone = microphone) }
     }
 
-    private fun addMarker(id: String, positionMillis: Long, kind: MarkerKind, text: String?) {
-        val now = System.currentTimeMillis()
-        annotate { repository.addMarker(id, positionMillis, kind, text, now) }
+    private fun addMemo(current: Session, memo: Memo) {
+        if (memo.text.isNotBlank()) addMarker(current, memo.positionMillis, MarkerKind.MEMO, memo.text.trim())
     }
 
-    /** 녹음에 딸린 기록을 남긴다. 이것이 실패해도 소리를 받는 일은 계속한다. */
-    private fun annotate(write: suspend () -> Unit) {
-        scope.launch(io) {
-            try {
-                write()
-            } catch (e: SQLException) {
-                Log.w(TAG, "녹음에 딸린 기록을 남기지 못했다: ${e.withoutMessage()}")
-            }
-        }
+    /** 사용자가 남긴 것이다. 적지 못하면 다른 고치기처럼 알린다. */
+    private fun addMarker(current: Session, positionMillis: Long, kind: MarkerKind, text: String?) {
+        val now = System.currentTimeMillis()
+        current.notes.write { edits.run { repository.addMarker(current.id, positionMillis, kind, text, now) } }
     }
 
     private inline fun updateActive(change: (RecorderState.Active) -> RecorderState.Active) =
@@ -255,15 +259,16 @@ class RecordingCoordinator @Inject constructor(
     }
 
     private suspend fun close(current: Session, reason: StopReason) {
+        // 쓰다 만 메모도 남긴다. 소리를 끝맺지 못해 복구에 맡길 때도 적혀 있도록 먼저 한다.
+        current.draft?.let { addMemo(current, it) }
+        var hasSound = false
         val outcome = try {
             val result = current.engine.stop(reason)
-            if (result.frames == 0L) {
-                repository.delete(current.id)
-                Outcome.Empty
-            } else {
-                repository.finish(current.id, result.durationMillis, files.audio(current.id).length())
-                Outcome.Saved(current.id, result.reason)
-            }
+            hasSound = result.frames > 0
+            // 끝내기 직전에 적은 메모까지 보고 남길지 정한다.
+            current.notes.settle()
+            val isKept = repository.finishOrDiscard(current.id, result.frames, result.durationMillis, files.audio(current.id).length())
+            if (isKept) Outcome.Saved(current.id, result.reason) else Outcome.Empty
         } catch (e: IOException) {
             leaveToRecovery(current, e)
         } catch (e: SQLException) {
@@ -274,7 +279,7 @@ class RecordingCoordinator @Inject constructor(
         _meter.value = CaptureMeter.EMPTY
         _state.value = RecorderState.Idle(outcome)
         // 녹음 서비스가 내려가기 전에 부른다. 앱이 뒤에 있어도 처리 서비스를 시작할 수 있는 때는 지금뿐이다.
-        if (outcome is Outcome.Saved && outcome.reason != StopReason.WRITE_FAILED) processing.onRecorded(outcome.recordingId)
+        if (outcome is Outcome.Saved && outcome.reason != StopReason.WRITE_FAILED && hasSound) processing.onRecorded(outcome.recordingId)
     }
 
     /** 받은 표본은 디스크에 있다. 행이 「녹음 중」으로 남아 다음 실행의 복구가 마무리한다. */

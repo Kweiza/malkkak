@@ -86,16 +86,25 @@ class RecordingRepository @Inject constructor(
     suspend fun finish(id: String, durationMillis: Long, sizeBytes: Long, isRecovered: Boolean = false) =
         recordings.markSaved(id, durationMillis, sizeBytes, isRecovered)
 
+    /**
+     * 녹음을 끝맺는다. 소리가 한 표본도 없으면 사람이 적은 북마크나 메모가 있을 때만 남기고, 없으면 흔적을 모두 지운다.
+     *
+     * @return 남겼으면 true.
+     */
+    suspend fun finishOrDiscard(id: String, frames: Long, durationMillis: Long, sizeBytes: Long, isRecovered: Boolean = false): Boolean {
+        val isKept = frames > 0 || recordings.markerCount(id) > 0
+        if (isKept) finish(id, durationMillis, sizeBytes, isRecovered) else delete(id)
+        return isKept
+    }
+
     // ---- 복구 ----
 
-    /** 이 프로세스가 아닌 곳에서 시작해 끝맺지 못한 녹음. */
-    suspend fun unfinished(): List<Recording> =
-        recordings.leftBy(RecordingState.RECORDING, session.id).map(RecordingEntity::toModel)
+    /** 이 프로세스가 아닌 곳에서 시작해 끝맺지 못한 녹음. 휴지통에 있는 동안은 빠졌다가 꺼내면 나온다. */
+    fun observeUnfinished(): Flow<List<Recording>> =
+        recordings.observeLeftBy(RecordingState.RECORDING, session.id).map { rows -> rows.map(RecordingEntity::toModel) }
 
     /** 휴지통에 있는 것까지. */
     suspend fun knownIds(): Set<String> = recordings.ids().toSet()
-
-    suspend fun hasMarkers(id: String): Boolean = recordings.markerCount(id) > 0
 
     // ---- 정리 ----
 
@@ -117,6 +126,8 @@ class RecordingRepository @Inject constructor(
     suspend fun finishDeleting() = withContext(io) { (recordings.condemned() + files.deletedIds()).forEach { delete(it) } }
 
     suspend fun deleteMarker(id: Long) = recordings.deleteMarker(id)
+
+    suspend fun folderIdOf(name: String): Long? = folders.idOf(name.trim())
 
     /** 같은 이름이 이미 있으면 그 폴더를 돌려준다. */
     suspend fun createFolder(name: String, now: Long): Long {

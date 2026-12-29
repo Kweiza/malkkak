@@ -64,11 +64,16 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 비상 여유 64MB 는 끝까지 쓰지 않습니다. 머리와 DB 를 마무리할 자리입니다. 60초를 담지 못하면 시작하지 않고, 10분이 안 남으면 알리고, 여유에 닿으면 저장하고 멈춥니다.
 
+다른 앱이 0바이트까지 채우면 SQLite 는 DB 를 여는 데 쓸 파일(`-shm`, `-wal`)조차 만들지 못합니다. 그러면 앱이 뜨지 않아 휴지통을 비울 길도 막힙니다. 그래서 공간이 256MB 넘게 남아 있을 때 4MB 짜리 파일로 자리를 잡아 둡니다(`SpareSpace`). 모자라면 DB 를 열기 전에 남은 것의 반을 내놓고, 그래도 적지 못한 고치기가 나오면 나머지를 내놓습니다(`EditRunner`). 공간이 돌아오면 다음에 뜰 때 다시 잡습니다.
+
 ### 죽었을 때
 
 1. DB 행을 `RECORDING` 상태로 먼저 넣고, 파일을 만들고, 마이크를 엽니다. 행에는 이번 프로세스의 표식(`capture_session`)이 있습니다.
 2. 다음에 앱이 뜨면 `RecordingRecovery` 가 다른 표식이 남긴 `RECORDING` 행과, 행 없이 파일만 있는 녹음을 찾습니다.
-3. 남은 바이트를 표본 경계에 맞추고 머리를 채운 뒤 `SAVED` 로 바꿉니다. 한 표본도 없고 북마크도 없으면 지웁니다.
+3. 남은 바이트를 표본 경계에 맞추고 머리를 채운 뒤 `SAVED` 로 바꿉니다.
+4. 끝맺지 못한 녹음이 휴지통에 있으면 건드리지 않습니다. 앱이 떠 있는 동안 `observeUnfinished` 를 지켜보다가 되살리는 즉시 3 을 합니다. 앱을 다시 켤 필요가 없습니다.
+
+한 표본도 없는 녹음은 북마크도 메모도 없을 때만 지웁니다. 하나라도 있으면 길이 0초인 녹음으로 남깁니다. 정상 종료와 복구가 같은 규칙(`finishOrDiscard`)을 쓰고, 정상 종료는 쓰다 만 메모(`Recorder.draftMemo`)를 적고 아직 적는 중인 것을 기다린 뒤에(`NoteWriter.settle`) 정합니다.
 
 앱만 죽으면 이미 쓴 것은 모두 남습니다. 전원이 끊기면 마지막 fsync 뒤 최대 2초쯤을 잃을 수 있습니다(설계값, 실기기 미검증).
 
@@ -187,6 +192,8 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 ## 전사 고치기
 
 녹음 하나를 읽는 길은 `TranscriptRepository.observe(녹음, TranscriptVersion)` 하나입니다. 화면도 내보내기도 이것을 씁니다. 모든 녹음을 가로지르는 것은 위의 찾기와 화자 수 둘뿐이고, 화자의 이름과 합치기는 같은 `People` 로 정합니다. `ORIGINAL` 은 고친 글과 화자, 나눈 줄, 합친 화자를 모두 빼고, 사용자가 붙인 화자 이름만 남깁니다. 고치는 길은 `TranscriptEditor` 하나이고, 고치기마다 바뀐 칸의 앞뒤 값을 같은 트랜잭션에서 적습니다.
+
+녹음, 폴더, 전사, 단어장에서 화면이 시킨 고치기는 모두 `EditRunner` 로 적습니다. 화면이 먼저 닫혀도 끝까지 적고, 적지 못하면 자리를 내놓고 한 번 더 해 봅니다. 그래도 안 되면 튕기지 않고 `hasFailed` 로 알리고, 앱이 어느 화면에서든 한 번 알립니다(`EditFailureHost`). 한 번 더 할 수 있어야 하므로 고치기 하나는 트랜잭션 하나입니다.
 
 ### 고친 글의 시각
 
@@ -375,7 +382,9 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 |---|---|
 | 끊긴 WAV 고치기, 4GB 넘는 파일, 머리가 깨진 파일 | `core/audio` `WavRepairTest` |
 | 표본이 빠지거나 겹치지 않음, 일시정지, 끼어들기, 장치 유실, 공간 부족 | `core/audio` `CaptureEngineTest` |
-| 표와 관계, 지우기 | `core/database` `DatabaseTest` |
+| 표와 관계, 지우기, 소리 없는 녹음을 남길 때와 지울 때 | `core/database` `DatabaseTest` |
+| 저장공간이 없을 때 내놓을 자리 | `core/common` `SpareSpaceTest` |
+| 적지 못한 고치기를 다시 하기와 알리기, 화면이 먼저 닫힐 때 | `core/database` `EditRunnerTest` |
 | 버전 1, 2, 3, 4 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
 | 휴지통에 넣고 되살리기, 목록과 찾기와 개수와 전사에서 빠짐, 30일, 지우다 멈춘 자리마다 이어 지우기 | `core/database` `TrashTest` |
 | 휴대폰을 껐다 켜거나 망의 시각을 모를 때 30일 세기 | `core/database` `TrashTimeTest` |
@@ -386,12 +395,14 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 이미 전사한 글에서 단어 찾기와 조사, 단어장의 한도와 주고받기와 붙여 넣기 | `core/common` `TermRulesTest`, `core/database` `DictionaryTest`, `feature/transcript` `TermTextsTest` |
 | 단어로 바꿔 적은 곳의 자리와 되돌리기, 도는 전사의 단어장, 지문이 다르면 처음부터 | `core/common` `SwapsTest`, `core/database` `WordChangesTest`, `core/processing` `RecordingProcessorTest`, `core/engine` `AsrSettingsTest` |
 | 재생 자리 찾기, 검색, 칸 나누기, 단어 3만 개 | `feature/transcript` `TranscriptPageTest` |
+| 결과 화면에 연 창을 앱이 꺼졌다 켜져도 되살리기, 전사 단추의 상태, 찾은 자리 옮기기 | `feature/transcript` `ReadingStateTest` |
 | 화자 색의 대비(밝은 화면, 어두운 화면) | `core/ui` `SpeakerColorsTest` |
 | 이어서 하기 트랜잭션, 대기열, 원본과 교정본 분리, 화자 표시 | `core/database` `ProcessingRepositoryTest` |
 | 표본율 변환을 soxr 및 이론값과 견주기, 조각 크기 무관 | `core/audio` `ResamplerTest` |
 | 어느 조각에서 죽어도 결과가 같음, 취소, 발열, 모델이 바뀔 때, 화자 모델이 없을 때와 나중에 화자만 나누기 | `core/processing` `RecordingProcessorTest` |
 | 네이티브 오류 코드와 종료 까닭을 실패 종류로 옮기기 | `core/engine` `FailureCodesTest` |
-| 죽은 녹음 찾기와 등록 | `feature/recording` `RecordingRecoveryTest` |
+| 죽은 녹음 찾기와 등록, 휴지통에서 되살린 즉시 끝맺기 | `feature/recording` `RecordingRecoveryTest` |
+| 적는 중인 메모를 기다린 뒤 끝맺기 | `feature/recording` `NoteWriterTest` |
 | 끊김, 뒤집힌 비트, 다른 크기, 공간 부족, 쓰지 못하는 저장소, 앱이 죽음, 손상 복구, 업데이트, 파일 설치 | `core/modelmanager` `DownloadTest`, `LocalInstallTest` |
 | 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
 | 채널 섞기, 표본 형식, 빈 시간 채우기, 못 믿을 길이 | `core/importer` `DecodeRulesTest` |
@@ -401,9 +412,9 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 자막의 줄 길이, 겹침, 1시간 넘는 시각, 특수 문자, 불확실한 화자 | `core/export` `SubtitleTest`, `SpeakerTest`, `MarkdownTest` |
 | 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때, 쓰다가 앱이 꺼졌을 때 | `feature/export` `ExportWriterTest`, `ExportSaverTest` |
 | 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기 | `feature/export` `StoredTranscriptsTest` |
-| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
-| 지우고 바로 되돌리기, 듣다가 지우고 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 지우고 바로 되돌리기, 화면을 돌려도 남는 되돌리기, 듣다가 지우고 되살리기, 끝맺지 못한 녹음 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때, 저장공간이 0바이트일 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
 | 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 끊긴 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
 | 로그에 예외 메시지나 글을 넘기는 코드가 없음 | `app` `LogRulesTest` |
@@ -416,7 +427,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |
-| 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때 | `app/e2e` (기기나 에뮬레이터) |
+| 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때, 소리 없이 메모만 남긴 녹음, 쓰다 만 메모 | `app/e2e` (기기나 에뮬레이터) |
 | 실제 모델로 녹음 하나를 끝까지 처리해 PC 결과와 견주기, 죽이고 이어 하기, 자주 쓰는 단어(`--words`) | `scripts/android/verify_pipeline.py` (에뮬레이터) |
 
 e2e 시험은 앱을 죽여도 살아 있도록 별도 앱으로 돕니다. debug 앱과 릴리스(R8) 앱을 같은 시험으로 볼 수 있습니다(`-e targetPackage`).
@@ -428,9 +439,7 @@ lint 는 릴리스 빌드와 한 명령에 넣지 않습니다. 생성 코드를
 
 | 무엇 | 상태 |
 |---|---|
-| 앱에서 실제 모델로 처리하기 | 에뮬레이터(Android 14, 17)의 Q8_0 CPU 만 확인. 실기기 미검증 |
 | 앱에서 GPU(Vulkan) 전사 | 빌드만 확인, 실행 미검증 |
-| 폰에서 걸리는 시간, 메모리, 발열 | 미검증 |
 | 16KB 페이지 기기 | 정렬만 확인, 실행 미검증 |
 | 실제 마이크로 녹음한 소리의 질, 기기가 NS·AGC 를 정말 끄는지 | 미검증 |
 | Bluetooth 마이크 고르기, 도중에 연결이 끊길 때 | 단위 시험 통과, 실기기 미검증 |

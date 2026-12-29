@@ -224,7 +224,7 @@ class MigrationTest {
         // 올라오자마자 날짜가 지난 것을 찾아도 지울 것이 없다.
         trash.deleteExpired()
         assertThat(recordings.observe(RecordingQuery()).first().map { it.id }).containsExactly("c", "b", "a").inOrder()
-        assertThat(recordings.unfinished().map { it.id }).containsExactly("c")
+        assertThat(recordings.observeUnfinished().first().map { it.id }).containsExactly("c")
         assertThat(trash.observe().first()).isEmpty()
         assertThat(TranscriptRepository(database).observe("a").first().lines).hasSize(4)
         database.close()

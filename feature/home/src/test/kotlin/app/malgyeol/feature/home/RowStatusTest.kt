@@ -45,6 +45,14 @@ class RowStatusTest {
             .isEqualTo(RowStatus(R.string.home_status_unfinished, StatusTone.FAILED))
     }
 
+    @Test
+    fun `소리 없이 메모만 남은 녹음은 전사를 기다린다고 하지 않는다`() {
+        val silent = recording(RecordingState.SAVED).copy(durationMillis = 0)
+        for (hasModel in listOf(true, false)) {
+            assertThat(rowStatus(silent, isActive = false, processing = null, hasModel)).isEqualTo(RowStatus(R.string.home_status_no_sound))
+        }
+    }
+
     private fun status(processing: ProcessingStatus?, hasModel: Boolean = true) =
         rowStatus(recording(RecordingState.SAVED), isActive = false, processing, hasModel)
 

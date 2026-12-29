@@ -28,8 +28,8 @@ internal interface TrashDao {
     @Query("UPDATE recordings SET trashed_at = :now WHERE id = :id AND trashed_at IS NULL")
     suspend fun put(id: String, now: Long): Int
 
-    @Query("UPDATE recordings SET trashed_at = NULL WHERE id = :id AND state != 'DELETED'")
-    suspend fun restore(id: String)
+    @Query("UPDATE recordings SET trashed_at = NULL WHERE id = :id AND trashed_at IS NOT NULL AND state != 'DELETED'")
+    suspend fun restore(id: String): Int
 
     /** 완전히 지우기로 적는다. 그 사이 되살린 것은 그대로 둔다. */
     @Query("UPDATE recordings SET state = 'DELETED' WHERE id = :id AND trashed_at IS NOT NULL")

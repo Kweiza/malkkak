@@ -1,5 +1,6 @@
 package app.malgyeol.core.database
 
+import androidx.room3.withWriteTransaction
 import app.malgyeol.core.database.dao.TermRow
 import app.malgyeol.core.database.model.ImportResult
 import app.malgyeol.core.database.model.PortableTerm
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.map
 /** 자주 쓰는 단어. 새로 전사할 때 엔진에 주고, 이미 전사한 글을 고칠 때도 쓴다. */
 @Singleton
 class DictionaryRepository @Inject constructor(
-    database: MalgyeolDatabase,
+    private val database: MalgyeolDatabase,
     private val recordings: RecordingRepository,
     private val check: ListedWordCheck,
 ) {
@@ -64,10 +65,16 @@ class DictionaryRepository @Inject constructor(
         val accepted = terms.map { it to Term(id = 0, it.text, it.heard, folderId = null).tidied() }
             .filter { (_, term) -> accepts(term.text) }
             .map { (source, term) -> source to term.copy(heard = term.heard.filter(::accepts)) }
-        val folders = accepted.mapNotNull { (source, _) -> source.folder?.takeIf { it.isNotBlank() } }.distinct()
-            .associateWith { recordings.createFolder(it, now) }
-        val full = dao.saveAll(accepted.map { (source, term) -> term.copy(folderId = folders[source.folder]) })
+        val full = database.withWriteTransaction { accepted.flatMap { (source, term) -> saveIn(source.folder, term, now) } }
         return ImportResult(accepted.size - full.count { it.reason == TermRefusal.Reason.FULL }, refusals + full)
+    }
+
+    /** 없던 폴더는 거기에 단어를 넣을 수 있을 때만 만든다. 먼저 만들면 단어장이 가득 찼을 때 빈 폴더가 남는다. */
+    private suspend fun saveIn(folder: String?, term: Term, now: Long): List<TermRefusal> {
+        val name = folder?.takeIf { it.isNotBlank() } ?: return dao.saveFitting(term)
+        val folderId = recordings.folderIdOf(name)
+        if (folderId == null) dao.refusalOfNew(term.text)?.let { return listOf(it) }
+        return dao.saveFitting(term.copy(folderId = folderId ?: recordings.createFolder(name, now)))
     }
 
     private fun Term.tidied(): Term {

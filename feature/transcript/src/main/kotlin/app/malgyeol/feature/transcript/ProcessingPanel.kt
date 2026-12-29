@@ -42,30 +42,46 @@ import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.core.ui.tabular
 
 /**
- * 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 빠짐없이 끝난 뒤에는 없다.
+ * 전사를 시키는 데 필요한 것.
  *
- * @param wordCount 이 녹음을 전사할 때 쓸 자주 쓰는 단어의 수.
+ * @property wantsSpeakers 새로 전사하면 화자도 나누기로 해 두었다.
+ * @property defaultStyle 새로 전사할 때 먼저 골라 두는 방식.
+ * @property wordCount 이 녹음을 전사할 때 쓸 자주 쓰는 단어의 수.
  */
+internal data class ProcessingSetup(
+    val status: ProcessingStatus,
+    val hasModel: Boolean,
+    val hasSpeakerModel: Boolean,
+    val wantsSpeakers: Boolean,
+    val defaultStyle: TranscriptStyle,
+    val wordCount: Int,
+) {
+    val isMissingSpeakerModel: Boolean get() = wantsSpeakers && !hasSpeakerModel
+
+    /** 글이 다 있어도 화자를 나누는 동안에는 고치지 못한다. 다 나누면 지워질 것을 새로 적게 된다. */
+    val isWorking: Boolean get() = status is ProcessingStatus.Unfinished && !status.waitsForUser
+
+    val canRestart: Boolean get() = status != ProcessingStatus.None && !isWorking
+}
+
+/** 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 빠짐없이 끝난 뒤에는 없다. */
 @Composable
 internal fun ProcessingPanel(
-    status: ProcessingStatus,
-    hasModel: Boolean,
-    hasSpeakerModel: Boolean,
-    defaultStyle: TranscriptStyle,
-    wordCount: Int,
+    setup: ProcessingSetup,
     onStart: (StartChoice) -> Unit,
     onStop: () -> Unit,
     onResume: () -> Unit,
     onSeparateSpeakers: () -> Unit,
     onOpenModels: () -> Unit,
 ) {
+    val status = setup.status
     if (status is ProcessingStatus.Done && !status.isMissingSpeakers) return
     Panel {
         Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
-                ProcessingStatus.None -> if (hasModel) StartForm(defaultStyle, wordCount, onStart) else MissingModel(onOpenModels)
+                ProcessingStatus.None -> if (setup.hasModel) StartForm(setup.defaultStyle, setup.wordCount, onStart) else MissingModel(onOpenModels)
                 is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onOpenModels)
-                is ProcessingStatus.Done -> MissingSpeakers(hasSpeakerModel, onSeparateSpeakers, onOpenModels)
+                is ProcessingStatus.Done -> MissingSpeakers(setup.hasSpeakerModel, onSeparateSpeakers, onOpenModels)
             }
         }
     }

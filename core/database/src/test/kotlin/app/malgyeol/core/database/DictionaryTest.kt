@@ -104,6 +104,22 @@ class DictionaryTest {
     }
 
     @Test
+    fun `가득 차 거절된 단어의 폴더는 만들지 않고, 있던 폴더와 단어는 그대로 쓴다`() = runTest {
+        recordings.createFolder("있던 폴더", now = 0)
+        dictionary.import(List(999) { PortableTerm("단어$it", emptyList(), "있던 폴더") }, now = 0)
+        val result = dictionary.import(
+            listOf(
+                PortableTerm("마지막", emptyList(), "새 폴더"), PortableTerm("넘친 것", emptyList(), "빈 폴더"),
+                PortableTerm("넘친 것", emptyList(), "있던 폴더"), PortableTerm("단어0", listOf("다너"), " 있던 폴더 "),
+            ),
+            now = 0,
+        )
+        assertThat(result).isEqualTo(ImportResult(2, List(2) { TermRefusal(Reason.FULL, "넘친 것") }))
+        assertThat(recordings.observeFolders().first().map { it.name }).containsExactly("있던 폴더", "새 폴더")
+        assertThat(terms().single { it.heard.isNotEmpty() }.text).isEqualTo("단어0")
+    }
+
+    @Test
     fun `가져올 때는 받지 않는 발음만 빼고 단어는 넣는다`() = runTest {
         val result = dictionary.import(
             listOf(

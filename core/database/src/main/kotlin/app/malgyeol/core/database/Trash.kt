@@ -38,7 +38,7 @@ class Trash @Inject constructor(
 
     /** 나중에 넣은 것이 먼저다. */
     fun observe(): Flow<List<TrashedRecording>> = trash.observe().map { rows ->
-        val now = trash.time(clock.read()).millis
+        val now = passed()
         rows.map { TrashedRecording(it.toModel(), daysLeft(checkNotNull(it.trashedAt), now), files.size(it.id)) }
     }.flowOn(io)
 
@@ -52,8 +52,12 @@ class Trash @Inject constructor(
         }
     }
 
-    /** 넣을 때 있던 폴더로 돌아간다. 그 사이 폴더가 없어졌으면 폴더 없이 돌아온다. */
-    suspend fun restore(id: String) = changing { trash.restore(id) }
+    /**
+     * 넣을 때 있던 폴더로 돌아간다. 그 사이 폴더가 없어졌으면 폴더 없이 돌아온다.
+     *
+     * @return 되살렸으면 true. 그 사이 완전히 지워졌으면 false.
+     */
+    suspend fun restore(id: String): Boolean = changing { trash.restore(id) > 0 }
 
     suspend fun delete(id: String) = changing {
         trash.condemn(id)
@@ -82,10 +86,12 @@ class Trash @Inject constructor(
     }
 
     /** 휴지통이 달라졌으니 다음에 지울 때도 다시 맡긴다. */
-    private suspend fun changing(change: suspend () -> Unit) = withContext(io) {
-        change()
-        alarm.set(trash.oldest()?.let { (it + KEPT_MILLIS - now()).coerceAtLeast(0) })
+    private suspend fun <T> changing(change: suspend () -> T): T = withContext(io) {
+        change().also { alarm.set(trash.oldest()?.let { (it + KEPT_MILLIS - passed()).coerceAtLeast(0) }) }
     }
+
+    /** 보기만 할 때 쓴다. 적지 않으므로 저장공간이 꽉 차 있어도 된다. */
+    private suspend fun passed(): Long = trash.time(clock.read()).millis
 
     private suspend fun now(): Long = trash.advance(clock.read())
 

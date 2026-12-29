@@ -81,8 +81,9 @@ fun TrashRoute(onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val restored = stringResource(R.string.trash_restored)
     val restore = { id: String ->
-        viewModel.editor.restore(id)
         scope.launch {
+            // 적지 못했으면 앱이 따로 알린다. 되살리지 못한 것을 되살렸다고 하지 않는다.
+            if (!viewModel.editor.restore(id)) return@launch
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(restored)
         }

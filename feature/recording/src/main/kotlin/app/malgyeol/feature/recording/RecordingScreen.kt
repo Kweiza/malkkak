@@ -142,7 +142,8 @@ internal fun RecordingScreen(
     }
 
     memoAt?.let { position ->
-        MemoSheet(position, onSave = { recorder.addMemo(it, position) }, onDismiss = { memoAt = null })
+        val draft = { text: String -> recorder.draftMemo(text, position) }
+        MemoSheet(position, draft, onSave = { recorder.addMemo(it, position) }, onDismiss = { draft(""); memoAt = null })
     }
     if (isPickingMicrophone) {
         MicrophoneSheet(

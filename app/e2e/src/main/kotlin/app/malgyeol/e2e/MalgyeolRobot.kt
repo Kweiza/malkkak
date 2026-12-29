@@ -17,6 +17,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import com.google.common.truth.Truth.assertThat
 import java.util.regex.Pattern
 
 /** 사용자가 하는 동작을 이름으로 부른다. 화면 글이 바뀌면 여기만 고친다. */
@@ -147,12 +148,35 @@ class MalgyeolRobot {
     fun isInForeground(): Boolean = device.currentPackageName == packageName
 
     fun fillStorage(leaveBytes: Long) {
-        val free = shell("df -k /data/local/tmp").lines().last().split(Regex("\\s+"))[3].toLong() * 1024
-        shell("fallocate -l ${free - leaveBytes} $FILLER")
+        shell("fallocate -l ${freeKilobytes() * 1024 - leaveBytes} $FILLER")
     }
 
+    /** 한 바이트도 남기지 않는다. 다른 앱이 비운 자리까지 메우므로 앱을 열기 바로 앞에 부른다. */
+    fun fillStorageFully() {
+        fillStorage(leaveBytes = 4L * 1024 * 1024)
+        shell("dd if=/dev/zero of=$FILLER.rest bs=4096")
+        assertThat(freeKilobytes()).isEqualTo(0)
+    }
+
+    private fun freeKilobytes(): Long = shell("df -k /data/local/tmp").lines().last().split(Regex("\\s+"))[3].toLong()
+
     fun freeStorage() {
-        shell("rm -f $FILLER")
+        shell("rm -f $FILLER $FILLER.rest")
+    }
+
+    /** 휴대폰을 돌려 화면을 새로 만들게 한다. 앱이 가로로 다시 그려진 뒤에 [body] 를 한다. 그 전에 누르면 옛 화면의 자리를 누른다. */
+    fun rotated(body: () -> Unit) {
+        device.setOrientationLeft()
+        try {
+            on(By.pkg(packageName).depth(0)) { window ->
+                val isWide = window.wait({ it.visibleBounds.run { width() > height() } }, TIMEOUT_MILLIS)
+                check(isWide) { "화면이 돌지 않았다" }
+            }
+            body()
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
     }
 
     fun grantPermissions() {
@@ -250,6 +274,11 @@ class MalgyeolRobot {
 
     fun gone(selector: BySelector) {
         if (!device.wait(Until.gone(selector), TIMEOUT_MILLIS)) throw AssertionError("사라지지 않았다: $selector")
+    }
+
+    /** 지금도, 화면이 다 그려진 뒤에도 보이지 않는다. 저절로 사라지는 것은 [gone] 으로 보면 떴다 사라져도 지나간다. */
+    fun staysAway(selector: BySelector) {
+        if (device.wait(Until.hasObject(selector), AWAY_MILLIS)) throw AssertionError("보이지 말아야 한다: $selector")
     }
 
     /** 입력창에 [text] 를 넣는다. 여럿이면 위에서 [field] 번째(0 부터)에 넣는다. */
@@ -380,6 +409,20 @@ class MalgyeolRobot {
         seeText("녹음 중")
     }
 
+    /** 통화할 때처럼 시스템이 마이크 소리를 막은 채로 녹음한다. 표본이 하나도 들어오지 않는다. */
+    fun recordWithoutSound(check: () -> Unit) {
+        shell("cmd sensor_privacy enable 0 microphone")
+        try {
+            tapDescription("녹음 시작")
+            // 시스템이 마이크를 풀겠느냐고 묻는다. 풀지 않는다.
+            tap(By.res("android:id/button2"))
+            seeText("통화나 다른 앱이 마이크를 쓰고 있어요")
+            check()
+        } finally {
+            shell("cmd sensor_privacy disable 0 microphone")
+        }
+    }
+
     private companion object {
         /** `ModelSettings` 의 guide_seen = true 를 DataStore 가 저장하는 꼴(protobuf) 그대로 적은 것. */
         const val GUIDE_SEEN = "\n\u0010\n\nguide_seen\u0012\u0002\b\u0001"
@@ -392,6 +435,7 @@ class MalgyeolRobot {
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L
         const val SETTLE_CHECKS = 20
         const val SETTLE_MILLIS = 150L
+        const val AWAY_MILLIS = 3_000L
         const val KEYBOARD_MILLIS = 3_000L
         val SAVED_LENGTH: Pattern = Pattern.compile("\\d+초 · .*무손실")
         val CLOCK: Pattern = Pattern.compile("(\\d+:)?\\d{2}:\\d{2}")

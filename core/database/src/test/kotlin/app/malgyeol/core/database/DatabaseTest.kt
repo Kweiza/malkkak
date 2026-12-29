@@ -108,16 +108,31 @@ class DatabaseTest {
         assertThat(repository.renameFolder(work, "회사")).isTrue()
     }
 
+    @Test
+    fun `소리가 없으면 적은 것이 있을 때만 남기고, 없으면 흔적을 지운다`() = runTest {
+        for (id in listOf("소리", "메모", "북마크", "빈 것")) repository.begin(recording(id))
+        repository.addMarker("메모", 0, MarkerKind.MEMO, "잊지 말 것", now = 1)
+        repository.addMarker("북마크", 0, MarkerKind.BOOKMARK, null, now = 1)
+        assertThat(repository.finishOrDiscard("소리", frames = 1, durationMillis = 0, sizeBytes = 46)).isTrue()
+        assertThat(repository.finishOrDiscard("메모", frames = 0, durationMillis = 0, sizeBytes = 44)).isTrue()
+        assertThat(repository.finishOrDiscard("북마크", frames = 0, durationMillis = 0, sizeBytes = 44)).isTrue()
+        assertThat(repository.finishOrDiscard("빈 것", frames = 0, durationMillis = 0, sizeBytes = 44)).isFalse()
+        val kept = repository.observe(RecordingQuery()).first()
+        assertThat(kept.map { it.id }).containsExactly("소리", "메모", "북마크")
+        assertThat(kept.map { it.state }.toSet()).containsExactly(RecordingState.SAVED)
+        assertThat(repository.knownIds()).hasSize(3)
+    }
+
     // ---- 복구 ----
 
     @Test
     fun `다른 프로세스가 남긴 녹음만 복구 대상이다`() = runTest {
         repository(database, "죽은 실행").begin(recording("남은 것"))
         repository.begin(recording("지금 녹음 중"))
-        assertThat(repository.unfinished().map { it.id }).containsExactly("남은 것")
+        assertThat(repository.observeUnfinished().first().map { it.id }).containsExactly("남은 것")
 
         repository.finish("남은 것", 1_000, 96_080, isRecovered = true)
-        assertThat(repository.unfinished()).isEmpty()
+        assertThat(repository.observeUnfinished().first()).isEmpty()
         assertThat(repository.observe(RecordingQuery()).first().single { it.id == "남은 것" }.isRecovered).isTrue()
     }
 

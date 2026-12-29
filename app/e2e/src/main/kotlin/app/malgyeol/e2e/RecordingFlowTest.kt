@@ -97,6 +97,38 @@ class RecordingFlowTest {
     }
 
     @Test
+    fun 쓰던_메모는_저장하기_전에_녹음이_끝나도_남는다() {
+        app.startRecording()
+        app.waitForClock(atLeastSeconds = 1)
+        app.tapText("메모")
+        app.typeText("쓰다 만 생각")
+        app.device.pressHome()
+        app.device.openNotification()
+        app.tapText("끝내기")
+        app.device.pressBack()
+
+        app.launch()
+        app.seeText("북마크와 메모")
+        app.seeText("쓰다 만 생각")
+    }
+
+    @Test
+    fun 소리가_들어오지_않아도_메모를_적었으면_녹음이_남는다() = app.recordWithoutSound {
+        app.tapText("메모")
+        app.typeText("다시 전화하기로")
+        app.tapText("저장")
+        app.seeText("다시 전화하기로")
+        app.tapDescription("끝내기")
+        assertThat(app.savedSeconds()).isEqualTo(0)
+        app.seeText("다시 전화하기로")
+        // 들을 소리도 옮길 말도 없다. 메모를 눌러 들으라고도, 전사하라고도 하지 않는다.
+        app.staysAway(By.clickable(true).hasDescendant(By.text("다시 전화하기로")))
+        app.staysAway(By.text("전사 모델이 없어요"))
+        app.tapDescription("뒤로")
+        app.see(By.textContains("소리 없음"))
+    }
+
+    @Test
     fun 폴더_즐겨찾기_제목_찾기가_이어진다() {
         app.startRecording()
         app.waitForClock(atLeastSeconds = 1)

@@ -10,6 +10,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
@@ -79,6 +80,7 @@ class HomeViewModel @Inject constructor(
     private val savedState: SavedStateHandle,
     private val repository: RecordingRepository,
     val editor: RecordingEditor,
+    private val edits: EditRunner,
     val recorder: Recorder,
     val importer: Importer,
     trash: Trash,
@@ -143,18 +145,16 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { context.homeStore.edit { it[OLDEST_FIRST] = sort == RecordingSort.OLDEST } }
     }
 
-    fun createFolder(name: String) {
-        viewModelScope.launch { repository.createFolder(name, System.currentTimeMillis()) }
-    }
+    fun createFolder(name: String) = edits.launch { repository.createFolder(name, System.currentTimeMillis()) }
 
-    /** @param onDone 같은 이름이 이미 있으면 false 로 불린다. */
+    /** @param onDone 같은 이름이 이미 있으면 false 로 불린다. 적지 못했으면 부르지 않는다. */
     fun renameFolder(id: Long, name: String, onDone: (Boolean) -> Unit) {
-        viewModelScope.launch { onDone(repository.renameFolder(id, name)) }
+        viewModelScope.launch { edits.run { repository.renameFolder(id, name) }?.let(onDone) }
     }
 
     fun deleteFolder(id: Long) {
         if (folderId.value == id) show(HomeFilter.All)
-        viewModelScope.launch { repository.deleteFolder(id) }
+        edits.launch { repository.deleteFolder(id) }
     }
 
     private fun RecordingQuery.toFilter(): HomeFilter {

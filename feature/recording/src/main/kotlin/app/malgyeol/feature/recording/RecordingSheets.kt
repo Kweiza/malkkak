@@ -34,14 +34,14 @@ internal fun MicrophoneKind?.orBuiltIn() = this ?: MicrophoneKind.BUILT_IN
 
 /** 메모를 쓰기 시작한 때의 위치에 붙는다. 다 쓸 때까지 걸린 시간만큼 뒤로 밀리지 않는다. */
 @Composable
-internal fun MemoSheet(positionMillis: Long, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun MemoSheet(positionMillis: Long, onDraft: (String) -> Unit, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BottomSheet(stringResource(R.string.recording_memo_title, clockText(positionMillis)), onDismiss) {
         Column(Modifier.padding(horizontal = SheetPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             AppTextField(
-                text, { text = it },
+                text, { text = it; onDraft(it) },
                 Modifier.fillMaxWidth().focusRequester(focus),
                 placeholder = stringResource(R.string.recording_memo_hint),
                 minLines = 2,

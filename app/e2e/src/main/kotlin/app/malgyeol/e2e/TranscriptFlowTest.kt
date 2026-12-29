@@ -34,10 +34,14 @@ class TranscriptFlowTest {
         app.see(By.text("자주 쓰는 단어"))
     }
 
-    private fun openLine(spokenTime: String, task: String) {
+    private fun openLineMenu(spokenTime: String) {
         val more = By.desc("$spokenTime 줄 더 보기")
         app.scrollTo(more)
         app.tap(more)
+    }
+
+    private fun openLine(spokenTime: String, task: String) {
+        openLineMenu(spokenTime)
         app.tapText(task)
     }
 
@@ -239,6 +243,13 @@ class TranscriptFlowTest {
         app.tapDescription("일시정지")
         app.see(By.desc("재생"))
         assertThat(app.playbackSeconds()).isIn(11..<50)
+    }
+
+    @Test
+    fun 휴대폰을_돌려도_열어_둔_창이_남는다() {
+        open()
+        openLineMenu("10초")
+        app.rotated { app.seeText("이 줄에 북마크") }
     }
 
     @Test

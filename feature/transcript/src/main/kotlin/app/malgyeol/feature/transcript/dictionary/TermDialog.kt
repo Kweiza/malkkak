@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,13 +33,12 @@ import app.malgyeol.core.ui.MenuItem
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.feature.transcript.R
-import kotlinx.coroutines.launch
 import app.malgyeol.core.ui.R as UiR
 
 /**
  * 단어 하나를 넣거나 고친다.
  *
- * @param onSave 넣지 못했으면 그 까닭을 돌려준다. 그때는 창을 닫지 않는다.
+ * @param onSave 넣고 나서 `onDone` 을 부른다. 받지 않는 단어이면 그 까닭을 주고, 그때는 창을 닫지 않는다.
  * @param onDelete null 이면 새 단어다.
  */
 @Composable
@@ -48,7 +46,7 @@ internal fun TermDialog(
     term: Term,
     folders: List<Folder>,
     currentFolderId: Long?,
-    onSave: suspend (Term) -> TermRefusal?,
+    onSave: (Term, onDone: (TermRefusal?) -> Unit) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -57,7 +55,6 @@ internal fun TermDialog(
     var folderId by rememberSaveable { mutableStateOf(term.folderId) }
     var isDeleting by rememberSaveable { mutableStateOf(false) }
     var refusal by remember(text, heard) { mutableStateOf<TermRefusal?>(null) }
-    val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     if (isDeleting && onDelete != null) {
         DestructiveDialog(
@@ -70,9 +67,9 @@ internal fun TermDialog(
     AppDialog(
         stringResource(if (onDelete == null) R.string.dictionary_add else R.string.dictionary_edit), onDismiss,
         confirm = DialogAction(stringResource(UiR.string.ui_save), text.isNotBlank()) {
-            scope.launch {
-                refusal = onSave(Term(term.id, text, heardList, folderId))
-                if (refusal == null) onDismiss()
+            onSave(Term(term.id, text, heardList, folderId)) {
+                refusal = it
+                if (it == null) onDismiss()
             }
         },
         dismiss = cancelAction(onDismiss),

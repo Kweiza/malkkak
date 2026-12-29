@@ -62,6 +62,10 @@ internal class TranscriptPage(val transcript: Transcript, val version: Transcrip
 
     fun line(id: Long?): TranscriptLine? = lineById[id]
 
+    /** 자주 쓰는 단어로 바꿔 적은 곳과 그것이 든 칸. 되돌렸으면 없다. */
+    fun wordOf(changeId: Int): Pair<TranscriptRow, RowWord>? =
+        rows.firstNotNullOfOrNull { row -> row.words.find { it.change.id == changeId }?.let { row to it } }
+
     /** 이 단어로 바꿔 적은 곳의 수. 되돌린 것은 세지 않는다. */
     fun countOf(word: String): Int = rows.flatMap { it.words }.map { it.change }.filter { it.word == word }.distinctBy { it.id }.size
 }

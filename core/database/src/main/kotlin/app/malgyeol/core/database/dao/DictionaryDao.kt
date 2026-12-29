@@ -35,7 +35,7 @@ internal interface DictionaryDao {
         val same = idOf(term.text, term.folderId)?.takeIf { it != term.id }
         val heard = same?.let { aliases(it) + term.heard }.orEmpty().ifEmpty { term.heard }.distinct()
         if (heard.size > ListedWord.MAX_READINGS) return TermRefusal(TermRefusal.Reason.TOO_MANY_READINGS, term.text)
-        if (same == null && term.id == 0L && count() >= ListedWord.MAX_WORDS) return TermRefusal(TermRefusal.Reason.FULL, term.text)
+        if (same == null && term.id == 0L) refusalOfNew(term.text)?.let { return it }
         val target = when {
             same != null -> same.also { delete(term.id) }
             term.id == 0L -> insert(DictionaryTermEntity(text = term.text, folderId = term.folderId))
@@ -46,15 +46,19 @@ internal interface DictionaryDao {
         return null
     }
 
-    /** 하나씩 [save] 한다. 발음이 너무 많으면 넘치는 것만 빼고 넣고, 뺀 발음을 알린다. */
+    /** [save] 하되, 발음이 너무 많으면 넘치는 것만 빼고 넣고 뺀 발음을 알린다. */
     @Transaction
-    suspend fun saveAll(terms: List<Term>): List<TermRefusal> = terms.flatMap { term ->
+    suspend fun saveFitting(term: Term): List<TermRefusal> {
         val known = idOf(term.text, term.folderId)?.let { aliases(it) }.orEmpty()
         val heard = term.heard - known.toSet()
         val room = (ListedWord.MAX_READINGS - known.size).coerceAtLeast(0)
-        save(term.copy(heard = heard.take(room)))?.let(::listOf)
+        return save(term.copy(heard = heard.take(room)))?.let(::listOf)
             ?: heard.drop(room).map { TermRefusal(TermRefusal.Reason.TOO_MANY_READINGS, it) }
     }
+
+    /** 단어장에 없는 단어를 더 넣을 수 없으면 그 까닭. */
+    suspend fun refusalOfNew(text: String): TermRefusal? =
+        TermRefusal(TermRefusal.Reason.FULL, text).takeIf { count() >= ListedWord.MAX_WORDS }
 
     @Query("SELECT folder_id FROM recordings WHERE id = :recordingId")
     fun observeFolderOf(recordingId: String): Flow<Long?>

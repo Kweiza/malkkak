@@ -20,13 +20,16 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /** 되살린 녹음. 화면이 한 번 알려 주고 [RecordingRecovery.acknowledge] 로 지운다. */
 data class RecoveryReport(val count: Int, val totalMillis: Long)
 
 /**
- * 앱이 죽으면서 끝맺지 못한 녹음을 되살린다. 프로세스가 뜰 때 한 번 돈다.
+ * 앱이 죽으면서 끝맺지 못한 녹음을 되살린다. 프로세스가 뜰 때 [run] 을 한 번 부르고, 그 뒤로는 [watch] 가 지켜본다.
  *
  * 이미 녹음을 시작한 뒤에 돌아도 괜찮다. 이번 프로세스가 만든 행은 건드리지 않고, 파일 목록을 행보다
  * 먼저 읽으므로 그 사이 새로 생긴 녹음이 「행 없는 파일」로 보이지 않는다.
@@ -42,10 +45,19 @@ class RecordingRecovery @Inject constructor(
     val report: StateFlow<RecoveryReport?> = _report.asStateFlow()
 
     /** 저장공간이 꽉 차 DB 를 쓰지 못하면 그대로 두고 다음 실행에서 다시 한다. */
-    suspend fun run() = withContext(io) {
+    suspend fun run() = orLater {
+        repository.finishDeleting()
+        recoverAll()
+    }
+
+    /** 끝맺지 못한 채 휴지통에 있던 녹음이 나오면 바로 되살린다. 끝나지 않는다. */
+    suspend fun watch() = orLater {
+        repository.observeUnfinished().distinctUntilChangedBy { rows -> rows.map { it.id } }.collect(::recoverRows)
+    }
+
+    private suspend fun orLater(work: suspend () -> Unit) = withContext(io) {
         try {
-            repository.finishDeleting()
-            recoverAll()
+            work()
         } catch (e: SQLException) {
             Log.w(TAG, "지우던 것과 끝맺지 못한 녹음을 정리하지 못했다: ${e.withoutMessage()}")
         }
@@ -58,9 +70,16 @@ class RecordingRecovery @Inject constructor(
     private suspend fun recoverAll() {
         val stored = files.storedIds()
         val known = repository.knownIds()
-        val recovered = repository.unfinished().mapNotNull { attempt(it.id, row = it) } +
-            (stored - known).mapNotNull { attempt(it, row = null) }
-        if (recovered.isNotEmpty()) _report.value = RecoveryReport(recovered.size, recovered.sum())
+        recoverRows(repository.observeUnfinished().first())
+        report((stored - known).mapNotNull { attempt(it, row = null) })
+    }
+
+    private suspend fun recoverRows(rows: List<Recording>) = report(rows.mapNotNull { attempt(it.id, row = it) })
+
+    /** 아직 알리지 않은 것이 있으면 합쳐서 한 번에 알린다. */
+    private fun report(recovered: List<Long>) {
+        if (recovered.isEmpty()) return
+        _report.update { RecoveryReport((it?.count ?: 0) + recovered.size, (it?.totalMillis ?: 0) + recovered.sum()) }
     }
 
     /**
@@ -88,14 +107,10 @@ class RecordingRecovery @Inject constructor(
         val lastWrittenAt = audio.lastModified()
         val expected = PcmFormat(row?.sampleRateHz ?: FALLBACK_RATE, row?.channels ?: 1)
         val repaired = if (audio.exists()) WavRepair.repair(audio, expected) else RepairedWav(expected, 0)
-        if (repaired.frames == 0L && !repository.hasMarkers(id)) {
-            repository.delete(id)
-            return null
-        }
         val duration = repaired.format.framesToMillis(repaired.frames)
-        if (row == null) register(id, repaired.format, startedAt = lastWrittenAt - duration)
-        repository.finish(id, duration, audio.length(), isRecovered = true)
-        return duration
+        if (row == null && repaired.frames > 0) register(id, repaired.format, startedAt = lastWrittenAt - duration)
+        val isKept = repository.finishOrDiscard(id, repaired.frames, duration, audio.length(), isRecovered = true)
+        return duration.takeIf { isKept }
     }
 
     /** 잃은 행을 다시 만든다. 시작한 때는 파일이 마지막으로 쓰인 때에서 거꾸로 셈한다. */

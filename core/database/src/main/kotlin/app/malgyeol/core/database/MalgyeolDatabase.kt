@@ -1,5 +1,6 @@
 package app.malgyeol.core.database
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.room3.Database
 import androidx.room3.Room
@@ -7,6 +8,7 @@ import androidx.room3.RoomDatabase
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.SpareSpace
 import app.malgyeol.core.database.dao.DictionaryDao
 import app.malgyeol.core.database.dao.EditDao
 import app.malgyeol.core.database.dao.FolderDao
@@ -94,10 +96,17 @@ internal fun RoomDatabase.Builder<MalgyeolDatabase>.configured(io: CoroutineDisp
 internal object DatabaseModule {
     @Provides
     @Singleton
-    fun database(@ApplicationContext context: Context, @IoDispatcher io: CoroutineDispatcher): MalgyeolDatabase =
-        Room.databaseBuilder<MalgyeolDatabase>(context, context.getDatabasePath(MalgyeolDatabase.FILE_NAME).path)
+    fun database(@ApplicationContext context: Context, @IoDispatcher io: CoroutineDispatcher, spare: SpareSpace): MalgyeolDatabase {
+        spare.releaseForOpening()
+        return Room.databaseBuilder<MalgyeolDatabase>(context, context.getDatabasePath(MalgyeolDatabase.FILE_NAME).path)
             .configured(io)
             .build()
+    }
+
+    @SuppressLint("UsableSpace") // 다른 앱의 캐시를 지워 얻을 공간은 지금 당장 쓸 수 있는 것이 아니다.
+    @Provides
+    @Singleton
+    fun spareSpace(@ApplicationContext context: Context) = SpareSpace(File(context.filesDir, "spare"), context.filesDir::getUsableSpace)
 
     @Provides
     @Singleton

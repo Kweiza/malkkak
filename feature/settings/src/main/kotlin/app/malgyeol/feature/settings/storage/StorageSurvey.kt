@@ -31,7 +31,7 @@ internal data class Amount(val count: Int, val bytes: Long)
  * @property recordings 녹음과 파형. [originals] 와 [trash] 는 뺀다.
  * @property originals 밖에서 가져온 파일을 받은 그대로 함께 둔 것.
  * @property trash 휴지통에 든 녹음과 딸린 모든 것.
- * @property texts 전사한 글, 고친 기록, 사전이 든 DB.
+ * @property texts 전사한 글, 고친 기록, 자주 쓰는 단어가 든 DB.
  * @property temporary 처리하거나 공유하느라 잠깐 만든 것. 앱과 시스템이 저절로 지운다.
  */
 internal data class StorageUse(

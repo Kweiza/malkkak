@@ -30,6 +30,7 @@
 
     <string name="home_status_recording">녹음 중</string>
     <string name="home_status_unfinished">되살리지 못한 녹음</string>
+    <string name="home_status_no_sound">소리 없음</string>
     <string name="home_status_recovered">되살린 녹음</string>
     <string name="home_status_model_missing">전사 모델 없음</string>
     <string name="home_status_waiting">전사 전</string>
@@ -66,6 +67,9 @@
     <plurals name="home_import_interrupted_body_many">
         <item quantity="other">앱이 꺼져서 ‘%1$s’ 외 %2$d개를 끝까지 가져오지 못했어요. 다시 가져와 주세요.</item>
     </plurals>
+
+    <string name="home_edit_failed_title">저장하지 못했어요</string>
+    <string name="home_edit_failed_body">방금 바꾼 것이 남지 않았어요. 휴대폰에 빈 공간이 있는지 확인한 뒤 다시 해 주세요.</string>
 
     <string name="home_stop_and_delete">녹음을 끝내고 삭제</string>
     <string name="home_trashed">휴지통으로 옮겼어요</string>

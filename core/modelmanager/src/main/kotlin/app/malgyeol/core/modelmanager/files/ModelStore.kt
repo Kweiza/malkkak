@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager.files
 
+import app.malgyeol.core.common.usedBytes
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstalledModel
 import app.malgyeol.core.modelmanager.catalog.ModelId
@@ -151,7 +152,7 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
     }
 
     /** 받다 만 것까지 모델이 차지한 자리. */
-    fun usedBytes(): Long = root.walk().filter(File::isFile).sumOf(File::length)
+    fun usedBytes(): Long = root.usedBytes()
 
     private companion object {
         const val RECEIPT = "receipt.json"

@@ -2,9 +2,16 @@
 
 녹음, 한국어 전사, 화자 분리를 모두 휴대폰 안에서 하는 Android 앱입니다. 소리와 글은 기기를 떠나지 않습니다.
 
-지금 되는 것은 **녹음, 다시 듣기, 한국어 전사, 화자 나누기**입니다. 전사와 화자 나누기에 쓸 모델은 앱의 설정 > 모델 관리에서 설치합니다. 방법은 [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) 에 있습니다.
-화자 이름 바꾸기, 글 고치기, 내보내기는 아직 없습니다.
-요구사항은 [docs/SPEC.md](docs/SPEC.md), 구조와 설계 까닭은 [ARCHITECTURE.md](ARCHITECTURE.md), 진행 상황은 [PROGRESS.md](PROGRESS.md) 에 있습니다.
+녹음을 글로 옮기고 누가 말했는지 나눕니다. 틀린 글과 화자를 고치고 모든 녹음에서 말을 찾을 수 있습니다. 글과 자막으로 내보냅니다.
+
+| 무엇 | 어디 |
+|---|---|
+| 쓰는 법 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
+| 모델 설치 | [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) |
+| 알려진 문제와 한계 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) |
+| 정확도와 속도 | [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md), [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) |
+| 구조와 설계 까닭 | [ARCHITECTURE.md](ARCHITECTURE.md), 화면은 [DESIGN.md](DESIGN.md) |
+| 요구사항과 진행 상황 | [docs/SPEC.md](docs/SPEC.md), [PROGRESS.md](PROGRESS.md) |
 
 ## 준비물
 
@@ -79,7 +86,7 @@ uv run scripts/android/verify_pipeline.py -s <serial> --kill a.wav b.wav
 ## 녹음이 놓이는 곳
 
 앱 전용 저장소의 `files/recordings/<녹음 id>/audio.wav` 입니다. 16비트 모노 PCM WAV 이고, 다른 앱은 읽을 수 없습니다.
-클라우드 백업과 기기 옮기기에서도 빠집니다. 아직 내보내기가 없으므로 **앱을 지우면 녹음도 사라집니다.**
+클라우드 백업과 기기 옮기기에서도 빠집니다. **앱을 지우면 녹음과 글도 사라집니다.** 남길 것은 먼저 내보내세요. 북마크와 메모는 내보낸 파일에 들어가지 않습니다.
 
 ## 그림과 아이콘
 

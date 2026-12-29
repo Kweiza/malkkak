@@ -2,7 +2,7 @@ package app.malgyeol.core.export
 
 import java.time.OffsetDateTime
 
-/** 원문은 모델이 낸 그대로이고, 고친 글은 사람과 용어 사전이 고친 것까지다. */
+/** 원문은 모델이 낸 그대로이고, 고친 글은 사람이 고친 것과 자주 쓰는 단어로 바꾼 것까지다. */
 enum class TextVersion { ORIGINAL, EDITED }
 
 /**

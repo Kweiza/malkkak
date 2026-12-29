@@ -21,7 +21,10 @@ class TrashFlowTest {
     }
 
     @After
-    fun tearDown() = app.forceStop()
+    fun tearDown() {
+        app.freeStorage()
+        app.forceStop()
+    }
 
     /** 사람이 손댄 것이 고루 든 녹음을 심는다. */
     private fun seed(then: List<String> = emptyList()) = app.seedRecording(TITLE, SECONDS, LINES, then = TOUCHED + then)
@@ -72,6 +75,67 @@ class TrashFlowTest {
         app.seeText(TITLE)
         app.gone(By.desc("휴지통"))
         assertThat(everything()).isEqualTo(before)
+    }
+
+    @Test
+    fun 휴대폰을_돌려도_되돌리기가_남고_다른_화면에_다녀오면_없다() {
+        seed()
+        open()
+        deleteFromHome(TITLE)
+        app.seeText("휴지통으로 옮겼어요")
+        app.rotated {
+            app.tapText("되돌리기")
+            app.seeText(TITLE)
+        }
+        deleteFromHome(TITLE)
+        app.seeText("휴지통으로 옮겼어요")
+        app.tapDescription("설정")
+        app.seeText("모델 관리")
+        app.tapDescription("뒤로")
+        app.see(By.desc("휴지통"))
+        app.staysAway(By.text("휴지통으로 옮겼어요"))
+    }
+
+    @Test
+    fun 끝맺지_못한_녹음을_되살리면_앱을_다시_켜지_않아도_복구된다() {
+        seed(
+            then = listOf(
+                app.seedAudio("cut", "끊긴 회의", seconds = 3),
+                "UPDATE recordings SET state = 'RECORDING', capture_session = '죽은 실행', duration_ms = 0, trashed_at = 0 WHERE id = 'cut'",
+            ),
+        )
+        open()
+        app.tapDescription("휴지통")
+        openInTrash("끊긴 회의")
+        app.tapText("되살리기")
+        app.seeText("녹음을 되살렸어요")
+        app.tapText("확인")
+        app.tapDescription("뒤로")
+        app.tapText("끊긴 회의")
+        // 심은 파일의 머리가 앱이 쓰는 것보다 짧아 앞의 몇 표본이 빠진다.
+        assertThat(app.savedSeconds()).isAtLeast(2)
+    }
+
+    @Test
+    fun 저장공간이_하나도_없어도_앱이_떠서_휴지통을_비울_수_있다() {
+        seed(then = listOf(app.seedAudio("big", "큰 것", seconds = 60), "UPDATE recordings SET trashed_at = 0 WHERE id = 'big'"))
+        // 넉넉할 때 한 번 열어 자리를 잡아 둔다. 앱을 끄고 DB 를 밖에서 열었다 닫으면 새로 만들어야 할 파일이 없어진다.
+        open()
+        app.tapDescription("휴지통")
+        app.seeText("큰 것")
+        recordings()
+        assertThat(app.appFiles("databases")).doesNotContain("-wal")
+        app.fillStorageFully()
+        open()
+        app.tapDescription("휴지통")
+        app.seeText("큰 것")
+        app.tapText("비우기")
+        app.seeText("휴지통을 비울까요?")
+        app.tapDialogButton("비우기")
+        app.see(By.textStartsWith("휴지통이 비어 있어요"))
+        app.freeStorage()
+        assertThat(recordings()).isEqualTo(RECORDING)
+        assertThat(folders()).containsExactly(RECORDING)
     }
 
     @Test

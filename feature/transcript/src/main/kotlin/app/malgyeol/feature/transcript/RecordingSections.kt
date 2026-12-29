@@ -79,8 +79,10 @@ internal fun Heading(recording: Recording, onTitleHeight: (Int) -> Unit) {
  * @param isBrief 아래에 읽을 글이 있다. 글이 첫 화면에 보이도록 이름과 수만 남기고 접어 둔다.
  */
 @Composable
-internal fun MarkedPlaces(markers: List<Marker>, gaps: List<Gap>, isBrief: Boolean, onOpen: (Marker) -> Unit, onDelete: (Marker) -> Unit) {
-    val marked = Places(stringResource(R.string.transcript_section_markers), markers) { MarkerRow(it, { onOpen(it) }, { onDelete(it) }) }
+internal fun MarkedPlaces(markers: List<Marker>, gaps: List<Gap>, isBrief: Boolean, onOpen: ((Marker) -> Unit)?, onDelete: (Marker) -> Unit) {
+    val marked = Places(stringResource(R.string.transcript_section_markers), markers) { marker ->
+        MarkerRow(marker, onOpen?.let { { it(marker) } }, { onDelete(marker) })
+    }
     val missing = Places(stringResource(R.string.transcript_section_gaps), gaps) { GapRow(it) }
     val shown = listOf(marked, missing).filter { it.count > 0 }
     if (shown.isEmpty()) return
@@ -146,10 +148,13 @@ private fun <T> DividedRows(items: List<T>, row: @Composable (T) -> Unit) = item
 private const val FEW = 3
 
 @Composable
-private fun MarkerRow(marker: Marker, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun MarkerRow(marker: Marker, onClick: (() -> Unit)?, onDelete: () -> Unit) {
     val time = clockText(marker.positionMillis)
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(start = PanelPadding, end = 4.dp),
+        (if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(start = PanelPadding, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

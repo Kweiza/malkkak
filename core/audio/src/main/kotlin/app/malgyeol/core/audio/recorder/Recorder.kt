@@ -54,6 +54,9 @@ interface Recorder {
     /** [positionMillis] 에 메모를 남긴다. 메모를 쓰기 시작한 때의 위치를 준다. */
     fun addMemo(text: String, positionMillis: Long)
 
+    /** 아직 저장하지 않은 메모. 알림에서 끝내거나 저절로 끝나면 이대로 남긴다. 그만 쓰면 빈 글을 준다. */
+    fun draftMemo(text: String, positionMillis: Long)
+
     fun acknowledge()
 }
 

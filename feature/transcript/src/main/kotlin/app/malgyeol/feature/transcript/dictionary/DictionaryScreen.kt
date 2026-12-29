@@ -195,7 +195,12 @@ private fun TermList(
     editing?.let { id -> if (id == NEW_TERM.id) NEW_TERM else terms.find { it.id == id } }?.let { term ->
         TermDialog(
             term, folders, recording?.folderId,
-            onSave = { edited -> viewModel.save(edited).also { if (it == null) onSaved(edited.text.toTermText()) } },
+            onSave = { edited, onDone ->
+                viewModel.save(edited) {
+                    if (it == null) onSaved(edited.text.toTermText())
+                    onDone(it)
+                }
+            },
             onDelete = { viewModel.delete(term.id) }.takeIf { term != NEW_TERM },
             onDismiss = { editing = null },
         )

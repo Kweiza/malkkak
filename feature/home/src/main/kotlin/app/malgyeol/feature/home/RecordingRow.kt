@@ -58,6 +58,7 @@ internal fun rowStatus(
 ): RowStatus = when {
     isActive -> RowStatus(R.string.home_status_recording, StatusTone.RECORDING)
     recording.state == RecordingState.RECORDING -> RowStatus(R.string.home_status_unfinished, StatusTone.FAILED)
+    !recording.hasSound -> RowStatus(R.string.home_status_no_sound)
     else -> when (processing) {
         null, ProcessingStatus.None ->
             RowStatus(if (hasModel) R.string.home_status_waiting else R.string.home_status_model_missing)

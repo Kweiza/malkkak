@@ -2,6 +2,7 @@ package app.malgyeol.feature.home
 
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
@@ -22,6 +23,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -223,18 +225,23 @@ fun HomeRoute(
     }
 }
 
-/** 어느 화면에서 지웠든 여기서 알리고 바로 되돌릴 길을 준다. 다른 화면으로 가면 치운다. 휴지통에서도 되살릴 수 있다. */
+/**
+ * 어느 화면에서 지웠든 여기서 알리고 바로 되돌릴 길을 준다.
+ *
+ * 다른 화면으로 가면 치운다. 휴지통에서도 되살릴 수 있다. 휴대폰을 돌려 화면이 새로 만들어질 때는 이어서 알린다.
+ */
 @Composable
 private fun TrashedNotice(editor: RecordingEditor, snackbar: SnackbarHostState) {
     val id = editor.justTrashed.collectAsStateWithLifecycle().value ?: return
     val message = stringResource(R.string.home_trashed)
     val undo = stringResource(R.string.home_trashed_undo)
+    val activity = LocalActivity.current
+    DisposableEffect(id) {
+        onDispose { if (activity?.isChangingConfigurations != true) editor.acknowledgeTrashed(id) }
+    }
     LaunchedEffect(id) {
-        try {
-            if (snackbar.showSnackbar(message, undo, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) editor.restore(id)
-        } finally {
-            editor.acknowledgeTrashed(id)
-        }
+        if (snackbar.showSnackbar(message, undo, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) editor.restore(id)
+        editor.acknowledgeTrashed(id)
     }
 }
 

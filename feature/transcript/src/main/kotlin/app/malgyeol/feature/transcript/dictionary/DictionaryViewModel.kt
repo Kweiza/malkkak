@@ -8,6 +8,7 @@ import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.database.DictionaryFormat
 import app.malgyeol.core.database.DictionaryRepository
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.ImportResult
@@ -21,7 +22,6 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +45,7 @@ internal class DictionaryViewModel @Inject constructor(
     private val dictionary: DictionaryRepository,
     recordings: RecordingRepository,
     @param:IoDispatcher private val io: CoroutineDispatcher,
+    private val edits: EditRunner,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     /** 읽기 전이면 null. */
@@ -61,27 +62,26 @@ internal class DictionaryViewModel @Inject constructor(
     /** 붙여 넣는 중인 글. 얼마나 길지 몰라 화면의 저장 상태에 담지 않는다. */
     val pasted = MutableStateFlow("")
 
-    /** 화면이 먼저 닫혀도 저장은 끝까지 한다. 넣지 못했으면 그 까닭을 돌려준다. */
-    suspend fun save(term: Term): TermRefusal? = appScope.async { dictionary.save(term) }.await()
-
-    fun delete(id: Long) {
-        appScope.launch { dictionary.delete(id) }
+    /** @param onDone 받지 않는 단어이면 그 까닭과 함께, 넣었으면 null 로 불린다. 적지 못했으면 부르지 않는다. */
+    fun save(term: Term, onDone: (TermRefusal?) -> Unit) {
+        viewModelScope.launch { edits.run { listOfNotNull(dictionary.save(term)) }?.let { onDone(it.firstOrNull()) } }
     }
 
+    fun delete(id: Long) = edits.launch { dictionary.delete(id) }
+
     fun importPasted(terms: List<PortableTerm>) {
-        pasted.value = ""
-        appScope.launch {
+        val text = pasted.value
+        edits.launch {
             val result = import(terms)
-            val isKept = pasted.compareAndSet("", terms.refusedText(result.refusals)) && pasted.value.isNotEmpty()
+            // 다 적은 뒤에 치운다. 적지 못했으면 붙여 넣은 글이 그대로 남아 다시 할 수 있다.
+            val isKept = pasted.compareAndSet(text, terms.refusedText(result.refusals)) && pasted.value.isNotEmpty()
             notice.value = FileNotice.Imported(result, isKept)
         }
     }
 
-    fun importFrom(uri: Uri) {
-        appScope.launch {
-            val terms = withContext(io) { read(uri) }?.let(DictionaryFormat::readAny)
-            notice.value = if (terms.isNullOrEmpty()) FileNotice.Unreadable else FileNotice.Imported(import(terms), isKept = false)
-        }
+    fun importFrom(uri: Uri) = edits.launch {
+        val terms = withContext(io) { read(uri) }?.let(DictionaryFormat::readAny)
+        notice.value = if (terms.isNullOrEmpty()) FileNotice.Unreadable else FileNotice.Imported(import(terms), isKept = false)
     }
 
     private suspend fun import(terms: List<PortableTerm>): ImportResult = dictionary.import(terms, System.currentTimeMillis())

@@ -17,7 +17,10 @@ data class Recording(
     val inputName: String?,
     /** 밖에서 가져온 파일이다. 원래 압축된 소리였을 수 있어 무손실이라고 말하지 않는다. */
     val isImported: Boolean = false,
-)
+) {
+    /** 소리 없이 북마크나 메모만 남은 녹음이면 false. 글로 옮길 것이 없다. */
+    val hasSound: Boolean get() = durationMillis > 0
+}
 
 /**
  * 휴지통에 든 녹음.
