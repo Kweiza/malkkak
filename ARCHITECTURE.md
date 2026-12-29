@@ -27,9 +27,9 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:feature:settings` | 설정, 모델 관리 화면과 모델을 받자는 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
-빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
+빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`, `malgyeol.npu.libraries`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
 
-`native/` 에는 C++ 엔진 셋(`asr`, `diar`, `align`)과, 그것을 앱용으로 묶는 `native/CMakeLists.txt` 와 `native/jni` 가 있습니다.
+`native/` 에는 C++ 엔진 셋(`asr`, `diar`, `align`), 전사 엔진에 끼우는 NPU encoder(`npu`)와, 그것을 앱용으로 묶는 `native/CMakeLists.txt` 와 `native/jni` 가 있습니다.
 
 SPEC 12 의 `inference:*` 는 `:core:engine` 하나입니다. 두 엔진이 ggml 한 벌을 나눠 써야 해서 라이브러리가 하나이기 때문입니다. `benchmark` 는 `:core:processing` 의 `measure` 입니다. 처리와 같은 엔진 길을 써야 잰 값이 뜻이 있어 따로 나누지 않았습니다. `domain:*` 은 없습니다.
 
@@ -55,7 +55,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 - 읽기와 쓰기를 나눈 까닭은 저장소가 잠깐 멈춰도 마이크에서 읽는 일을 멈추지 않기 위해서입니다. AudioRecord 자체 버퍼 4초와 블록 풀 10초가 버팁니다.
 - **시간축은 디스크에 쓴 표본 수**입니다. 북마크, 메모, 빈 곳이 모두 이 시간을 씁니다. 재생 위치와 어긋날 수 없습니다.
-- 소리가 비는 일은 모두 `recording_gaps` 에 까닭과 함께 남습니다: 일시정지, 통화 등으로 시스템이 막음, 장치를 잃음, 버퍼 넘침. AudioRecord 는 넘침을 알려 주지 않으므로 `DropDetector` 가 시계와 표본 수를 견줍니다.
+- 소리가 비는 일은 모두 `recording_gaps` 에 까닭과 함께 남습니다: 일시정지, 통화 등으로 시스템이 막음, 장치를 잃음, 버퍼 넘침. AudioRecord 는 넘침을 알려 주지 않으므로 `DropDetector` 가 시계와 표본 수를 견줍니다. 차이가 150ms 넘게 벌어진 채 10초 안에 돌아오지 않으면 잃은 것으로 적고, 자리는 벌어지기 바로 앞입니다. 조금씩 새는 것은 쌓아서 세고, 멈추거나 끝낼 때까지 돌아오지 않은 것도 셉니다.
 - 통화나 다른 앱이 마이크를 가져가면 시스템이 무음을 줍니다. 그동안은 쓰지 않고 「끼어들기」로 표시했다가 돌아오면 저절로 잇습니다.
 - 녹음은 microphone 형식의 포그라운드 서비스에 삽니다. 화면, 알림, 목록은 모두 `Recorder` 하나를 봅니다.
 - 노이즈 제거와 자동 음량은 기본으로 끕니다. 입력은 `VOICE_RECOGNITION` 이고, 기기가 제공하는 NS, AGC, AEC 를 명시적으로 끈 뒤 실제 결과를 `capture_profile` 에 적습니다. 설정에서 켤 수 있습니다.
@@ -145,7 +145,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 ## DB
 
-Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 5 입니다.
+Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 7 입니다.
 
 | 표 | 담는 것 |
 |---|---|
@@ -154,9 +154,9 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 | `trash_clock` | 휴지통에서 흐른 시간과, 거기까지 센 때의 시계. 한 행 |
 | `markers` | 북마크와 메모 |
 | `recording_gaps` | 녹음이 빈 곳과 까닭 |
-| `processing_runs` | 처리 단계 하나. 녹음마다 전사와 화자 분리 두 행. 대기열이자 진행 상태이고, 이어서 할 표본 자리, 요청한 장치와 **저장한 조각을 실제로 계산한 장치**, 모델과 설정, 쉬는 까닭, 실패 종류를 담습니다. 모델이 없거나 도중에 그만두어 화자 없이 글만 남긴 것은 `SKIPPED` 입니다 |
+| `processing_runs` | 처리 단계 하나. 녹음마다 전사와 화자 분리 두 행. 대기열이자 진행 상태이고, 이어서 할 표본 자리, 모델과 설정, NPU 에 올린 모델과 NPU 가 이어서 실패한 횟수, 쉬는 까닭, 실패 종류를 담습니다. 장치는 고른 것이 아니라 **엔진이 알린 것**만 적습니다. 모델이 없거나 도중에 그만두어 화자 없이 글만 남긴 것은 `SKIPPED` 입니다 |
 | `engine_states` | 화자 분리 엔진만 아는 상태(약 2MB). 끝나면 지웁니다 |
-| `transcript_pieces` | 전사 엔진이 받아 적은 구간. 모델이 낸 글, 전사하지 못한 구간인지(`is_failed`), 실제로 계산한 장치(`device`)와 가속기의 몫(`accelerator_share`). 이어 붙이면 소리를 빈틈없이 덮습니다 |
+| `transcript_pieces` | 전사 엔진이 받아 적은 구간. 모델이 낸 글, 전사하지 못한 구간인지(`is_failed`), **그 구간을 실제로 계산한 장치**(`device`)와 가속기의 몫(`accelerator_share`). 이어 붙이면 소리를 빈틈없이 덮습니다 |
 | `word_changes` | 받아 적을 때 자주 쓰는 단어로 바꿔 적은 자리. 등록한 단어, 단어가 없었으면 나왔을 말, 구간의 글과 낱말에서의 자리. 고치지 않습니다 |
 | `run_words` | 도는 전사가 시작할 때의 단어장. 전사가 끝나면 지웁니다 |
 | `words` | **모델이 낸 그대로의 단어**와 시각. 고치지 않습니다. 시각을 못 맞춘 구간은 단어가 없고 글은 `transcript_pieces` 에 남습니다 |
@@ -170,7 +170,7 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 
 받아 적은 원본은 `words` 와 `transcript_pieces` 입니다. 발화를 만들 때 그 글을 `original_text` 에 한 번 적고 다시 쓰지 않습니다. 모든 녹음에서 찾을 때 낱말을 이어 붙이지 않기 위해서입니다. 고친 글은 다른 칸(`edited_text`)에만 있어 원본과 섞이지 않습니다.
 
-버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 4 에서 5 로는 `trashed_at` 과 `trash_clock` 을, 5 에서 6 으로는 구간마다 계산한 장치와 가속기의 몫을 더하기만 합니다. 앞서 저장한 구간의 장치는 비어 있고 「모름」으로 봅니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
+버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 4 에서 5 로는 `trashed_at` 과 `trash_clock` 을, 5 에서 6 으로는 구간마다 계산한 장치와 가속기의 몫을 더하기만 합니다. 앞서 저장한 구간의 장치는 비어 있고 「모름」으로 봅니다. 6 에서 7 로는 NPU 에 올린 모델과 실패한 횟수를 더하고, 고른 장치(`requested_device`)를 지웁니다. 한 녹음을 한 장치로만 하던 때에 쓰던 것이라 화면에 나온 적이 없습니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
 
 ### 찾기
 
@@ -260,7 +260,8 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 - 조각의 결과와 다음 자리, 그 조각을 계산한 장치는 **한 트랜잭션**에 들어갑니다. 어디서 죽어도 결과가 겹치거나 빠지지 않고, 마지막 조각을 저장한 직후에 엔진이 죽어도 어디서 계산했는지 압니다.
 - 저장공간이 꽉 차 어떻게 됐는지조차 적지 못하면 처리기는 물러납니다. 줄이 그대로라 이어 돌리면 끝없이 되풀이하기 때문입니다. 도중에 취소됐을 때도 마찬가지로 DB 에는 앱이 죽었을 때처럼 돌던 모습 그대로 남습니다. 그래서 다음에 시키거나 앱을 열 때 같은 길(`LeftBehind`)로 정리하고 저장한 자리부터 잇습니다.
 - 이어서 하려면 모델 파일의 SHA-256, 정밀도, 런타임, 설정이 앞부분과 같아야 합니다. 다르면 섞어 붙이지 않고 처음부터 다시 합니다.
-- 조각 사이에서 Thermal Status 가 3(SEVERE) 이상이거나 녹음 중이면 쉬었다 잇습니다. 엔진은 저장이 끝났다는 답을 받아야 다음 조각을 시작하므로, 쉬는 동안 연산하지 않습니다.
+- **녹음이 시작되면 하던 조각을 버리고 곧바로 멈춥니다.** 조각이 끝나기를 기다리는 동안 CPU 를 나눠 쓰면 녹음이 소리를 잃을 수 있습니다. 표본율 변환도 함께 멈춥니다. 녹음이 끝나면 저장한 자리부터 스스로 잇습니다. 단계를 시작한 것은 한 번이므로 여러 번 비켜 주어도 앱이 죽은 횟수로 세지 않습니다.
+- 뜨거우면 조각 사이에서 쉬었다 잇습니다(아래 「쉬는 규칙」). 쉬는 자리는 엔진이 조각 하나를 풀 때마다 알리는 걸음(`EngineEvent.Step`)입니다. 엔진은 저장하고 쉬었다는 답을 받아야 다음 조각을 시작하므로, 쉬는 동안 연산하지 않습니다. 글(`Chunk`)은 늦게 몰려 올 수 있어 저장만 합니다. 진행률도 걸음으로 내고 메모리에만 둡니다. 이어 할 자리는 저장한 조각이 정합니다. NPU 는 조각을 여덟 개씩 묶어 돌려서, 돌던 묶음까지만 끝내고 쉽니다.
 - 시각을 못 맞춘 글은 화자를 붙일 근거가 없습니다. 지어내지 않고 「화자 모름」으로 남깁니다.
 - 모델이 같은 말을 되풀이하다 한도에 걸리면 전사 엔진이 그 조각을 토막으로 나눠 다시 풉니다. 토막마다 한 구간으로 저장하고, 끝내 못 푼 토막은 「전사하지 못했어요」로 자리를 남깁니다. 되풀이된 글은 저장하지 않습니다. 이어서 할 자리는 토막이 아니라 조각의 끝입니다.
 
@@ -274,9 +275,11 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 
 - 두 프로세스는 AIDL 로 말합니다. 결과를 넘기는 콜백이 동기라서, 본체가 저장하고 답해야 엔진이 다음 조각으로 갑니다. 화자 분리 상태처럼 큰 것은 `SharedMemory` 로 넘깁니다.
 - 모델은 모으는 동안만 메모리에 있습니다. 앞 엔진이 내려간 것을 확인한 뒤에 다음 엔진을 엽니다.
-- `Placement` 는 조각마다 엔진이 `mg_asr_piece` 로 알려 주는 실제 장치입니다. 요청한 장치를 대신 적지 않습니다. 전사는 구간마다 저장하고(`transcript_pieces.device`), 단계 전체의 장치는 저장한 것을 합쳐 적습니다. 한 구간이라도 모르면 전체도 모릅니다. 장치가 섞였으면 `MIXED` 이고 가속기의 몫은 소리 길이로 무게를 둔 평균입니다(`Placement.joined`). 화자 분리 엔진에는 CPU 말고 길이 없습니다.
+- **프로세스 하나는 일 하나만 합니다.** 끝까지 간 뒤에도 프로세스를 끝냅니다. 다음 일이 모델을 올리기 전에 메모리가 모두 돌아와야 하고, NPU 실행기는 프로세스에 하나만 만들 수 있습니다. NPU 로 하는 동안 10분 넘게 아무것도 나오지 않으면 죽은 것으로 보고 CPU 로 잇습니다.
+- **도중에 멈추는 길은 프로세스를 끝내는 것 하나입니다**(녹음 시작, 「멈추기」, 시간 제한, 벤치마크 그만두기). 멈추라고 부탁하면 돌던 그래프가 끝나야 멈추고, 그것이 몇 초입니다. 저장은 본체가 하므로 잃는 것은 풀던 조각뿐이고, 어느 장치에서 돌든 똑같이 멈춥니다. 본체가 먼저 죽으면 엔진이 묶인 것이 풀린 것을 보고 스스로 끝냅니다.
+- `Placement` 는 조각마다 엔진이 `mg_asr_piece` 로 알려 주는 실제 장치입니다. 고른 장치를 대신 적지 않습니다. 전사는 구간마다 저장하고(`transcript_pieces.device`), 단계 전체의 장치는 저장한 것을 합쳐 적습니다. 한 구간이라도 모르면 전체도 모릅니다. 장치가 섞였으면 `MIXED` 이고 가속기의 몫은 소리 길이로 무게를 둔 평균입니다(`Placement.joined`). NPU 의 세션은 CPU 로 넘어가는 그래프를 열지 않게 해 두어, 조각이 나왔으면 그 encoder 는 NPU 에서 돈 것입니다. NPU 가 끼면 연산량의 몫은 재지 않아 null 입니다. 화자 분리 엔진에는 CPU 말고 길이 없습니다.
 
-`libmalgyeol_engine.so`(전사, 화자 분리, ggml 한 벌)는 추론 프로세스에서만, `libmalgyeol_attribution.so`(화자 배정)와 `libmalgyeol_words.so`(등록할 수 있는 단어인지)는 본체에서 엽니다. 모두 `JNI_OnLoad` 하나만 내보내고 16KB 로 정렬합니다.
+`libmalgyeol_engine.so`(전사, 화자 분리, ggml 한 벌)는 추론 프로세스에서만, `libmalgyeol_npu_jni.so` 와 그것이 부르는 ONNX Runtime, QNN 은 거기서도 NPU 로 전사할 때만, `libmalgyeol_attribution.so`(화자 배정)와 `libmalgyeol_words.so`(등록할 수 있는 단어인지)는 본체에서 엽니다. 모두 `JNI_OnLoad` 하나만 내보내고 16KB 로 정렬합니다.
 
 ### 처리 서비스
 
@@ -302,8 +305,8 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 **쉬는 규칙**(직접 시작한 것도 같습니다, `ProcessingGate`):
 
 - 충전하지 않는데 배터리가 10% 이하: 기다리지 않고 멈춰 `CHARGER` 로 미룹니다. 기다리는 동안에도 배터리를 쓰기 때문입니다. 충전하면 저장한 자리부터 잇습니다.
-- Thermal Status 3(SEVERE) 이상: 엔진을 띄운 채 쉬었다가 식으면 잇습니다.
-- 녹음 중: 녹음이 끝날 때까지 쉽니다.
+- 뜨거움(`HeatMonitor`): 엔진을 띄운 채 쉬었다가 식으면 잇습니다. Thermal Status 3(SEVERE)이 되면 시스템이 이미 늦추므로 그 전에 쉽니다. `getThermalHeadroom(0)` 을 5초마다 보고 0.93 이상이면 쉬고 0.90 아래로 내려오면 잇습니다(S24 Ultra 의 표면 43도와 42도쯤). Status 3 이어도 쉬고, 그것 때문에만 쉰 것은 단계가 내려가는 대로 잇습니다. 값을 주지 않거나 1분 넘게 답이 없으면 Status 로만 봅니다. 전사와 화자 분리, 어느 장치든 같습니다.
+- 녹음 중: 엔진을 곧바로 내리고, 녹음이 끝날 때까지 쉽니다.
 
 `ChargingJob` 은 JobScheduler 의 「충전 중」 조건으로 불립니다. 뒤에 있는 앱은 포그라운드 서비스를 시작할 수 없어 작업 안에서 바로 돕니다. 시스템이 한 번에 10분쯤만 주므로 조각마다 저장한 자리에서 이어 갑니다. 재부팅해도 남습니다. 앱을 강제 종료하면 사라지므로 앱을 열 때 기다리는 것이 있으면 다시 맡깁니다. 처리 서비스와 작업과 벤치마크는 `EngineTurn` 하나를 나눠 써서 엔진이 두 번 뜨지 않습니다.
 
@@ -311,7 +314,7 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 
 ### 측정과 벤치마크
 
-`EngineMeter` 가 엔진이 내는 것을 흘려보내면서 잽니다. 처리와 벤치마크가 같은 자를 씁니다. 엔진이 알려 준 것(장치, 가속기의 몫, 정밀도, 런타임, 설정)과 시계, `/proc/<pid>/status` 의 `VmRSS`(1초마다), Thermal Status 뿐입니다. 모르는 값은 null 이고 화면에는 「모름」이라고 나옵니다. RTF 는 엔진이 계산한 시간만 셉니다. 저장하고 쉰 시간은 뺍니다. 단계마다 마지막 값 하나를 DataStore(`diagnostics`)에 둡니다.
+`EngineMeter` 가 엔진이 내는 것을 흘려보내면서 잽니다. 처리와 벤치마크가 같은 자를 씁니다. 엔진이 알려 준 것(장치마다 돌린 소리의 길이, 가속기의 몫, 정밀도, 런타임, 설정)과 시계, `/proc/<pid>/status` 의 `VmRSS`(1초마다), Thermal Status, 쉰 시간뿐입니다. 모르는 값은 null 이고 화면에는 「모름」이라고 나옵니다. RTF 는 엔진이 계산한 시간만 셉니다. 저장하고 쉰 시간은 뺍니다. 단계마다 마지막 값 하나를 DataStore(`diagnostics`)에 둡니다.
 
 벤치마크는 앱에 든 FLEURS 세 문장(42.6초, 정답 있음)이나 사용자의 녹음(앞 5분)으로 한 번 돌립니다. 화면을 떠나면 멈춥니다. 뒤로 간 앱은 시스템이 늦춰 잰 값을 믿을 수 없습니다. 결과는 DB 에 넣지 않고, 내보내는 JSON 에는 녹음의 제목과 번호, 전사한 글이 없습니다. 정답이 없는 소리에는 CER 칸이 없고, DER 은 칸 자체가 없습니다.
 
@@ -319,7 +322,19 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 
 처리기는 `VerifiedModels` 가 내준 파일만 엽니다. 구현은 `:app` 의 `InstalledVerifiedModels` 이고 아래 「모델」의 `InstalledModels` 를 그대로 옮깁니다. 처리기와 모델 관리는 서로 모릅니다. 엔진이 열지 못하면 `reportUnusable` 이 `verify` 를 불러 파일을 다시 확인하게 합니다. 쓸 모델은 `available` 의 맨 앞 하나이고, 열기에 실패했다고 다른 모델로 이어 하지 않습니다.
 
-전사 장치는 설정 > 고급 설정과 진단 > 연산 장치(`ProcessingSettings`)로 고릅니다. 기본은 CPU 이고 스레드는 6개(코어가 더 적으면 코어 수)입니다. S24 Ultra 에서 잰 결과입니다([ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) 「S24 Ultra 실측」). GPU 는 보이지만 고를 수 없습니다. F16 은 메모리 때문에 버티지 못했고, Q8_0 의 Vulkan 은 CPU 보다 느려 엔진이 막아 두었습니다. GPU 에서 쓸 모델이 생기면 `USABLE_TRANSCRIPTION_DEVICES` 에 더합니다. 엔진이 장치를 거절하면 실패로 보여 주고 CPU 로 몰래 바꾸지 않습니다. 하던 전사는 설정을 바꿔도 시작한 장치에서 마칩니다. 화자 분리는 CPU 뿐입니다.
+전사 장치는 `Transcriber` 한 곳에서 정합니다. 처리와 벤치마크가 함께 씁니다.
+
+| 장치 | 언제 |
+|---|---|
+| NPU encoder + CPU decoder | 설정이 NPU(처음 값)이고, 「빠른 전사」 모델이 설치되어 있고, 남은 소리가 13초보다 길 때. 짧으면 NPU 를 여는 시간이 더 길어 CPU 가 먼저 끝납니다 |
+| CPU | 나머지 모두. 스레드는 6개(코어가 더 적으면 코어 수)입니다 |
+
+- 「빠른 전사」 모델은 `Build.SOC_MODEL` 이 맞는 기기에만 목록에 있습니다. 그래서 고르는 쪽은 칩을 묻지 않고 모델이 있는지만 봅니다.
+- **대비책**: NPU 가 열리지 않거나 도중에 실패하면 끝난 조각까지 저장하고 그 자리부터 CPU 로 잇습니다. 숨기지 않고 `EngineEvent.NpuFailed` 로 알려 횟수를 처리 기록에, 까닭을 진단에 남깁니다. 까닭은 그 시도가 끝까지 가야 저장됩니다. 그 시도는 끝까지 CPU 이고, 멈췄다 이어서 할 때는 다시 해 보되 이어서 두 번 실패했으면 그 전사는 더 하지 않습니다. NPU 가 조각을 내면 횟수를 지웁니다.
+- 앞부분을 다른 장치가 했어도 그 자리에서 잇습니다. 구간을 나누는 일과 decoder 가 같은 엔진이라 자리가 어긋나지 않습니다.
+- 실제로 돈 장치는 구간마다 저장하고, 녹음의 「처리 정보」, 진단, 벤치마크가 그것을 보여 줍니다.
+- GPU 는 보이지만 고를 수 없습니다. F16 은 메모리 때문에 버티지 못했고, Q8_0 의 Vulkan 은 CPU 보다 느려 엔진이 막아 두었습니다([ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) 「S24 Ultra 실측」).
+- 화자 분리는 CPU 뿐입니다.
 
 ## 모델
 
@@ -349,6 +364,8 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 - 디스크와 시스템의 작업 목록이 상태의 원본입니다. 앱이 다시 뜨면 `ModelManager` 가 그 둘만 보고 상태를 되살립니다.
 - 설치는 JobScheduler 에 맡깁니다. 내려받기는 사용자 시작 데이터 전송, 파일 설치는 빠른 작업입니다. WorkManager 는 offline 판에도 `ACCESS_NETWORK_STATE` 등을 끼워 넣어 쓰지 않았습니다.
 - 모델 저장소의 주소(`ModelOrigin`)는 앱 모듈이 줍니다. debug 만 시험 서버로 바꿀 수 있고, 그 코드는 릴리스에 들어가지 않습니다.
+- 모델은 이어 붙이면 고정한 파일 하나가 되는 것입니다(`ModelContent`). 「빠른 전사」는 엔진이 파일 16개로 읽으므로 설치하면서 나눠 두고, 블록 해시와 전체 SHA-256, 이어받기, 복구, 저장공간은 파일 하나인 모델과 같은 코드를 지납니다.
+- 내려받을 곳이 없는 모델(`ModelSpec.canDownload`)은 받기 단추가 없고 켤 때의 안내에도 나오지 않습니다. 없어도 되는 모델(`ModelId.isOptional`)은 없다고 알리지 않습니다.
 - 기본 전사 모델은 `DEFAULT_TRANSCRIPTION_MODEL` 한 줄이고 Q8_0 입니다. 이 폰에서 돌릴 길이 없는 F16 은 `ModelId.isUsable` 이 거짓이라, 화면은 까닭과 지울 길만 보여 주고 `available` 은 내주지 않습니다.
 
 ## 개인정보
@@ -413,6 +430,8 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 적는 중인 메모를 기다린 뒤 끝맺기, 적지 못한 메모를 쥐고 있기, 두 번 적어도 하나 | `feature/recording` `NoteWriterTest`, `MemoKeeperTest` |
 | 다 적은 뒤에만 닫기, 두 번 누를 때, 적는 동안 잠그고 적지 못하면 풀기 | `core/ui` `SavingTest` |
 | 끊김, 뒤집힌 비트, 다른 크기, 공간 부족, 쓰지 못하는 저장소, 앱이 죽음, 손상 복구, 업데이트, 파일 설치 | `core/modelmanager` `DownloadTest`, `LocalInstallTest` |
+| 파일 여러 개로 된 모델의 설치, 손상 복구, 다시 고르기, 삭제 | `core/modelmanager` `SplitModelTest` |
+| 장치 고르기, NPU 가 실패했을 때 이어 하기, 구간마다의 장치, 다시 하지 않기 | `core/processing` `TranscriberTest`, `RecordingProcessorTest` |
 | 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
 | 채널 섞기, 표본 형식, 빈 시간 채우기, 못 믿을 길이 | `core/importer` `DecodeRulesTest` |
 | 모르는 물건이 담긴 공유, 꼬리표를 뺀 소리의 크기, 잘렸는지의 판정 | `core/importer` `HostileInputTest` |
@@ -423,7 +442,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기, 북마크와 메모 옮기기 | `feature/export` `StoredTranscriptsTest` |
 | 북마크와 메모를 고르지 않으면 어느 형식에도 없음, 시각을 뺄 때의 자리 | `core/export` `MarksTest` |
 | 글, 소리, 북마크와 메모가 있고 없음에 따라 고를 수 있는 것과 처음에 켜진 것, 바꾸자마자 내보낼 때 | `feature/export` `ExportStateTest`, `ExportViewModelTest` |
-| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장, 적지 못한 단어 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 홈과 설정에서 여는 단어장, 적지 못한 단어 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 지우고 바로 되돌리기, 화면을 돌려도 남는 되돌리기, 듣다가 지우고 되살리기, 끝맺지 못한 녹음 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때, 저장공간이 0바이트일 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 저장공간이 0바이트일 때 전사 시키기와, 비운 뒤에 이어서 하기 | `app/e2e` `FullStorageFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
@@ -452,6 +471,7 @@ lint 는 릴리스 빌드와 한 명령에 넣지 않습니다. 생성 코드를
 | 무엇 | 상태 |
 |---|---|
 | 앱에서 GPU(Vulkan) 전사 | 빌드만 확인, 실행 미검증 |
+| NPU 로 전사하는 도중 녹음을 시작할 때 멈추기까지의 시간 | 미검증(CPU 와 같은 길로 프로세스를 끝냄) |
 | 16KB 페이지 기기 | 정렬만 확인, 실행 미검증 |
 | 실제 마이크로 녹음한 소리의 질, 기기가 NS·AGC 를 정말 끄는지 | 미검증 |
 | Bluetooth 마이크 고르기, 도중에 연결이 끊길 때 | 단위 시험 통과, 실기기 미검증 |

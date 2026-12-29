@@ -10,6 +10,7 @@ import app.malgyeol.core.engine.ipc.IEngine
 import app.malgyeol.core.engine.ipc.IEngineCallback
 import app.malgyeol.core.engine.ipc.TranscribeCall
 import app.malgyeol.core.inference.EngineFailure
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -26,7 +27,7 @@ internal class EngineService : Service() {
         override fun processId(): Int = Process.myPid()
 
         override fun transcribe(call: TranscribeCall, callback: IEngineCallback) =
-            start(TranscribeJob(call, scratch = cacheDir), callback)
+            start(TranscribeJob(call, libraries = File(applicationInfo.nativeLibraryDir)), callback)
 
         override fun diarize(call: DiarizeCall, callback: IEngineCallback) = start(DiarizeJob(call), callback)
     }

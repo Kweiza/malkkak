@@ -16,11 +16,11 @@ class ModelActionsTest {
         val downloads = setOf(ModelAction.DOWNLOAD, ModelAction.RESUME, ModelAction.RETRY, ModelAction.REPAIR, ModelAction.UPDATE)
         val states = listOf(status(null)) + (Kind.entries + null).map(::stopped)
         for (state in states) {
-            assertThat(state.actions(canDownload = false).intersect(downloads)).isEmpty()
-            assertThat(state.actions(canDownload = false).first()).isEqualTo(ModelAction.PICK_FILE)
+            assertThat(state.actions(canUseNetwork = false).intersect(downloads)).isEmpty()
+            assertThat(state.actions(canUseNetwork = false).first()).isEqualTo(ModelAction.PICK_FILE)
             // 내려받는 판에서는 파일로 넣으라고 하지 않는다. 그 길은 화면의 점 세 개 안에 있다.
-            assertThat(state.actions(canDownload = true).first()).isIn(downloads)
-            assertThat(state.actions(canDownload = true)).doesNotContain(ModelAction.PICK_FILE)
+            assertThat(state.actions(canUseNetwork = true).first()).isIn(downloads)
+            assertThat(state.actions(canUseNetwork = true)).doesNotContain(ModelAction.PICK_FILE)
         }
     }
 
@@ -55,6 +55,20 @@ class ModelActionsTest {
         // 쓰지 않는 모델을 받다 만 것은 모델이 있는 것이 아니다.
         val useless = none.map { if (it.spec.id == ModelId.ASR_F16) it.copy(activity = InstallActivity.Stopped(1, 2, null)) else it }
         assertThat(needsGuide(isSeen = false, useless)).isTrue()
+    }
+
+    @Test
+    fun `받을 자리가 없는 모델은 내려받는 판에서도 파일로만 설치한다`() {
+        val npu = ModelId.NPU_ENCODER
+        for (canUseNetwork in listOf(true, false)) {
+            assertThat(absent(npu).actions(canUseNetwork)).containsExactly(ModelAction.PICK_FILE)
+            for (kind in Kind.entries) {
+                val broken = status(InstallActivity.Stopped(1, 2, InstallProblem(kind)), npu)
+                assertThat(broken.actions(canUseNetwork)).containsExactly(ModelAction.PICK_FILE, ModelAction.DISCARD).inOrder()
+            }
+            assertThat(installed(npu, sha256 = "옛 판").actions(canUseNetwork)).containsExactly(ModelAction.PICK_FILE, ModelAction.DELETE).inOrder()
+            assertThat(installed(npu).actions(canUseNetwork)).containsExactly(ModelAction.CHECK, ModelAction.DELETE).inOrder()
+        }
     }
 
     @Test

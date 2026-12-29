@@ -1,5 +1,6 @@
 package app.malgyeol.feature.transcript
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -88,6 +89,7 @@ internal fun ReadingScreen(
 ) {
     val setup by viewModel.setup.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val madeWith by viewModel.madeWith.collectAsStateWithLifecycle()
     val isRecorderBusy by viewModel.isRecorderBusy.collectAsStateWithLifecycle()
     val isSeparatingAsked by viewModel.isSeparatingAsked.collectAsStateWithLifecycle()
     val refusal by viewModel.refusal.collectAsStateWithLifecycle()
@@ -173,12 +175,9 @@ internal fun ReadingScreen(
                         marks, follower, actions,
                     )
                 }
-                if (page != null && selection == null && setup?.canRestart == true) {
-                    item(key = "restart") {
-                        TextButton({ overlay = Overlay.Restart }, Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                            Text(stringResource(R.string.transcript_restart))
-                        }
-                    }
+                if (page != null && selection == null) {
+                    if (madeWith.isNotEmpty()) item(key = "madeWith") { BottomButton(R.string.transcript_made_with) { overlay = Overlay.MadeWith } }
+                    if (setup?.canRestart == true) item(key = "restart") { BottomButton(R.string.transcript_restart) { overlay = Overlay.Restart } }
                 }
             }
             val isAway by remember(playing, follower) { derivedStateOf { !follower.isOn && playing.value != null } }
@@ -204,6 +203,11 @@ internal fun ReadingScreen(
         )
     }
 }
+
+/** 글을 다 읽은 아래에 두는 단추. */
+@Composable
+private fun BottomButton(@StringRes label: Int, onClick: () -> Unit) =
+    TextButton(onClick, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text(stringResource(label)) }
 
 /** 고르는 중이면 고른 것, 찾는 중이면 찾는 칸, 아니면 제목과 녹음에 할 일. */
 @OptIn(ExperimentalMaterial3Api::class)

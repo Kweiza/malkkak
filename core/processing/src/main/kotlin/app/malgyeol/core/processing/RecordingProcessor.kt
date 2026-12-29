@@ -14,7 +14,6 @@ import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.RunState
 import app.malgyeol.core.inference.Attribution
-import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.DiarizationEngine
 import app.malgyeol.core.inference.DiarizationRequest
 import app.malgyeol.core.inference.EngineEvent
@@ -28,7 +27,6 @@ import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeakerAttributor
 import app.malgyeol.core.inference.SpeechAudio
 import app.malgyeol.core.inference.TranscriptStyle
-import app.malgyeol.core.inference.TranscriptionEngine
 import app.malgyeol.core.inference.TranscriptionRequest
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
@@ -79,8 +77,7 @@ class RecordingProcessor @Inject constructor(
     private val repository: ProcessingRepository,
     private val dictionary: DictionaryRepository,
     private val models: VerifiedModels,
-    private val settings: ProcessingSettings,
-    private val transcription: TranscriptionEngine,
+    private val transcriber: Transcriber,
     private val diarization: DiarizationEngine,
     private val attributor: SpeakerAttributor,
     private val maker: SpeechAudioMaker,
@@ -171,9 +168,9 @@ class RecordingProcessor @Inject constructor(
      * 조각이 끝나기를 기다리지 않는다. 그동안 녹음과 CPU 를 나눠 쓰면 녹음이 소리를 놓칠 수 있다.
      */
     private suspend fun execute(run: ProcessingRunEntity) {
-        val model = findModel(run) ?: return skipSpeakersOutsideRecording(run)
+        findModel(run) ?: return skipSpeakersOutsideRecording(run)
         val planned = maker.plan(files.audio(run.recordingId), files.speech(run.recordingId))
-        if (!repository.begin(run.id, device(run, model), planned, now())) return
+        if (!repository.begin(run.id, planned, now())) return
         var isInterrupted = false
         do {
             rest(run.id, isInterrupted)
@@ -202,25 +199,18 @@ class RecordingProcessor @Inject constructor(
     /** 저장한 자리부터 끝까지 간다. 녹음을 기다리는 몇 시간 사이에 모델을 지우거나 바꿨을 수 있어 다시 찾는다. */
     private suspend fun advance(run: ProcessingRunEntity) {
         val model = findModel(run) ?: return skipSpeakers(run)
-        val device = checkNotNull(run.requestedDevice) { "시작하지 않은 단계다" }
         val context = currentCoroutineContext()
         val audio = maker.make(files.audio(run.recordingId), files.speech(run.recordingId), checkActive = context::ensureActive)
         try {
             try {
-                runStage(run, model, device, audio, if (run.continuesWith(model)) repository.resumePoint(run) else startOver(run))
+                runStage(run, model, audio, if (run.continuesWith(model)) repository.resumePoint(run) else startOver(run))
             } catch (_: StaleProgressException) {
-                runStage(run, model, device, audio, startOver(run))
+                runStage(run, model, audio, startOver(run))
             }
         } catch (e: EngineException) {
             if (e.failure == EngineFailure.MODEL_UNUSABLE) models.reportUnusable(run.stage.role, model)
             throw e
         }
-    }
-
-    /** 이어서 하는 것은 앞부분을 만든 장치에서 계속한다. 한 녹음에 두 장치의 결과를 섞지 않는다. */
-    private suspend fun device(run: ProcessingRunEntity, model: VerifiedModel): ComputeDevice = when (run.stage) {
-        RunStage.TRANSCRIBE -> run.requestedDevice.takeIf { run.continuesWith(model) } ?: settings.transcriptionDevice.first()
-        RunStage.DIARIZE -> ComputeDevice.CPU
     }
 
     private suspend fun startOver(run: ProcessingRunEntity): ResumePoint {
@@ -231,16 +221,17 @@ class RecordingProcessor @Inject constructor(
     private suspend fun runStage(
         run: ProcessingRunEntity,
         model: VerifiedModel,
-        device: ComputeDevice,
         audio: SpeechAudio,
         from: ResumePoint,
     ) {
         when (run.stage) {
             RunStage.TRANSCRIBE -> {
                 val request = TranscriptionRequest(
-                    model, device, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample, words(run, from),
+                    model, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample, words(run, from),
                 )
-                follow(run, model, from, transcription.transcribe(request)) {
+                // 앞부분을 다른 장치가 했어도 잇는다. decoder 와 구간을 나누는 자리가 같아 글이 겹치거나 빠지지 않는다.
+                val events = transcriber.transcribe(request, mayUseNpu = run.npuFailures < MAX_NPU_FAILURES)
+                follow(run, model, from, events) {
                     repository.savePieces(run.id, it.output, it.resume.nextSample, it.placement, now())
                 }
                 if (repository.hasDiarization(run.recordingId)) repository.finishTranscription(run.id, now())
@@ -287,11 +278,17 @@ class RecordingProcessor @Inject constructor(
                 when (event) {
                     is EngineEvent.Started -> {
                         if (from.nextSample > 0 && !run.isMadeBy(event.report)) throw StaleProgressException()
-                        repository.setEngine(run.id, model, event.report, now())
+                        repository.setEngine(run.id, model, event, now())
                     }
-                    is EngineEvent.Chunk -> {
-                        save(event)
+                    is EngineEvent.Chunk -> save(event)
+                    is EngineEvent.Step -> {
+                        repository.reach(run.id, event.reachedSample)
                         rest(run.id)
+                    }
+                    is EngineEvent.NpuFailed -> {
+                        val failure = event.cause.failure
+                        Log.w(TAG, "NPU 가 실패해 CPU 로 잇는다: $failure")
+                        repository.addNpuFailure(run.id, now())
                     }
                     EngineEvent.Finished -> isFinished = true
                 }
@@ -325,6 +322,9 @@ class RecordingProcessor @Inject constructor(
 
     private companion object {
         const val TAG = "Processing"
+
+        /** 이만큼 이어서 실패하면 그 녹음은 끝까지 CPU 로 한다. */
+        const val MAX_NPU_FAILURES = 2
     }
 }
 

@@ -5,6 +5,7 @@ import androidx.sqlite.SQLiteException
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.database.dao.PieceRows
+import app.malgyeol.core.database.entity.ModelStamp
 import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.WordEntity
@@ -19,8 +20,10 @@ import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.database.model.WordTimeSource
 import app.malgyeol.core.inference.Attribution
 import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.EngineReport
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.RecognizedWord
 import app.malgyeol.core.inference.ResumePoint
@@ -28,6 +31,7 @@ import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeechAudio
 import app.malgyeol.core.inference.SpokenUtterance
 import app.malgyeol.core.inference.TranscriptPiece
+import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.WordSpeaker
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -75,7 +79,7 @@ class ProcessingRepositoryTest {
         return processing.next()!!
     }
 
-    private suspend fun begin(run: ProcessingRunEntity) = processing.begin(run.id, ComputeDevice.CPU, audio, now = 1)
+    private suspend fun begin(run: ProcessingRunEntity) = processing.begin(run.id, audio, now = 1)
 
     private fun piece(begin: Long, vararg words: RecognizedWord, text: String = words.joinToString(" ") { it.text }) =
         TranscriptPiece(begin, begin + 16_000, text, words.toList())
@@ -305,7 +309,7 @@ class ProcessingRepositoryTest {
             processing.requeueDiarization("a", now = 10)
             val again = processing.next()!!
             assertThat(again.id to again.stage).isEqualTo(run.id to RunStage.DIARIZE)
-            assertThat(processing.begin(again.id, ComputeDevice.CPU, audio, now = 10)).isTrue()
+            assertThat(processing.begin(again.id, audio, now = 10)).isTrue()
             return again
         }
         suspend fun checkKept() {
@@ -337,10 +341,9 @@ class ProcessingRepositoryTest {
     @Test
     fun `실제로 돈 장치는 조각과 함께 구간마다 적히고, 단계에는 합쳐 적힌다`() = runTest {
         val run = enqueue("a")
-        processing.begin(run.id, ComputeDevice.GPU, audio, now = 1)
+        processing.begin(run.id, audio, now = 1)
         suspend fun saved() = processing.observeRun(run.id).first()!!
         suspend fun pieces() = database.transcripts().pieces("a").map { it.device to it.acceleratorShare }
-        assertThat(saved().requestedDevice).isEqualTo(ComputeDevice.GPU)
         assertThat(saved().usedDevice).isNull()
 
         processing.savePieces(run.id, listOf(piece(0), piece(16_000)), 32_000, Placement(ComputeDevice.GPU, 1.0), now = 2)
@@ -362,8 +365,8 @@ class ProcessingRepositoryTest {
     @Test
     fun `앞부분을 어디서 계산했는지 모르면 이어서 해도 전체를 단정하지 않는다`() = runTest {
         val run = enqueue("a")
-        processing.begin(run.id, ComputeDevice.CPU, audio, now = 1)
-        processing.savePieces(run.id, listOf(piece(0)), 16_000, Placement(null, 0.0), now = 2)
+        begin(run)
+        processing.savePieces(run.id, listOf(piece(0)), 16_000, Placement(null, null), now = 2)
         processing.savePieces(run.id, listOf(piece(16_000)), 32_000, Placement(ComputeDevice.GPU, 1.0), now = 3)
         val saved = processing.observeRun(run.id).first()!!
         assertThat(saved.usedDevice to saved.acceleratorShare).isEqualTo(null to null)
@@ -373,7 +376,65 @@ class ProcessingRepositoryTest {
         // 끝의 아주 짧은 조각은 계산할 것이 없다. 앞의 것이 전체다.
         processing.reset(run.id, now = 4)
         processing.savePieces(run.id, listOf(piece(0)), 16_000, CPU, now = 5)
-        processing.savePieces(run.id, listOf(piece(16_000)), 16_100, Placement(null, 0.0), now = 6)
+        processing.savePieces(run.id, listOf(piece(16_000)), 16_100, Placement(null, null), now = 6)
         assertThat(processing.observeRun(run.id).first()!!.usedDevice).isEqualTo(ComputeDevice.CPU)
+    }
+
+    private val npuModel = VerifiedModel(File("w8"), "asr-npu-w8", "r1", "w8", "ccc")
+    private val speechModel = VerifiedModel(File("asr.gguf"), "asr-q8_0", "r2", "q8_0", "aaa")
+
+    private fun opened(npuEncoder: VerifiedModel?) = EngineEvent.Started(EngineReport("q8_0", "가짜", "설정", "CPU"), npuEncoder)
+
+    @Test
+    fun `무엇으로 만들었는지는 저장한 조각에서 나오고, 열기만 한 NPU 는 적지 않는다`() = runTest {
+        val run = enqueue("a")
+        begin(run)
+        suspend fun madeWith() = processing.observeMadeWith("a").first()
+        processing.setEngine(run.id, speechModel, opened(npuModel), now = 2)
+        assertThat(madeWith()).isEmpty() // 아직 아무것도 만들지 않았다
+
+        processing.addNpuFailure(run.id, now = 3)
+        processing.setEngine(run.id, speechModel, opened(null), now = 3)
+        save(run, piece(0), now = 4)
+        assertThat(madeWith().single().millisByDevice).containsExactly(ComputeDevice.CPU, 1_000L)
+        assertThat(madeWith().single().npuModel).isNull()
+
+        // 이어서 할 때 NPU 가 되었다. 몫을 모르는 조각이 끼면 전체의 몫도 모른다.
+        processing.setEngine(run.id, speechModel, opened(npuModel), now = 5)
+        processing.savePieces(run.id, listOf(piece(16_000), piece(32_000)), 48_000, Placement(ComputeDevice.NPU, null), now = 6)
+        val made = madeWith().single()
+        assertThat(made.stage).isEqualTo(RunStage.TRANSCRIBE)
+        assertThat(made.millisByDevice).containsExactly(ComputeDevice.CPU, 1_000L, ComputeDevice.NPU, 2_000L)
+        assertThat(made.device).isEqualTo(ComputeDevice.MIXED)
+        assertThat(made.npuModel).isEqualTo(ModelStamp("asr-npu-w8", "r1", "ccc"))
+        assertThat(made.engine.modelId).isEqualTo("asr-q8_0")
+        val saved = processing.observeRun(run.id).first()!!
+        assertThat(saved.acceleratorShare).isNull()
+
+        // CPU 로 다시 열어도 앞의 조각을 만든 모델은 남는다. 처음부터 다시 하면 사라진다.
+        processing.setEngine(run.id, speechModel, opened(null), now = 7)
+        assertThat(madeWith().single().npuModel).isNotNull()
+        processing.reset(run.id, now = 8)
+        assertThat(madeWith()).isEmpty()
+        assertThat(processing.observeRun(run.id).first()!!.npuModel).isNull()
+    }
+
+    @Test
+    fun `NPU 가 이어서 실패한 횟수는 앱이 죽거나 다시 해도 남고, NPU 가 조각을 만들어야 지워진다`() = runTest {
+        val run = enqueue("a")
+        begin(run)
+        suspend fun failures() = processing.observeRun(run.id).first()!!.npuFailures
+        repeat(2) { processing.addNpuFailure(run.id, now = 2) }
+        save(run, piece(0), now = 3) // CPU 가 만든 조각
+        processing.requeueLeftBehind(now = 4)
+        begin(run)
+        processing.fail(run.id, EngineException(EngineFailure.ENGINE_DIED, "시험"), now = 5)
+        processing.resume("a", now = 6)
+        assertThat(failures()).isEqualTo(2)
+        processing.savePieces(run.id, listOf(piece(16_000)), 32_000, Placement(ComputeDevice.NPU, null), now = 7)
+        assertThat(failures()).isEqualTo(0)
+        processing.addNpuFailure(run.id, now = 8)
+        processing.enqueue("a", TranscriptOptions(), now = 9) // 처음부터 다시 전사
+        assertThat(processing.next()!!.npuFailures).isEqualTo(0)
     }
 }

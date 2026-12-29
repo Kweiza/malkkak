@@ -9,6 +9,9 @@ internal enum class Phase { OPENING_MODEL, RUNNING }
 internal const val ASR_CANCELLED = 1
 internal const val DIAR_CANCELLED = 3
 
+/** NPU 에 맡긴 encoder 가 실패했다. 여는 때에도 이것으로 알린다. */
+internal const val ASR_ENCODER_FAILED = 20
+
 /** `mg_asr_status` 를 앱의 말로 바꾼다. */
 internal fun asrFailure(code: Int, phase: Phase): EngineFailure = when (code) {
     11 -> if (phase == Phase.OPENING_MODEL) EngineFailure.MODEL_MISSING else EngineFailure.AUDIO_UNREADABLE
@@ -19,6 +22,7 @@ internal fun asrFailure(code: Int, phase: Phase): EngineFailure = when (code) {
     16 -> EngineFailure.OUT_OF_MEMORY
     17 -> EngineFailure.INFERENCE_FAILED
     19 -> EngineFailure.PRECISION_UNSAFE
+    ASR_ENCODER_FAILED -> EngineFailure.NPU_FAILED
     else -> EngineFailure.INTERNAL // 잘못된 인자(10), 겹쳐 부름(18). 앱의 잘못이다
 }
 

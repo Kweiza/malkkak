@@ -2,8 +2,17 @@ package app.malgyeol.core.inference
 
 import kotlinx.coroutines.flow.Flow
 
-/** 연산 장치. 전사와 화자 분리가 서로 다른 것을 쓸 수 있다. */
-enum class ComputeDevice { CPU, GPU, NPU, MIXED }
+/** 연산 장치. 전사와 화자 분리가 서로 다른 것을 쓸 수 있다. 이름이 그대로 저장된다. */
+enum class ComputeDevice {
+    CPU,
+    GPU,
+
+    /** 소리를 알아듣는 encoder 는 NPU, 글을 적는 decoder 와 단어 시각은 CPU 다. 이 폰의 NPU 에서 돌릴 수 있는 것은 encoder 뿐이다. */
+    NPU,
+
+    /** 한 결과가 두 가지 넘는 장치에서 나왔다. */
+    MIXED,
+}
 
 /** 엔진이 모델을 연 뒤에 스스로 밝히는 것. */
 data class EngineReport(
@@ -18,28 +27,27 @@ data class EngineReport(
  * 연산이 실제로 돈 자리. 엔진이 조각마다 알린다. 요청한 장치가 아니다.
  *
  * @property device 일부가 CPU 로 넘어갔으면 [ComputeDevice.MIXED]. 돌린 연산이 없으면 null.
- * @property acceleratorShare 행렬곱 연산량 가운데 가속기의 몫, 0~1.
+ * @property acceleratorShare 행렬곱 연산량 가운데 가속기의 몫, 0~1. [ComputeDevice.NPU] 는 연산량을 알려 주지 않아 null 이다.
  */
-data class Placement(val device: ComputeDevice?, val acceleratorShare: Double) {
-    /** 장치를 모르면 몫도 모른다. */
-    val knownShare: Double? get() = acceleratorShare.takeIf { device != null }
+data class Placement(val device: ComputeDevice?, val acceleratorShare: Double?) {
+    init {
+        require(device != null || acceleratorShare == null) { "장치를 모르면 몫도 모른다" }
+    }
 }
 
 /**
  * 앞에서 [samples] 만큼을 계산한 자리에, 이어서 [nextSamples] 를 계산한 [next] 를 합친다.
  *
  * 장치가 서로 다르면 [ComputeDevice.MIXED] 이고, 가속기의 몫은 소리의 길이로 무게를 둔 평균이다. 앞을 어디서 계산했는지
- * 모르면 전체도 모른다. [next] 에 장치가 없으면 계산할 것이 없던 조각이라 앞의 것을 그대로 둔다.
+ * 모르면 전체도 모른다. [next] 에 장치가 없으면 계산할 것이 없던 조각이라 앞의 것을 그대로 둔다. 한쪽의 몫을 모르면 전체의 몫도 모른다.
  */
 fun Placement?.joined(samples: Long, next: Placement, nextSamples: Long): Placement {
     if (samples == 0L) return next
-    if (this?.device == null) return Placement(null, 0.0)
+    if (this?.device == null) return Placement(null, null)
     if (next.device == null) return this
     val weight = if (nextSamples > 0) nextSamples.toDouble() / (samples + nextSamples) else 0.0
-    return Placement(
-        if (device == next.device) device else ComputeDevice.MIXED,
-        acceleratorShare + (next.acceleratorShare - acceleratorShare) * weight,
-    )
+    val share = acceleratorShare?.let { before -> next.acceleratorShare?.let { before + (it - before) * weight } }
+    return Placement(if (device == next.device) device else ComputeDevice.MIXED, share)
 }
 
 /**
@@ -49,16 +57,27 @@ fun Placement?.joined(samples: Long, next: Placement, nextSamples: Long): Placem
  */
 class ResumePoint(val nextSample: Long, val engineState: ByteArray? = null)
 
-/** 엔진이 차례로 내놓는 것: 열림 한 번, 조각 여러 번, 끝남 한 번. */
+/** 엔진이 차례로 내놓는 것: 열림 한 번, 조각과 걸음 여러 번, 끝남 한 번. [NpuFailed] 가 끼면 열림부터 다시 온다. */
 sealed interface EngineEvent<out T> {
-    data class Started(val report: EngineReport) : EngineEvent<Nothing>
+    /** @property npuEncoder NPU 로 열었으면 거기에 올린 모델. */
+    data class Started(val report: EngineReport, val npuEncoder: VerifiedModel? = null) : EngineEvent<Nothing>
 
     /**
-     * 받는 쪽은 셋을 한 트랜잭션에 저장한다. 돌아올 때까지 다음 조각을 시작하지 않는다.
+     * 받는 쪽은 셋을 한 트랜잭션에 저장한다. 늦게 몰려 올 수 있으므로 쉬는 자리로 쓰지 않는다. 쉬는 자리는 [Step] 이다.
      *
      * @property placement 이 조각을 계산한 자리. 엔진은 어느 조각 뒤에서든 죽을 수 있어 끝에 따로 알리지 않는다.
      */
     class Chunk<out T>(val output: T, val resume: ResumePoint, val placement: Placement) : EngineEvent<T>
+
+    /**
+     * 조각 하나를 풀었다. 그때까지 끝난 [Chunk] 뒤에 온다. 받는 쪽이 붙잡고 있는 동안에는 새 조각을 시작하지 않으므로 여기서 쉰다.
+     *
+     * @property reachedSample 여기까지 풀었다. 글이 아직 정해지지 않은 조각이 있으면 저장한 자리보다 앞선다. 어림이라 이어 할 자리로 쓰지 않는다.
+     */
+    class Step(val reachedSample: Long) : EngineEvent<Nothing>
+
+    /** NPU 로 열지 못했거나 도중에 실패했다. 앞의 조각들은 그대로 쓰고, 그 자리부터 CPU 로 다시 연다. */
+    class NpuFailed(val cause: EngineException) : EngineEvent<Nothing>
 
     /** 모델을 메모리에서 내린 뒤에 나온다. */
     data object Finished : EngineEvent<Nothing>
@@ -73,18 +92,24 @@ enum class TranscriptStyle {
 }
 
 /**
+ * @property npuEncoder [device] 가 [ComputeDevice.NPU] 일 때만 있다. [model] 은 그때도 있어야 한다(decoder 를 거기서 읽는다).
  * @property language null 이면 자동으로 알아낸다.
  * @property words 받아 적을 때 알아듣게 할 단어. 이어서 할 때도 앞과 같은 것을 준다. 다르면 [EngineReport.settings] 가 달라진다.
  */
 data class TranscriptionRequest(
     val model: VerifiedModel,
-    val device: ComputeDevice,
     val audio: SpeechAudio,
     val language: String? = "ko",
     val style: TranscriptStyle = TranscriptStyle.VERBATIM,
     val startSample: Long = 0,
     val words: List<ListedWord> = emptyList(),
-)
+    val device: ComputeDevice = ComputeDevice.CPU,
+    val npuEncoder: VerifiedModel? = null,
+) {
+    init {
+        require((device == ComputeDevice.NPU) == (npuEncoder != null)) { "$device 와 NPU 모델이 맞지 않는다" }
+    }
+}
 
 /**
  * 받아 적은 구간(35초 이하). 이어 붙이면 소리를 빈틈없이 덮는다.

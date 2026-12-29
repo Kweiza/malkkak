@@ -106,13 +106,28 @@ fun PanelDivider() {
 
 /** 묶음의 이름. */
 @Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+fun SectionTitle(text: String, modifier: Modifier = Modifier, inset: Dp = PanelPadding) {
     Text(
         text,
-        modifier.fillMaxWidth().padding(start = PanelPadding, top = 20.dp, end = PanelPadding, bottom = 8.dp).semantics { heading() },
+        modifier.fillMaxWidth().padding(start = inset, top = 20.dp, end = inset, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/** 이름과 값 한 줄. [inset] 은 담은 것의 좌우 여백이다. */
+@Composable
+fun ValueRow(label: String, value: String, inset: Dp = PanelPadding) {
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = inset, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            label, Modifier.weight(0.42f),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(value, Modifier.weight(0.58f), style = MaterialTheme.typography.bodyMedium.tabular)
+    }
 }
 
 /** [Panel] 밖에 두는 설명. */

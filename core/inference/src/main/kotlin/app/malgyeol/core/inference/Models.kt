@@ -3,12 +3,19 @@ package app.malgyeol.core.inference
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 
-enum class ModelRole { TRANSCRIPTION, DIARIZATION }
+enum class ModelRole {
+    TRANSCRIPTION,
+
+    /** 전사의 앞부분을 NPU 에서 돌리는 덧붙임. 없어도 [TRANSCRIPTION] 만으로 전사한다. */
+    NPU_ENCODER,
+    DIARIZATION,
+}
 
 /**
  * SHA-256 을 확인한 모델 파일. 엔진은 파일이 깨졌는지 알아채지 못하므로 확인하지 않은 파일로 만들면 안 된다.
  *
- * @property precision GGUF 에 적힌 정밀도(`q8_0`, `f16` 등).
+ * @property file 여러 파일로 된 모델이면 그것들이 든 폴더.
+ * @property precision 모델의 정밀도(`q8_0`, `f16` 등).
  */
 data class VerifiedModel(
     val file: File,

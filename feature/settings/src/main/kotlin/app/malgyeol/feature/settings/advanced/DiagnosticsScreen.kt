@@ -21,7 +21,7 @@ import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.TRANSCRIPTION_DEVICES
-import app.malgyeol.core.processing.USABLE_TRANSCRIPTION_DEVICES
+import app.malgyeol.core.processing.Transcriber
 import app.malgyeol.core.processing.measure.DeviceProbe
 import app.malgyeol.core.processing.measure.EngineDiagnostics
 import app.malgyeol.core.processing.measure.EngineMeasurement
@@ -58,13 +58,14 @@ internal data class StageFacts(val model: VerifiedModel?, val last: EngineMeasur
 @HiltViewModel
 internal class DiagnosticsViewModel @Inject constructor(
     private val settings: ProcessingSettings,
+    transcriber: Transcriber,
     private val diagnostics: EngineDiagnostics,
     private val models: VerifiedModels,
     probe: DeviceProbe,
     @IoDispatcher io: CoroutineDispatcher,
 ) : ViewModel() {
-    /** 읽기 전이면 null. */
-    val device: StateFlow<ComputeDevice?> = settings.transcriptionDevice.shown()
+    /** 전사를 돌릴 곳과 고를 수 있는 곳. 읽기 전이면 null. */
+    val devices: StateFlow<Pair<ComputeDevice, Set<ComputeDevice>>?> = combine(transcriber.device, transcriber.choices, ::Pair).shown()
 
     val live: StateFlow<LiveValues?> = flow {
         while (true) {
@@ -94,7 +95,7 @@ internal class DiagnosticsViewModel @Inject constructor(
 @Composable
 fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
     val viewModel = hiltViewModel<DiagnosticsViewModel>()
-    val device by viewModel.device.collectAsStateWithLifecycle()
+    val devices by viewModel.devices.collectAsStateWithLifecycle()
     val live by viewModel.live.collectAsStateWithLifecycle()
     val transcription by viewModel.transcription.collectAsStateWithLifecycle()
     val diarization by viewModel.diarization.collectAsStateWithLifecycle()
@@ -103,11 +104,8 @@ fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
         Panel {
             WideRow {
                 TitleAndDescription(stringResource(R.string.diag_device_choice), stringResource(R.string.settings_device_body))
-                device?.let {
-                    ChoiceRow(
-                        TRANSCRIPTION_DEVICES, it, { device -> device.name }, viewModel::transcribeOn,
-                        isEnabled = USABLE_TRANSCRIPTION_DEVICES::contains,
-                    )
+                devices?.let { (chosen, choices) ->
+                    ChoiceRow(TRANSCRIPTION_DEVICES, chosen, { it.name }, viewModel::transcribeOn, isEnabled = choices::contains)
                 }
             }
         }

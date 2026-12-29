@@ -5,10 +5,11 @@
 # ///
 """화면을 켜지 않고, 폰에 설치된 릴리스 앱에 전사와 화자 분리를 시키고 SPEC 15 의 값을 잰다.
 
-  export ADB_SERIAL=<기기> DEVICE_LOCK=<잠금 폴더>
+  export ADB_SERIAL=<기기> DEVICE_LOCK=<잠금 폴더> DEVICE_OWNER=<잠금과 기기 폴더에 적을 이름>
   uv run scripts/android/measure_app.py install app-offline-release.apk     덮어 깐다. 앱을 지우지 않는다
-  uv run scripts/android/measure_app.py models <기기의 Q8_0> <기기의 화자 분리 모델>
+  uv run scripts/android/measure_app.py models <기기의 모델 파일>...        크기로 알아보고 설치한다
   uv run scripts/android/measure_app.py run <결과 폴더> a.wav [b.wav ...] [--language en]
+  uv run scripts/android/measure_app.py run <결과 폴더> a.wav --break-npu   도중에 NPU 모델을 망가뜨린다. 뒤에 models 로 되돌린다
   uv run scripts/android/measure_app.py idle <결과 폴더> --minutes 10       아무것도 안 시키고 같은 것을 잰다
   uv run scripts/android/measure_app.py report <결과 폴더>
   uv run scripts/android/measure_app.py compare <결과 폴더> <16kHz 파일>    이 컴퓨터의 도구와 견준다
@@ -19,23 +20,24 @@
 시작하고 빠지면, 나머지는 앱이 평소처럼 혼자 한다. 마이크와 화면은 쓰지 않는다. 이름이 measure- 로 시작하는 녹음만 만들고 지운다.
 
 run 은 끊겨도 된다. 처리와 측정은 기기에서 이어지고, 같은 명령을 다시 돌리면 기다리던 데서 잇는다. 앱이 죽으면 그때를
-적고 저장한 자리부터 다시 시킨다. 결과 폴더의 이름이 녹음의 이름이 된다(영문 소문자와 숫자).
+적고 저장한 자리부터 다시 시킨다. 안전선(sample_app.sh)에 멈추면 그 시험은 거기서 끝난다. 이어서 재지 않는다. 결과 폴더의 이름이 녹음의 이름이 된다(영문 소문자와 숫자).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import time
 import wave
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -46,7 +48,7 @@ ROOT = pipeline.ROOT
 sys.path.insert(0, str(ROOT / "scripts/asr"))
 from device import DISCONNECTED, Device, Disconnected, lock_device, unlock_device  # noqa: E402
 
-OWNER = "mg-asr-app-device"
+OWNER = os.environ.get("DEVICE_OWNER", "measure-app")
 FOLDER = f"/data/local/tmp/malgyeol/{OWNER}"
 PACKAGE = "app.malgyeol"
 DRIVER = "app.malgyeol.driver"
@@ -56,8 +58,9 @@ WAKE = (
     f"am broadcast --include-stopped-packages -n {PACKAGE}/androidx.profileinstaller.ProfileInstallReceiver"
     " -a androidx.profileinstaller.action.SKIP_FILE >/dev/null"
 )
-MODELS = {"asr-q8_0": 2, "diar-bf16": 3}  # 앱의 설치 작업 번호
+MODELS = {"asr-q8_0": 2, "diar-bf16": 3, "asr-npu-w8": 4}  # 앱의 설치 작업 번호
 SAMPLED = ["samples.tsv", "cores.tsv", "memory.tsv", "evictions.tsv", "conditions.txt"]
+STOPPED = ("FAILED", "CANCELLED")
 PATIENCE_SECONDS = 600  # 이만큼 닿지 않으면 기다리기를 그만둔다. 기기의 처리는 계속된다
 CORES = 8
 
@@ -79,7 +82,7 @@ def put(device: Device, apk: Path) -> None:
     print(f"{apk.name}: 깔았다")
 
 
-@contextmanager
+@contextlib.contextmanager
 def driver(device: Device) -> Iterator[None]:
     """측정 도구를 쓰는 동안만 깔아 둔다. 깔거나 지우면 그것을 실은 앱도 함께 끝나므로, 앱이 일하는 동안에는 그대로 둔다."""
     if not (device.shell(f"pm list packages --user 0 {DRIVER}") and in_use(device)):
@@ -137,27 +140,57 @@ def install(device: Device, apk: Path) -> None:
 
 
 def install_models(device: Device, files: list[str]) -> None:
-    catalog = {spec["id"]: spec["file"] for spec in json.loads(pipeline.CATALOG.read_text())}
+    catalog = {spec["file"]["size"]: spec for spec in json.loads(pipeline.CATALOG.read_text())}
+    wanted = []
+    for file in files:
+        size = device.size(file)
+        if size not in catalog or catalog[size]["id"] not in MODELS:
+            sys.exit(f"{file} 은 {size} 바이트라 이 앱의 모델이 아니다")
+        wanted.append((catalog[size], file))
     # 사람이 연 적이 없는 앱의 작업은 시스템이 한없이 미룬다. 앱을 새로 띄우는 부름은 시스템이 「썼다」고 적어 10분쯤 풀린다.
     refuse_if_in_use(device)
     ask(device, "models", restart=True)
     wake(device)
-    for (model, job), file in zip(MODELS.items(), files, strict=True):
-        folder = f"{model}/{catalog[model]['sha256'][:12]}/"
-        if f"{folder}receipt.json" in ask(device, "models"):
+    for spec, file in wanted:
+        model = spec["id"]
+        if is_installed(device, spec):
             print(f"{model}: 이미 있다")
             continue
-        size = device.size(file)
-        if size != catalog[model]["size"]:
-            sys.exit(f"{file} 은 {size} 바이트라 목록의 {model} 이 아니다")
         started = time.monotonic()
-        ask(device, "install", model=model, job=str(job), file=file)
-        while f"{folder}receipt.json" not in (seen := ask(device, "models")):
+        ask(device, "install", model=model, job=str(MODELS[model]), file=file)
+        while not is_installed(device, spec):
             if time.monotonic() - started > 1200:
-                sys.exit(f"설치가 끝나지 않는다: {seen}")
+                sys.exit(f"설치가 끝나지 않는다: {ask(device, 'models')}")
             wake(device)
             time.sleep(5)
         print(f"{model}: 앱이 확인하고 설치했다, {time.monotonic() - started:.0f}초")
+    for spec, _ in wanted:
+        check_model(device, spec)
+
+
+def folder_of(spec: dict) -> str:
+    return f"{spec['id']}/{spec['file']['sha256'][:12]}/"
+
+
+def is_installed(device: Device, spec: dict) -> bool:
+    """증서가 있고 파일이 모두 제 크기다. 도중에 파일을 잃은 모델은 증서가 남아 있어도 앱이 쓰지 않는다."""
+    files = dict(line.rsplit(" ", 1) for line in ask(device, "models").splitlines())
+    sizes = {name.removeprefix(folder_of(spec)): int(size) for name, size in files.items() if name.startswith(folder_of(spec))}
+    return "receipt.json" in sizes and all(sizes.get(name) == size for name, size in contents(spec).items())
+
+
+def contents(spec: dict) -> dict[str, int]:
+    """모델 폴더 안의 파일과 크기. 이어 붙이는 차례다."""
+    name = spec["file"]["name"]
+    return {f"{name}/{part['name']}": part["size"] for part in spec.get("parts", [])} or {name: spec["file"]["size"]}
+
+
+def check_model(device: Device, spec: dict) -> None:
+    """앱 안의 파일을 다시 읽어 고정한 해시와 견준다."""
+    found = ask(device, "digest", files=",".join(folder_of(spec) + name for name in contents(spec)))
+    if found != spec["file"]["sha256"]:
+        sys.exit(f"{spec['id']}: 앱 안의 파일이 고정한 것과 다르다: {found}")
+    print(f"{spec['id']}: 앱 안의 파일이 고정한 SHA-256 과 같다 {found}")
 
 
 # ---- 재기 ----
@@ -179,10 +212,53 @@ def send(device: Device, out: Path, sources: list[Path]) -> str:
     return remote
 
 
+def is_halted(device: Device, run: str) -> bool:
+    """안전선에 멈췄다. sample_app.sh 가 적는다."""
+    return bool(device.shell(f"ls {run}/halted 2>/dev/null"))
+
+
 def start_sampler(device: Device, run: str) -> None:
+    """돌고 있거나 안전선에 멈췄으면 그대로 둔다."""
     alive = device.shell(f"grep -q sample_app.sh /proc/$(cat {run}/pid 2>/dev/null || echo 0)/cmdline 2>/dev/null && echo 산다")
-    if not alive:
+    if not alive and not is_halted(device, run):
         device.start(f"sh {FOLDER}/sample_app.sh {run}")
+
+
+def wait_until_ready(device: Device, need_mb: int) -> None:
+    """시작해도 되는 때를 기다린다. 잠금도 측정 도구도 없이 기다린다. 도는 동안의 안전선은 sample_app.sh 가 지킨다.
+
+    사용자가 폰을 쓰는 동안에는 시스템이 뒤의 앱을 쉴 새 없이 끝낸다. 그때 재면 값도 흐려지고 안전선도 곧바로 걸린다.
+    """
+    device.push(ROOT / "scripts/asr/device_state.sh", f"{FOLDER}/device_state.sh")
+    lock = os.environ.get("DEVICE_LOCK")
+    said, ready_since = None, None
+    while True:
+        try:
+            available, level, heat, evicted, screen = device.shell(
+                f". {FOLDER}/device_state.sh; read_thermal; set -- $(evictions \"$(date -d @$(($(date +%s) - 120)) '+%m-%d %H:%M:%S.000')\");"
+                " echo $(field MemAvailable /proc/meminfo) $(battery level) $heat $1 $(cmd deviceidle get screen)"
+            ).split()
+            busy = in_use(device)
+        except Disconnected:
+            time.sleep(60)
+            continue
+        if int(level) < 30:
+            sys.exit(f"배터리가 {level}% 라 시작하지 않는다")
+        why = [
+            f"여유 메모리가 {need_mb} MB 에 못 미침" if int(available) < need_mb else "",
+            f"Thermal Status {heat}" if int(heat) >= 2 else "",
+            "사용자가 폰을 쓰는 중" if screen == "true" or busy else "",
+            "2분 사이에 시스템이 앱을 여럿 끝냄" if int(evicted) > 5 else "",
+            "다른 작업이 폰을 쓰는 중" if lock and Path(lock).exists() and (Path(lock) / "owner").read_text().strip() != OWNER else "",
+        ]
+        now = ", ".join(filter(None, why))
+        if now != said:
+            print(f"{time.strftime('%H:%M:%S')} {now or '잠잠해졌다'}: 여유 메모리 {available} MB, 배터리 {level}%, 끝난 앱 {evicted}개", flush=True)
+            said, ready_since = now, time.monotonic()
+        # 화면을 잠깐 끈 것일 수 있다. 2분 이어서 잠잠할 때 시작한다.
+        if not now and time.monotonic() - ready_since > 120:
+            return
+        time.sleep(20)
 
 
 def begin(device: Device, name: str, remote: str, recording: Path, language: str) -> str:
@@ -206,9 +282,13 @@ def states(device: Device, name: str) -> dict[str, list[str]]:
     return {cells[1]: [*cells, "", ""] for cells in (line.split("\t") for line in lines) if len(cells) >= 5}
 
 
+def is_stopped(now: dict[str, list[str]]) -> bool:
+    return any(cells[2] in STOPPED for cells in now.values())
+
+
 def follow(device: Device, name: str, run: str, restart: Callable[[], object]) -> str:
     """끝까지 지켜본다. 앱이 죽었으면 적고 [restart] 로 다시 시킨다."""
-    silent_since, said = None, ""
+    silent_since, said, was_halted = None, "", False
     while True:
         try:
             now = states(device, name)
@@ -224,9 +304,13 @@ def follow(device: Device, name: str, run: str, restart: Callable[[], object]) -
             continue
         if now.get("DIARIZE", [""] * 3)[2] == "DONE":
             return "끝"
-        failed = [cells for cells in now.values() if cells[2] in ("FAILED", "CANCELLED")]
-        if failed:
-            return "\t".join(failed[0])
+        if was_halted and not is_stopped(now):
+            # 안전선이 보낸 것이 다른 부름과 겹쳐 사라졌을 수 있다. 재는 쪽이 끝났으니 지켜 주는 것 없이 돌게 두지 않는다.
+            with contextlib.suppress(RuntimeError):
+                ask(device, "cancel", id=name)
+        was_halted = is_halted(device, run)
+        if is_stopped(now):
+            return "\t".join(next(cells for cells in now.values() if cells[2] in STOPPED))
         if not alive:
             exit_info = device.shell(f"dumpsys activity exit-info {PACKAGE} | grep -m 3 -E 'timestamp|reason|description'")
             seen = " | ".join(f"{c[1]} {c[2]} {c[3]}" for c in now.values())
@@ -242,12 +326,22 @@ def follow(device: Device, name: str, run: str, restart: Callable[[], object]) -
 
 def note_speech(device: Device, name: str, path: Path) -> None:
     """앱이 엔진에 넣은 16kHz 파일의 해시. 처리하는 동안만 있는 파일이라 도는 동안 적어 둔다."""
-    ended = ("DONE", "FAILED", "CANCELLED")
+    ended = ("DONE", *STOPPED)
     while not path.exists() and states(device, name).get("DIARIZE", [""] * 3)[2] not in ended:
         try:
             path.write_text(ask(device, "speech", id=name) + "\n")
         except RuntimeError:
             time.sleep(5)  # 아직 바꾸는 중이다
+
+
+def break_npu_model(device: Device, name: str) -> None:
+    """첫 조각이 저장된 뒤 NPU 모델의 파일 하나를 없앤다. 다음 묶음이 실패하고 앱이 CPU 로 이어야 한다."""
+    while (row := states(device, name).get("TRANSCRIBE", [""] * 4))[2] in ("", "QUEUED", "RUNNING") and int(row[3] or 0) == 0:
+        time.sleep(1)
+    if row[2] != "RUNNING":
+        print(f"망가뜨리기 전에 {row[2]} 로 끝났다. 모델은 그대로다", flush=True)
+        return
+    print(ask(device, "break"), "models 로 다시 설치한다", sep=". ", flush=True)
 
 
 def prepare_run(device: Device, name: str) -> str:
@@ -269,7 +363,7 @@ def collect(device: Device, run: str, out: Path) -> None:
             device.pull(f"{run}/{file}", out / file)
 
 
-def measure(device: Device, out: Path, sources: list[Path], language: str, keep: bool) -> None:
+def measure(device: Device, out: Path, sources: list[Path], language: str, keep: bool, breaks: bool) -> None:
     out.mkdir(parents=True, exist_ok=True)
     name = f"measure-{out.name}"
     remote = send(device, out, sources)
@@ -279,7 +373,12 @@ def measure(device: Device, out: Path, sources: list[Path], language: str, keep:
     if not states(device, name):
         start_sampler(device, run)
         time.sleep(15)  # 시작하기 전의 모습을 함께 남긴다
+        if is_halted(device, run):
+            unlock_device(lock)
+            sys.exit("시키기 전에 안전선에 걸렸다. 시험하지 않았다")
         print(start(), flush=True)
+    if breaks:
+        break_npu_model(device, name)
     note_speech(device, name, out / "speech16k.sha256")
     ended = follow(device, name, run, start)
     print(ended, flush=True)
@@ -429,8 +528,19 @@ def report_stage(out: Path, stage: str, parts: list[Span], progress: list, rows:
         f" 배터리 {level[0]:.0f} -> {level[-1]:.0f}% ({(charge[0] - charge[-1]) / 1000:.0f}mAh), 충전 중이던 시간 {share(during, 'charging')},"
         f" 화면이 켜져 있던 시간 {share(during, 'screen')}"
     )
+    if stage == "TRANSCRIBE" and (out / "result.db").exists():
+        print_devices(out / "result.db")
     print_course(stage, progress, during)
     return None
+
+
+def print_devices(path: Path) -> None:
+    """앱이 구간마다 적은 장치. 고른 장치가 아니라 엔진이 알린 것이다."""
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        devices = db.execute("SELECT device, COUNT(*), SUM(end_sample - begin_sample) FROM transcript_pieces GROUP BY device").fetchall()
+        npu, failures = db.execute("SELECT npu_model_sha256, npu_failures FROM processing_runs WHERE stage = 'TRANSCRIBE'").fetchone()
+    print("  돌린 장치: " + ", ".join(f"{device or '모름'} {count}구간 {samples / 16_000:.0f}초" for device, count, samples in devices)
+          + f", NPU 모델 {(npu or '없음')[:12]}, 이어서 실패한 횟수 {failures}")
 
 
 def print_course(stage: str, progress: list, rows: list[dict[str, str]], every: float = 300) -> None:
@@ -496,12 +606,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("install").add_argument("apk", type=Path)
-    commands.add_parser("models").add_argument("files", nargs=2)
+    commands.add_parser("models").add_argument("files", nargs="+")
     run = commands.add_parser("run")
     run.add_argument("out", type=Path)
     run.add_argument("audio", nargs="+", type=Path)
     run.add_argument("--language", default="ko")
     run.add_argument("--keep", action="store_true", help="처리한 녹음을 앱에 남긴다")
+    run.add_argument("--need-mb", type=int, default=3500, help="시작할 때 있어야 하는 여유 메모리. NPU 로 하면 2500")
+    run.add_argument("--break-npu", action="store_true", help="NPU 로 하는 도중에 모델을 망가뜨려 CPU 로 이어지는지 본다")
     alone = commands.add_parser("idle")
     alone.add_argument("out", type=Path)
     alone.add_argument("--minutes", type=float, default=10)
@@ -528,10 +640,12 @@ def main() -> None:
             case "idle": idle(device, args.out, args.minutes)
             case "clean": clean(device)
             case _:
+                if args.command == "run" and not states(device, f"measure-{args.out.name}"):
+                    wait_until_ready(device, args.need_mb)
                 with driver(device):
                     match args.command:
                         case "models": install_models(device, args.files)
-                        case "run": measure(device, args.out, args.audio, args.language, args.keep)
+                        case "run": measure(device, args.out, args.audio, args.language, args.keep, args.break_npu)
                         case "count": print(ask(device, "count"))
     except Disconnected as error:
         print(f"연결이 끊겼다. 기기의 처리는 계속된다. 다시 붙은 뒤 같은 명령을 돌린다: {error}", file=sys.stderr)

@@ -11,6 +11,8 @@
 | 전사 Q8_0 | `cohere-transcribe-2.0-Q8_0.gguf` | 위와 같음 | 2,352,361,856 | Apache-2.0 |
 | 화자 분리 BF16 | `Nemotron-3-Diarization.nemo` | `nvidia/Nemotron-3-Diarization` `52a432672732425e4c19765b9fec9b5810e6f4ba` | 198,676,480 | OpenMDW-1.1 |
 
+여기에 하나가 더 있다. **「빠른 전사」** 는 없어도 되고, 아직 내려받을 곳이 없어 파일로만 설치한다(아래 「빠른 전사」).
+
 세 저장소 모두 공개라 로그인도 토큰도 약관 동의 단추도 없다(2026-12-29 에 Hugging Face API 의 `gated: false` 로 확인).
 
 설치된 파일의 SHA-256:
@@ -35,6 +37,19 @@ F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메
 - 결과는 `scripts/diar/convert_gguf.py` 가 만든, 정확도를 잰 그 GGUF 와 **바이트까지 같다**. 기기에서도 블록마다 그 해시로 확인한다.
 - 중간 파일이 없어 저장공간을 두 배로 쓰지 않는다.
 - 파일로 설치할 때는 공식 `.nemo` 와 변환해 둔 `nemotron3-diar-bf16.gguf` 를 모두 받는다.
+
+### 빠른 전사
+
+전사 모델의 encoder 를 Snapdragon 8 Gen 3(`Build.SOC_MODEL` 이 `SM8650`)의 NPU 에서 돌게 바꾼 것이다. 이 칩이 아닌 기기에서는 화면에 나오지 않는다.
+글을 적는 decoder 와, NPU 가 멈췄을 때의 대비책으로 전사 Q8_0 도 있어야 한다. 12분 녹음의 전사가 9~11분에서 2분 남짓으로 준다([PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) 의 「NPU 로 전사」).
+
+| 받는 파일 | 크기(바이트) | SHA-256 | 라이선스 |
+|---|---|---|---|
+| `cohere-transcribe-2.0-encoder-w8-sm8650.bin` | 2,332,126,281 | `fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78` | Apache-2.0 |
+
+- 문맥 바이너리 8쌍(`part0_ctx.onnx`, `part0_ctx_qnn.bin` ...)을 정한 차례로 이어 붙인 파일이다. 앱은 설치하면서 다시 16개로 나눠 두고, 확인, 복구, 삭제, 저장공간은 다른 모델과 똑같이 다룬다. 차례와 해시는 `scripts/npu/context.lock.json` 에 있다.
+- Hugging Face 에 공개로 올렸지만(2026-12-30) 앱에는 아직 받을 자리를 넣지 않아, 지금은 파일로만 설치한다. `scripts/models/make_catalog.py` 에 저장소와 revision 을 적으면 「받기」 단추와 켤 때의 안내에 나온다.
+- 만들기: `python3 scripts/npu/pack_context.py`. 문맥 바이너리부터 만드는 법은 [native/npu/README.md](../native/npu/README.md).
 
 ## 앱에서 받기 (online 판)
 
@@ -67,6 +82,10 @@ scripts/diar/fetch_assets.sh model
 M=~/Developments/malgyeol/models
 adb push $M/cohere-transcribe-2.0/gguf/cohere-transcribe-2.0-Q8_0.gguf /sdcard/Download/
 adb push $M/nemotron-3-diarization/Nemotron-3-Diarization.nemo /sdcard/Download/
+
+# 빠른 전사(NPU). 없어도 된다
+python3 scripts/npu/pack_context.py
+adb push $M/npu/cohere-transcribe-2.0-encoder-w8-sm8650.bin /sdcard/Download/
 ```
 
 그다음 앱에서 설정 > 모델 관리로 간다. `offline` 판은 「파일로 설치」를 누르고, `online` 판은 오른쪽 위 점 세 개 안의 「파일로 설치」를 누른다. 여러 개를 한꺼번에 골라도 되고, 어느 모델인지는 크기로 알아본다.
@@ -93,6 +112,8 @@ adb push $M/nemotron-3-diarization/Nemotron-3-Diarization.nemo /sdcard/Download/
 | `<이름>.gguf` + `receipt.json` | 확인이 끝난 모델과 그 증서(revision, SHA-256, 크기, 시각) |
 | `<이름>.gguf.part` + `.blocks` | 받는 중인 파일과, 맞은 블록의 기록 |
 | `problem` | 멈춘 까닭 |
+
+「빠른 전사」는 `<이름>.bin` 과 `<이름>.bin.part` 가 파일 16개가 든 폴더다.
 
 증서가 있어도 파일의 크기나 고친 시각이 그때와 다르면 경로를 내주지 않는다.
 

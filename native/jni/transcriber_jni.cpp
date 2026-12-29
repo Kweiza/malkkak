@@ -15,6 +15,7 @@ namespace {
 jmethodID g_on_piece       = nullptr;
 jmethodID g_on_word_change = nullptr;
 jmethodID g_on_chunk_end   = nullptr;
+jmethodID g_on_step        = nullptr;
 jclass    g_string_class   = nullptr;
 
 // 자주 쓰는 단어. 바뀐 자리를 넘길 때 단어의 번호 대신 글을 주려고 글도 들고 있다.
@@ -148,8 +149,19 @@ bool deliver_spans(Sink & sink, const mg_asr_piece & piece) {
     return true;
 }
 
-// 조각마다 전사를 부른 스레드에서 불린다. 이 함수가 돌아가야 다음 조각을 시작하므로, 받는 쪽은
-// 저장을 마치고 식을 때까지 기다린 뒤 돌아오면 된다.
+// 받는 쪽이 예외를 냈으면 간직해 두고 멈추게 한다. 전사가 돌아온 뒤에 다시 던진다.
+void keep_failure(Sink & sink) {
+    JNIEnv * env = sink.env;
+    if (env->ExceptionCheck()) {
+        const jthrowable thrown = env->ExceptionOccurred();
+        env->ExceptionClear();
+        sink.failure = static_cast<jthrowable>(env->NewGlobalRef(thrown));
+        env->DeleteLocalRef(thrown);
+        mg_asr_cancel(sink.cancel);
+    }
+}
+
+// 글이 정해진 조각마다 전사를 부른 스레드에서 불린다. 받는 쪽은 저장을 마치고 돌아온다.
 void on_piece(const mg_asr_piece * piece, void * user_data) {
     Sink & sink = *static_cast<Sink *>(user_data);
     if (sink.failure != nullptr) {
@@ -161,28 +173,44 @@ void on_piece(const mg_asr_piece * piece, void * user_data) {
                             static_cast<jlong>(piece->nodes_cpu), static_cast<jlong>(piece->nodes_accelerator),
                             static_cast<jdouble>(piece->matmul_accelerator_ratio));
     }
-    if (env->ExceptionCheck()) {
-        const jthrowable thrown = env->ExceptionOccurred();
-        env->ExceptionClear();
-        sink.failure = static_cast<jthrowable>(env->NewGlobalRef(thrown));
-        env->DeleteLocalRef(thrown);
-        mg_asr_cancel(sink.cancel);
+    keep_failure(sink);
+}
+
+// 조각 하나를 풀 때마다 불린다. 이 함수가 돌아가야 다음 조각을 시작하므로, 받는 쪽은 식을 때까지 기다린 뒤 돌아온다.
+void on_step(int32_t decoded, int32_t piece_count, void * user_data) {
+    Sink & sink = *static_cast<Sink *>(user_data);
+    if (sink.failure != nullptr) {
+        return;
     }
+    sink.env->CallVoidMethod(sink.target, g_on_step, static_cast<jint>(decoded), static_cast<jint>(piece_count));
+    keep_failure(sink);
 }
 
 jboolean is_available(JNIEnv *, jobject, jint backend) {
     return mg_asr_backend_available(static_cast<mg_asr_backend>(backend));
 }
 
-jlong open(JNIEnv * env, jobject, jstring model_path, jint backend, jint threads) {
-    const Utf8      path(env, model_path);
-    mg_asr_engine * engine = nullptr;
-    const auto      status = mg_asr_open(path.c_str(), static_cast<mg_asr_backend>(backend), threads, &engine);
+jlong opened(JNIEnv * env, mg_asr_status status, mg_asr_engine * engine) {
     if (status != MG_ASR_OK) {
         throw_engine(env, status, mg_asr_status_message(status));
         return 0;
     }
     return to_handle(engine);
+}
+
+jlong open(JNIEnv * env, jobject, jstring model_path, jint backend, jint threads) {
+    const Utf8      path(env, model_path);
+    mg_asr_engine * engine = nullptr;
+    const auto      status = mg_asr_open(path.c_str(), static_cast<mg_asr_backend>(backend), threads, &engine);
+    return opened(env, status, engine);
+}
+
+// encoder 는 mg_asr_encoder 의 주소다. 엔진이 내용을 베껴 둔다.
+jlong open_with_encoder(JNIEnv * env, jobject, jstring model_path, jlong encoder, jint threads) {
+    const Utf8      path(env, model_path);
+    mg_asr_engine * engine = nullptr;
+    const auto      status = mg_asr_open_with_encoder(path.c_str(), from_handle<mg_asr_encoder>(encoder), threads, &engine);
+    return opened(env, status, engine);
 }
 
 void close(JNIEnv *, jobject, jlong engine) {
@@ -269,24 +297,26 @@ void free_word_list(JNIEnv *, jobject, jlong words) {
 
 // words 는 0 이어도 된다.
 void transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring language, jint style,
-                jlong start_sample, jstring scratch_dir, jlong words, jlong token, jobject target) {
+                jlong start_sample, jlong words, jlong token, jobject target) {
     const Utf8 path(env, wav_path);
     const Utf8 spoken(env, language);
-    const Utf8 scratch(env, scratch_dir);
     Sink       sink{ env, target, from_handle<mg_asr_cancel_token>(token), from_handle<WordList>(words) };
 
     mg_asr_params params = mg_asr_default_params();
     params.language      = spoken.c_str();
     params.style         = static_cast<mg_asr_style>(style);
     params.start_sample  = start_sample;
-    params.scratch_dir   = scratch.c_str();
     params.cancel        = sink.cancel;
     params.on_piece      = on_piece;
+    params.on_step       = on_step;
     params.user_data     = &sink;
     params.word_list     = sink.words != nullptr ? sink.words->list : nullptr;
 
     mg_asr_result * result = nullptr;
     const auto      status = mg_asr_transcribe_file(from_handle<mg_asr_engine>(engine), path.c_str(), &params, &result);
+    // 밖의 encoder 가 실패한 까닭은 결과에만 있다. 상태 코드의 설명으로는 무엇이 잘못됐는지 알 수 없다.
+    const std::string detail =
+        status == MG_ASR_ENCODER_FAILED ? mg_asr_result_encoder(result).error : mg_asr_status_message(status);
     mg_asr_result_free(result);
 
     if (sink.failure != nullptr) {
@@ -296,7 +326,7 @@ void transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring l
     }
     // 전사하지 못한 구간은 구간마다 표시해 넘겼다. 전사 자체는 끝까지 간 것이다.
     if (status != MG_ASR_OK && status != MG_ASR_TRUNCATED) {
-        throw_engine(env, status, mg_asr_status_message(status));
+        throw_engine(env, status, detail.c_str());
     }
 }
 
@@ -310,9 +340,10 @@ bool register_transcriber(JNIEnv * env) {
     g_on_piece = env->GetMethodID(sink, "onPiece", "(JJLjava/lang/String;[Ljava/lang/String;[JZ)V");
     g_on_word_change = env->GetMethodID(sink, "onWordChange", "(Ljava/lang/String;Ljava/lang/String;IIIIF)V");
     g_on_chunk_end = env->GetMethodID(sink, "onChunkEnd", "(JJJD)V");
+    g_on_step = env->GetMethodID(sink, "onStep", "(II)V");
     env->DeleteLocalRef(sink);
     jclass text = env->FindClass("java/lang/String");
-    if (g_on_piece == nullptr || g_on_word_change == nullptr || g_on_chunk_end == nullptr || text == nullptr) {
+    if (g_on_piece == nullptr || g_on_word_change == nullptr || g_on_chunk_end == nullptr || g_on_step == nullptr || text == nullptr) {
         return false;
     }
     g_string_class = static_cast<jclass>(env->NewGlobalRef(text));
@@ -321,6 +352,8 @@ bool register_transcriber(JNIEnv * env) {
                             {
                                 { "isAvailable", "(I)Z", reinterpret_cast<void *>(is_available) },
                                 { "open", "(Ljava/lang/String;II)J", reinterpret_cast<void *>(open) },
+                                { "openWithEncoder", "(Ljava/lang/String;JI)J",
+                                  reinterpret_cast<void *>(open_with_encoder) },
                                 { "close", "(J)V", reinterpret_cast<void *>(close) },
                                 { "describe", "(J)[Ljava/lang/String;", reinterpret_cast<void *>(describe) },
                                 { "newToken", "()J", reinterpret_cast<void *>(new_token) },
@@ -330,7 +363,7 @@ bool register_transcriber(JNIEnv * env) {
                                 { "fingerprint", "(J)Ljava/lang/String;", reinterpret_cast<void *>(fingerprint) },
                                 { "freeWordList", "(J)V", reinterpret_cast<void *>(free_word_list) },
                                 { "transcribe",
-                                  "(JLjava/lang/String;Ljava/lang/String;IJLjava/lang/String;JJ"
+                                  "(JLjava/lang/String;Ljava/lang/String;IJJJ"
                                   "Lapp/malgyeol/core/engine/jni/PieceSink;)V",
                                   reinterpret_cast<void *>(transcribe) },
                             });

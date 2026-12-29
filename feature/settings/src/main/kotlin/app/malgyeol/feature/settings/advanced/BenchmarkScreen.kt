@@ -105,7 +105,7 @@ internal class BenchmarkViewModel @Inject constructor(
         if (previous?.isActive == true) return
         running = viewModelScope.launch {
             _state.value = BenchmarkState.Running(RunStage.TRANSCRIBE, 0f)
-            // 그만두라고 해도 엔진은 하던 계산을 마저 접고서야 비켜난다.
+            // 그만두라고 하면 엔진 프로세스를 끝낸다. 그것이 끝나고 차례를 돌려받은 뒤에 시작한다.
             previous?.join()
             _state.value = try {
                 BenchmarkState.Done(benchmark.run(audio) { stage, progress -> _state.value = BenchmarkState.Running(stage, progress) })

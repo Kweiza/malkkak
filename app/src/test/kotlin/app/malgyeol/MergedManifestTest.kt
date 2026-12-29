@@ -73,6 +73,14 @@ class MergedManifestTest {
     }
 
     @Test
+    fun `칩의 NPU 라이브러리를 찾되, 없는 기기에도 깔린다`() {
+        val libraries = manifest.elements("uses-native-library").associate { it.android("name") to it.android("required") }
+        assertThat(libraries).containsExactly("libcdsprpc.so", "false")
+        // 공식 ONNX Runtime 의 AAR 은 앱을 켤 때 도는 원격 측정을 끼워 넣는다.
+        assertThat(manifest.elements("provider").map { it.android("name") }.filter { "onnx" in it.lowercase() }).isEmpty()
+    }
+
+    @Test
     fun `밖에 열어 둔 화면은 본 화면과 공유 받기 둘뿐이고 파일 제공자는 닫혀 있다`() {
         val open = listOf("activity", "activity-alias").flatMap { manifest.elements(it) }
             .filter { it.android("exported") == "true" && it.android("name").startsWith("app.malgyeol") }

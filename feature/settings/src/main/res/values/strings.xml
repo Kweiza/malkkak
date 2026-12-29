@@ -83,12 +83,13 @@
     <string name="licenses_title">출처와 라이선스</string>
     <string name="licenses_section_models">모델</string>
     <string name="licenses_section_engine">전사 엔진</string>
+    <string name="licenses_section_npu">빠른 전사(NPU)</string>
     <string name="licenses_section_content">그림과 소리</string>
     <string name="licenses_section_libraries">라이브러리</string>
     <string name="licenses_note">라이브러리 목록은 앱을 만들 때 실제로 들어간 것에서 뽑았어요.</string>
 
     <string name="settings_device_title">연산 장치</string>
-    <string name="settings_device_body">GPU는 메모리를 너무 많이 써서 다른 앱이 꺼지거나 CPU보다 느려서, 지금은 고를 수 없어요. NPU는 이 모델로 확인한 적이 없어 넣지 않았어요. 화자 나누기는 늘 CPU에서 해요.</string>
+    <string name="settings_device_body">NPU가 가장 빨라요. Snapdragon 8 Gen 3 휴대폰에서 모델 관리의 ‘빠른 전사’를 설치하면 고를 수 있어요. 골라도 13초가 안 되는 녹음은 CPU로 하고, NPU가 멈추면 그 자리부터 CPU로 이어요. GPU는 메모리를 너무 많이 써서 다른 앱이 꺼지거나 CPU보다 느려서 고를 수 없어요. 화자 나누기는 늘 CPU에서 해요.</string>
     <string name="diag_title">고급 설정과 진단</string>
     <string name="diag_device_choice">전사를 돌릴 곳</string>
     <string name="diag_section_benchmark">속도 재기</string>
@@ -106,17 +107,22 @@
     <string name="diag_thermal">발열 상태</string>
     <string name="diag_finished_at">끝난 때</string>
     <string name="diag_device">실제로 쓴 장치</string>
+    <string name="diag_devices">장치마다 처리한 소리</string>
+    <string name="diag_npu_failure">CPU로 이은 까닭</string>
     <string name="diag_share">연산을 맡은 비율</string>
     <string name="diag_share_value">가속기 %1$.1f%%, CPU %2$.1f%% (행렬곱 연산량)</string>
+    <string name="diag_share_npu">소리를 알아듣는 부분은 NPU, 글을 적는 부분은 CPU. 연산량의 몫은 재지 않았어요.</string>
     <string name="diag_fallback">CPU로 넘어간 연산 수</string>
     <string name="diag_rtf">RTF</string>
     <string name="diag_audio">처리한 소리</string>
     <string name="diag_compute">계산한 시간</string>
     <string name="diag_open">모델을 연 시간</string>
+    <string name="diag_rest">저장하고 쉰 시간</string>
     <string name="diag_seconds">%1$.1f초</string>
     <string name="diag_peak">엔진 최고 메모리</string>
     <string name="diag_thermal_change">발열 상태 변화</string>
     <string name="diag_model">모델</string>
+    <string name="diag_npu_model">NPU 모델</string>
     <string name="diag_revision">Revision</string>
     <string name="diag_sha256">SHA-256</string>
     <string name="diag_runtime">실행 엔진</string>
@@ -129,7 +135,7 @@
     <string name="bench_sample_body">공개 음성 FLEURS의 세 문장이에요. 정답이 있어 글자 오류율도 재요.</string>
     <string name="bench_recording">내 녹음</string>
     <string name="bench_recording_body">긴 녹음은 앞의 5분만 써요. 정답이 없어 오류율은 재지 않아요.</string>
-    <string name="bench_note">전사한 글은 저장하지 않고 버려요. 설정에서 고른 장치와 방식으로 재요.</string>
+    <string name="bench_note">전사한 글은 저장하지 않고 버려요. 설정에서 고른 장치와 방식으로 재고, 결과에는 실제로 돈 장치를 적어요.</string>
     <string name="bench_start">재기 시작</string>
     <string name="bench_stop">그만두기</string>
     <string name="bench_transcribing">전사를 재고 있어요</string>
@@ -157,10 +163,13 @@
     <string name="models_channel">모델 설치</string>
     <string name="models_name_asr_f16" translatable="false">Cohere Transcribe 2.0 F16</string>
     <string name="models_name_asr_q8" translatable="false">Cohere Transcribe 2.0 Q8_0</string>
+    <string name="models_name_npu_encoder">빠른 전사 (NPU)</string>
     <string name="models_name_diarization" translatable="false">Nemotron 3 Diarization</string>
 
     <string name="models_section_transcription">말을 글로 옮기는 모델</string>
     <string name="models_unusable">이 앱에서는 쓰지 않아요. 휴대폰의 GPU로 돌리면 메모리를 4.3 GB나 잡아 다른 앱이 꺼져요.</string>
+    <string name="models_section_npu_encoder">전사를 빠르게 하는 모델</string>
+    <string name="models_note_npu_encoder">이 휴대폰의 NPU로 전사해 훨씬 빨리 끝나요. 없어도 전사할 수 있고, 설치해도 위의 전사 모델은 그대로 있어야 해요. 아직은 파일로만 설치할 수 있어요.</string>
     <string name="models_section_diarization">누가 말했는지 가르는 모델</string>
     <string name="models_section_install">설치 방법</string>
     <string name="models_note_online">앱을 닫아도 계속 받고, 끊기면 받은 데서 이어 가요. 다 받으면 원본과 똑같은지 확인해요. 한 번 설치하면 인터넷 없이 쓸 수 있어요.</string>
@@ -215,6 +224,10 @@
     <string name="models_section_license">모델 출처와 라이선스</string>
     <string name="models_notice_cohere" translatable="false">Cohere Transcribe 2.0</string>
     <string name="models_notice_cohere_source">Cohere가 만든 모델이에요. handy-computer가 GGUF 형식으로 바꾼 파일을 고치지 않고 그대로 써요.
+
+huggingface.co/%1$s
+%2$s</string>
+    <string name="models_notice_npu_encoder_source">Cohere가 만든 Cohere Transcribe 2.0에서 소리를 알아듣는 부분(encoder)만 떼어 고친 것이에요. 가중치를 8비트로 줄이고, Snapdragon 8 Gen 3의 NPU에서 도는 형식으로 바꿨어요.
 
 huggingface.co/%1$s
 %2$s</string>

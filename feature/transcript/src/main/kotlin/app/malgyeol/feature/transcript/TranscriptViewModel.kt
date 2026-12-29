@@ -19,6 +19,7 @@ import app.malgyeol.core.database.TranscriptRepository
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSplit
+import app.malgyeol.core.database.model.MadeWith
 import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.RecordingDetail
 import app.malgyeol.core.database.model.SpeakerPick
@@ -124,6 +125,9 @@ class TranscriptViewModel @AssistedInject constructor(
     ) { status, model, speakerModel, defaults, wordCount ->
         ProcessingSetup(status, model != null, speakerModel != null, defaults.hasSpeakers, defaults.style, wordCount)
     }.whileVisible(null)
+
+    /** 무엇으로 전사했는지. 저장한 결과가 없으면 비어 있다. */
+    internal val madeWith: StateFlow<List<MadeWith>> = statuses.observeMadeWith(recordingId).whileVisible(emptyList())
 
     /** 몇 시간짜리 녹음은 처음 한 번 읽는 데 몇 초 걸린다. 그동안은 null. */
     val waveform: StateFlow<FloatArray?> = flow {

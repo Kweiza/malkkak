@@ -268,10 +268,15 @@ def write_dictionary(device: Device, terms: list[list[str]]) -> None:
     assert device.query("select count(*) from dictionary_terms") == [[str(len(terms))]]
 
 
+def start_over(device: Device) -> None:
+    """녹음, 결과, 설정을 비운다. 앞선 시험이 바꾼 설정(화자 나누기 끄기 등)이 남으면 끝나지 않을 단계를 기다린다. 모델은 둔다."""
+    device.stop()
+    device.app("rm -rf files/recordings files/datastore databases")
+
+
 def seed_recording(device: Device, recording: Path) -> None:
     """녹음 파일만 둔다. 앱을 열면 복구가 목록에 올린다."""
-    device.stop()
-    device.app("rm -rf files/recordings databases")
+    start_over(device)
     device.write(recording, f"files/recordings/{uuid.uuid4()}/audio.wav")
     device.open()
     device.tap("확인")
@@ -381,11 +386,11 @@ def read_result(path: Path) -> dict:
     slot = "(select slot from speakers where id = {})"
     return {
         "runs": db.execute(
-            "select stage, engine_precision, engine_runtime, engine_settings, engine_device_name, requested_device,"
-            " used_device, accelerator_share, processed_samples, total_samples from processing_runs order by id"
+            "select stage, engine_precision, engine_runtime, engine_settings, engine_device_name, npu_model_sha256,"
+            " npu_failures, used_device, accelerator_share, processed_samples, total_samples from processing_runs order by id"
         ).fetchall(),
         "pieces": db.execute(
-            "select begin_sample, end_sample, text, is_failed from transcript_pieces where run_id = ? order by ordinal", (asr,)
+            "select begin_sample, end_sample, text, is_failed, device, accelerator_share from transcript_pieces where run_id = ? order by ordinal", (asr,)
         ).fetchall(),
         "words": db.execute(
             "select text, start_ms, end_ms, piece from words where run_id = ? order by ordinal", (asr,)
@@ -551,10 +556,20 @@ def start(device: Device, recording: Path, choice: Choice) -> Progress:
     return Progress(device)
 
 
+def wait_until_engine_is_gone(device: Device) -> None:
+    """끝까지 갔든 멈췄든 엔진 프로세스는 일 하나만 하고 없어진다."""
+    for _ in range(60):
+        if not device.pid(f"{PACKAGE}:engine"):
+            return
+        time.sleep(1)
+    sys.exit("일이 끝난 뒤에도 엔진 프로세스가 남아 있다")
+
+
 def process_whole(device: Device, recording: Path, folder: Path, choice: Choice) -> tuple[dict, Progress]:
     progress = start(device, recording, choice)
     pull_speech(device, progress, folder / "speech16k.wav")
     progress.wait(is_done, "끝")
+    wait_until_engine_is_gone(device)
     return dump(device, folder / "whole"), progress
 
 
@@ -626,27 +641,19 @@ def process_with_controls(device: Device, recording: Path, folder: Path, _choice
             time.sleep(0.5)
         sys.exit(f"{what}: {stage} {state} {reason} 를 기다렸으나 {rows}")
 
-    def engine_memory(kind: str) -> int:
-        """엔진 프로세스의 메모리(MB). 없으면 0."""
+    def engine_memory() -> int:
+        """엔진 프로세스가 계산하느라 잡은 메모리(MB). 없으면 0."""
         pid = device.pid(f"{PACKAGE}:engine")
-        held = re.search(rf"{kind}:\s+(\d+)", device.app(f"cat /proc/{pid}/status")) if pid else None
+        held = re.search(r"RssAnon:\s+(\d+)", device.app(f"cat /proc/{pid}/status")) if pid else None
         return int(held.group(1)) // 1024 if held else 0
 
     def engine_working() -> None:
         """모델을 다 열고 계산을 시작했다. 계산하는 도중에 멈추는 것을 보려고 기다린다."""
         for _ in range(180):
-            if engine_memory("RssAnon") > 250:
+            if engine_memory() > 250:
                 return
             time.sleep(1)
         sys.exit("엔진이 계산을 시작하지 않는다")
-
-    def engine_stopped() -> None:
-        """엔진 프로세스가 없어졌다."""
-        for _ in range(60):
-            if engine_memory("RssFile") == 0:
-                return
-            time.sleep(1)
-        sys.exit("멈춘 뒤에도 모델이 메모리에 있다")
 
     try:
         device.shell("cmd thermalservice override-status 3")
@@ -659,7 +666,7 @@ def process_with_controls(device: Device, recording: Path, folder: Path, _choice
         engine_working()
         device.tap("멈추기")
         expect("TRANSCRIBE", "CANCELLED", "0", "멈추기")
-        engine_stopped()
+        wait_until_engine_is_gone(device)
 
         device.shell(f"device_config put activity_manager {TIME_LIMIT_KEY} 15000")
         device.tap("이어서 하기")
@@ -667,7 +674,7 @@ def process_with_controls(device: Device, recording: Path, folder: Path, _choice
         engine_working()
         device.shell("input keyevent KEYCODE_HOME")  # 앱이 뒤에 있는 동안만 시간이 간다
         expect("TRANSCRIBE", "PAUSED", "TIME_LIMIT", "시간 제한")
-        engine_stopped()
+        wait_until_engine_is_gone(device)
         time.sleep(10)  # 제때 멈추지 않은 앱을 시스템이 죽이는 데 걸리는 시간보다 길다
         assert device.pid(PACKAGE), "시간 제한 뒤에 앱이 죽었다"
     finally:

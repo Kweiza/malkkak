@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.Flow
 /** 받아 적은 구간 하나와 그 단어, 바꿔 적은 자리. 순번은 구간 안에서의 것이다. */
 internal data class PieceRows(val piece: TranscriptPieceEntity, val words: List<WordEntity>, val changes: List<WordChangeEntity>)
 
+internal data class DeviceSamples(val device: ComputeDevice?, val samples: Long)
+
 /**
  * 처리 대기열과, 처리하면서 쌓는 결과.
  *
@@ -157,11 +159,11 @@ internal interface ProcessingDao {
     @Query(
         """
         UPDATE processing_runs SET state = 'RUNNING', pause_reason = NULL, error_code = NULL, error_detail = NULL,
-            requested_device = :device, total_samples = :totalSamples, idle_starts = idle_starts + 1, updated_at = :now
+            total_samples = :totalSamples, idle_starts = idle_starts + 1, updated_at = :now
         WHERE id = :runId AND state = 'QUEUED'
         """,
     )
-    suspend fun begin(runId: Long, device: ComputeDevice, totalSamples: Long, now: Long): Int
+    suspend fun begin(runId: Long, totalSamples: Long, now: Long): Int
 
     @Query(
         """
@@ -182,6 +184,17 @@ internal interface ProcessingDao {
         deviceName: String,
         now: Long,
     )
+
+    @Query(
+        """
+        UPDATE processing_runs SET npu_model_id = :id, npu_model_revision = :revision, npu_model_sha256 = :sha256, updated_at = :now
+        WHERE id = :runId
+        """,
+    )
+    suspend fun setNpuModel(runId: Long, id: String, revision: String, sha256: String, now: Long)
+
+    @Query("UPDATE processing_runs SET npu_failures = npu_failures + 1, updated_at = :now WHERE id = :runId")
+    suspend fun addNpuFailure(runId: Long, now: Long)
 
     /** 살아 있는 단계([RunState.RUNNING][app.malgyeol.core.database.model.RunState.RUNNING], PAUSED)의 상태만 바꾼다. */
     @Query(
@@ -207,7 +220,7 @@ internal interface ProcessingDao {
             val ordinal = pieceCount(runId)
             val firstWord = wordCount(runId)
             val firstChange = changeCount(runId)
-            insertPiece(piece.copy(ordinal = ordinal, device = placement.device, acceleratorShare = placement.knownShare))
+            insertPiece(piece.copy(ordinal = ordinal, device = placement.device, acceleratorShare = placement.acceleratorShare))
             insertWords(words.mapIndexed { i, word -> word.copy(ordinal = firstWord + i, piece = ordinal) })
             insertChanges(
                 changes.mapIndexed { i, change ->
@@ -237,9 +250,10 @@ internal interface ProcessingDao {
     /** [nextSample] 앞까지 저장했다. 방금 저장한 조각을 계산한 자리를 앞 조각들의 것에 합친다. */
     private suspend fun advance(runId: Long, nextSample: Long, placement: Placement, now: Long) {
         val run = run(runId) ?: return
-        val before = run.usedDevice?.let { Placement(it, run.acceleratorShare ?: 0.0) }
+        val before = run.usedDevice?.let { Placement(it, run.acceleratorShare) }
         val whole = before.joined(run.processedSamples, placement, nextSample - run.processedSamples)
-        setProgress(runId, nextSample, whole.device, whole.knownShare, now)
+        val npuFailures = if (placement.device == ComputeDevice.NPU) 0 else run.npuFailures
+        setProgress(runId, nextSample, whole.device, whole.acceleratorShare, npuFailures, now)
     }
 
     /** 이 단계의 결과를 모두 지우고 처음으로 돌린다. */
@@ -283,6 +297,15 @@ internal interface ProcessingDao {
         insertUtterances(utterances)
         finish()
     }
+
+    /** 전사의 구간이 바뀔 때마다 나온다. 장치마다 받아 적은 소리의 길이. */
+    @Query(
+        """
+        SELECT device, SUM(end_sample - begin_sample) AS samples FROM transcript_pieces
+        WHERE run_id IN (SELECT id FROM processing_runs WHERE recording_id = :recordingId) GROUP BY device
+        """,
+    )
+    fun observeDevices(recordingId: String): Flow<List<DeviceSamples>>
 
     // ---- 이어서 하거나 다음 단계가 읽을 것 ----
 
@@ -356,15 +379,23 @@ internal interface ProcessingDao {
     @Query(
         """
         UPDATE processing_runs SET processed_samples = :nextSample, used_device = :device, accelerator_share = :acceleratorShare,
-            idle_starts = 0, updated_at = :now
+            npu_failures = :npuFailures, idle_starts = 0, updated_at = :now
         WHERE id = :runId
         """,
     )
-    suspend fun setProgress(runId: Long, nextSample: Long, device: ComputeDevice?, acceleratorShare: Double?, now: Long)
+    suspend fun setProgress(
+        runId: Long,
+        nextSample: Long,
+        device: ComputeDevice?,
+        acceleratorShare: Double?,
+        npuFailures: Int,
+        now: Long,
+    )
 
     @Query(
         """
-        UPDATE processing_runs SET processed_samples = 0, used_device = NULL, accelerator_share = NULL, updated_at = :now
+        UPDATE processing_runs SET processed_samples = 0, used_device = NULL, accelerator_share = NULL,
+            npu_model_id = NULL, npu_model_revision = NULL, npu_model_sha256 = NULL, updated_at = :now
         WHERE id = :runId
         """,
     )

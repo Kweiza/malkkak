@@ -9,6 +9,8 @@ import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.DiarizationEngine
 import app.malgyeol.core.inference.DiarizationRequest
 import app.malgyeol.core.inference.EngineEvent
+import app.malgyeol.core.inference.EngineException
+import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.EngineReport
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.Placement
@@ -27,6 +29,7 @@ import app.malgyeol.core.processing.ProcessingGate
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.R
 import app.malgyeol.core.processing.SpeechAudioMaker
+import app.malgyeol.core.processing.Transcriber
 import app.malgyeol.core.processing.settingsFile
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -59,7 +62,7 @@ class BenchmarkTest {
     private val files by lazy { RecordingFiles(folder.newFolder("recordings")) }
     private val gate = MutableStateFlow<PauseReason?>(null)
     private val turn = EngineTurn()
-    private val installed = ModelRole.entries.associateWith { VerifiedModel(File(it.name), it.name, "r1", "q8_0", "해시") }.toMutableMap()
+    private val installed = listOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION).associateWith { VerifiedModel(File(it.name), it.name, "r1", "q8_0", "해시") }.toMutableMap()
     private val requests = mutableListOf<Any>()
 
     /** 전사 엔진이 내놓을 글. */
@@ -81,25 +84,29 @@ class BenchmarkTest {
         emit(EngineEvent.Started(EngineReport("q8_0", "가짜", "설정", "CPU")))
         onChunk()
         emit(EngineEvent.Chunk(output, ResumePoint(audio.totalSamples), Placement(ComputeDevice.CPU, 0.0)))
+        emit(EngineEvent.Step(audio.totalSamples))
         emit(EngineEvent.Finished)
     }
 
+    private val models = object : VerifiedModels {
+        override fun observe(role: ModelRole) = flowOf(installed[role])
+        override suspend fun find(role: ModelRole) = installed[role]
+        override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
+    }
+
+    private val transcription = object : TranscriptionEngine {
+        override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
+            requests += request
+            loudest = loudest(request.audio)
+            if (request.device == ComputeDevice.NPU) return flow { throw EngineException(EngineFailure.NPU_FAILED, "DSP 가 없다") }
+            return events(request.audio, listOf(TranscriptPiece(0, request.audio.totalSamples, text, emptyList())))
+        }
+    }
+
     private val benchmark by lazy {
+        val settings = ProcessingSettings(folder.settingsFile("s"))
         Benchmark(
-            context,
-            object : VerifiedModels {
-                override fun observe(role: ModelRole) = flowOf(installed[role])
-                override suspend fun find(role: ModelRole) = installed[role]
-                override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
-            },
-            ProcessingSettings(folder.settingsFile("s")),
-            object : TranscriptionEngine {
-                override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
-                    requests += request
-                    loudest = loudest(request.audio)
-                    return events(request.audio, listOf(TranscriptPiece(0, request.audio.totalSamples, text, emptyList())))
-                }
-            },
+            context, models, settings, Transcriber(transcription, models, settings),
             object : DiarizationEngine {
                 override fun diarize(request: DiarizationRequest): Flow<EngineEvent<SpeakerActivity>> {
                     requests += request
@@ -138,14 +145,14 @@ class BenchmarkTest {
         // 표본을 잘못 만들면 무음이 된다. 그러면 CER 이 늘 100% 다.
         assertThat(loudest).isGreaterThan(0.01f)
         assertThat(report.characterErrors!!.errors).isEqualTo(1)
-        assertThat(report.transcription.computeMillis).isEqualTo(100)
+        assertThat(report.transcription.computeMillis).isEqualTo(200) // 조각 하나와 걸음 하나
         assertThat(stages.distinct()).containsExactly(RunStage.TRANSCRIBE, RunStage.DIARIZE).inOrder()
         assertThat(File(context.cacheDir, "benchmark").exists()).isFalse()
         assertThat(turn.mutex.isLocked).isFalse()
 
         val json = Json.parseToJsonElement(report.toJson()).jsonObject
         val transcription = json.getValue("transcription").jsonObject
-        assertThat(transcription.getValue("realTimeFactor").jsonPrimitive.double).isWithin(1e-4).of(0.1 / 42.6)
+        assertThat(transcription.getValue("realTimeFactor").jsonPrimitive.double).isWithin(1e-4).of(0.2 / 42.6)
         assertThat(transcription.getValue("modelSha256").jsonPrimitive.content).isEqualTo("해시")
         assertThat(transcription).doesNotContainKey("peakMemoryBytes") // 모르는 값
         assertThat(report.toJson()).doesNotContain("제입국")
@@ -166,6 +173,18 @@ class BenchmarkTest {
         assertThat(report.diarization).isNull()
         assertThat(requests).hasSize(1)
         for (hidden in listOf("비밀", "characterErrorRate", "diarization", "null")) assertThat(report.toJson()).doesNotContain(hidden)
+    }
+
+    @Test
+    fun `NPU 로 재려다 실패하면 CPU 로 잰 값이라고 적고 까닭을 남긴다`() = runBlocking<Unit> {
+        installed[ModelRole.NPU_ENCODER] = VerifiedModel(File("w8"), "npu", "r1", "w8", "ccc")
+        val report = benchmark.run(BenchmarkAudio.Sample) { _, _ -> }
+        assertThat(requests.filterIsInstance<TranscriptionRequest>().map { it.device })
+            .containsExactly(ComputeDevice.NPU, ComputeDevice.CPU).inOrder()
+        assertThat(report.transcription.device).isEqualTo(ComputeDevice.CPU)
+        assertThat(report.transcription.audioMillisByDevice).containsExactly(ComputeDevice.CPU, report.transcription.audioMillis)
+        assertThat(report.transcription.npuModel).isNull()
+        assertThat(report.toJson()).contains("\"npuFailure\": \"NPU_FAILED: DSP 가 없다\"")
     }
 
     @Test

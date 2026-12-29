@@ -1,6 +1,7 @@
 package app.malgyeol.core.modelmanager
 
 import android.content.Context
+import android.os.Build
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
@@ -34,7 +35,7 @@ internal object ModelManagerModule {
         val store = ModelStore(root)
         val space = DeviceSpace(context, root)
         return ModelManager(
-            ModelCatalog.bundled(), store, ModelInstaller(store, space), space, ContentFiles(context), jobs, origin, scope, io,
+            ModelCatalog.bundled(Build.SOC_MODEL), store, ModelInstaller(store, space), space, ContentFiles(context), jobs, origin, scope, io,
         )
     }
 

@@ -5,7 +5,11 @@ import app.malgyeol.core.modelmanager.catalog.ModelTask
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 
-/** 전체 SHA-256 까지 확인하고 설치한 모델. 이 모듈만 만들 수 있어, 확인하지 않은 파일의 경로는 밖으로 나가지 않는다. */
+/**
+ * 전체 SHA-256 까지 확인하고 설치한 모델. 이 모듈만 만들 수 있어, 확인하지 않은 파일의 경로는 밖으로 나가지 않는다.
+ *
+ * @property file 여러 파일로 된 모델이면 그것들이 든 폴더
+ */
 data class InstalledModel internal constructor(
     val id: ModelId,
     val revision: String,

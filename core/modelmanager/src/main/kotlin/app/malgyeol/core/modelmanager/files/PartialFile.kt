@@ -17,38 +17,36 @@ internal class FileCheck(val sha256: String, val goodBlocks: BitSet)
  * 블록을 쓴 다음에 기록하므로 앱이 죽으면 마지막 블록 하나만 다시 받는다. 전원이 끊겨 기록만 남고
  * 내용이 사라진 블록은 설치를 마치기 전의 전체 확인([check])에서 드러난다.
  */
-internal class PartialFile(private val file: File, private val journalFile: File, private val pinned: PinnedFile) : Closeable {
-    private val content: RandomAccessFile
+internal class PartialFile(private val content: ModelContent, private val journalFile: File, private val pinned: PinnedFile) : Closeable {
+    private val opened: ModelContent.Open
     private val journal: RandomAccessFile
     private val good: BitSet
 
     init {
-        checkNotNull(file.parentFile).mkdirs()
-        val isNew = !file.exists()
+        val isNew = !content.exists()
         val isJournalLost = !isNew && journalFile.length() != pinned.blockCount.toLong()
-        content = RandomAccessFile(file, "rw")
+        opened = content.openForWriting()
         journal = RandomAccessFile(journalFile, "rw")
         good = when {
             isNew -> BitSet()
             // 기록을 잃었으면 내용을 다시 읽어 되살린다. 받은 것을 버리지 않는다.
-            isJournalLost -> check(file, pinned).goodBlocks
+            isJournalLost -> check(content, pinned).goodBlocks
             else -> readJournal(journalFile, pinned)
         }
         if (isNew || isJournalLost) rewriteJournal()
     }
 
-    val length: Long get() = content.length()
+    val length: Long get() = content.length
 
     val goodBytes: Long get() = bytesIn(good, pinned)
 
     fun missingBlocks(): List<Int> = (0 until pinned.blockCount).filterNot(good::get)
 
     /** 자리를 미리 잡는다. 받다가 저장공간이 모자라는 일이 없게 한다. */
-    fun reserve(allocate: (RandomAccessFile, Long) -> Unit) = allocate(content, pinned.size)
+    fun reserve(allocate: (RandomAccessFile, Long) -> Unit) = opened.reserve(allocate)
 
     fun write(block: Int, bytes: ByteArray) {
-        content.seek(pinned.blockStart(block))
-        content.write(bytes, 0, pinned.blockLength(block))
+        opened.write(pinned.blockStart(block), bytes, pinned.blockLength(block))
         good.set(block)
         journal.seek(block.toLong())
         journal.write(1)
@@ -62,8 +60,8 @@ internal class PartialFile(private val file: File, private val journalFile: File
     }
 
     fun check(onBytes: (Int) -> Unit): FileCheck {
-        content.fd.sync()
-        return check(file, pinned, onBytes)
+        opened.sync()
+        return check(content, pinned, onBytes)
     }
 
     private fun rewriteJournal() {
@@ -73,7 +71,7 @@ internal class PartialFile(private val file: File, private val journalFile: File
 
     override fun close() {
         journal.close()
-        content.close()
+        opened.close()
     }
 
     companion object {
@@ -91,17 +89,17 @@ internal class PartialFile(private val file: File, private val journalFile: File
             (0 until pinned.blockCount).filter(blocks::get).sumOf { pinned.blockLength(it).toLong() }
 
         /** 한 번 읽으면서 블록 해시와 전체 해시를 함께 낸다. */
-        fun check(file: File, pinned: PinnedFile, onBytes: (Int) -> Unit = {}): FileCheck {
+        fun check(content: ModelContent, pinned: PinnedFile, onBytes: (Int) -> Unit = {}): FileCheck {
             val whole = MessageDigest.getInstance("SHA-256")
             val good = BitSet()
             val buffer = ByteArray(pinned.blockSize)
-            file.inputStream().use { input ->
+            content.openForReading().use { opened ->
                 for (block in 0 until pinned.blockCount) {
                     val length = pinned.blockLength(block)
-                    val read = input.readNBytes(buffer, 0, length)
-                    whole.update(buffer, 0, read)
-                    good.set(block, read == length && sha256(buffer, length) == pinned.blockHash(block))
-                    onBytes(read)
+                    val isFull = opened.read(pinned.blockStart(block), buffer, length)
+                    if (isFull) whole.update(buffer, 0, length)
+                    good.set(block, isFull && sha256(buffer, length) == pinned.blockHash(block))
+                    onBytes(length)
                 }
             }
             return FileCheck(HexFormat.of().formatHex(whole.digest()), good)

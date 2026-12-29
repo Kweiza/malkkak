@@ -116,6 +116,8 @@ private fun ModelSection(
     // 이 앱에서 쓰지 않는 모델은 전에 설치한 것이 남아 있어 지울 일이 있을 때만 보인다.
     val rows = models.filter { it.spec.id.task == task && (it.spec.id.isUsable || it.installed != null || it.activity != null) }
         .sortedByDescending { it.spec.id.isUsable }
+    // 이 휴대폰에서 돌지 않는 모델은 목록에 없다.
+    if (rows.isEmpty()) return
     SectionTitle(stringResource(task.title))
     Panel {
         rows.forEachIndexed { index, status ->
@@ -123,4 +125,5 @@ private fun ModelSection(
             ModelRow(status, reach, status.actions(canDownload), onAction = { onAction(status.spec.id, it) })
         }
     }
+    if (task == ModelTask.NPU_ENCODER) Note(stringResource(R.string.models_note_npu_encoder))
 }

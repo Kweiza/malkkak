@@ -72,6 +72,23 @@ class ModelDownloadViewModelTest {
     }
 
     @Test
+    fun `파일로만 설치하는 모델은 켤 때 권하지 않고, 받을 것이 남았다고도 하지 않는다`() = runTest {
+        val npu = ModelId.NPU_ENCODER
+        val stopped = InstallActivity.Stopped(1, 2, null)
+        val old = installed(npu, sha256 = "옛 판")
+        for (state in listOf(absent(npu), old, status(stopped, npu), old.copy(activity = stopped))) {
+            val ready = open(FakeDownloads(installed(asr), state, installed(speakers)))
+            ready.onLaunch { false }
+            assertThat(ready.offer.value).isNull()
+            assertThat(ready.unfinished.value).isEmpty()
+
+            val missing = open(FakeDownloads(absent(asr), state, installed(speakers)))
+            missing.onLaunch { false }
+            assertThat(missing.offered).containsExactly(asr)
+        }
+    }
+
+    @Test
     fun `나중에로 닫으면 같은 실행에서는 다시 뜨지 않고, 다시 켜면 또 뜬다`() = runTest {
         val downloads = FakeDownloads(absent(asr), absent(speakers))
         val viewModel = open(downloads)

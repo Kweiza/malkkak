@@ -26,6 +26,9 @@ enum class EngineFailure {
 
     INFERENCE_FAILED,
 
+    /** NPU 로 열지 못했거나 도중에 NPU 가 실패했다. CPU 로 이으므로 녹음의 실패로 남지 않는다. */
+    NPU_FAILED,
+
     /** 엔진 프로세스가 죽었다. 메모리 부족이 확인되면 [OUT_OF_MEMORY] 로 적는다. */
     ENGINE_DIED,
 

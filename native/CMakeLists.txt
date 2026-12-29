@@ -33,9 +33,8 @@ add_subdirectory(asr)
 add_subdirectory(diar)
 add_subdirectory(align)
 if(ANDROID)
+  # NPU encoder(malgyeol_npu)는 따로 빌드한 ONNX Runtime 이 있어야 한다. 그 자리를 -DMG_NPU_ORT 로 받는다.
+  # 앱 빌드는 build-logic 의 malgyeol.npu.libraries 가 파일을 확인하고 준다.
+  add_subdirectory(npu)
   add_subdirectory(jni)
-  # NPU encoder(malgyeol_npu)는 따로 빌드한 ONNX Runtime 이 있어야 한다. 그 자리를 -DMG_NPU_ORT 로 주면 넣는다.
-  if(MG_NPU_ORT)
-    add_subdirectory(npu)
-  endif()
 endif()

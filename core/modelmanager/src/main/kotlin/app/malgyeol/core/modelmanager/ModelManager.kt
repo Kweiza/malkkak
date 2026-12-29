@@ -166,7 +166,7 @@ class ModelManager internal constructor(
         var checked = 0L
         show(id, InstallActivity.Verifying(0, spec.file.size))
         val result = try {
-            store.check(model, spec.file) { bytes ->
+            store.check(spec) { bytes ->
                 checked += bytes
                 show(id, InstallActivity.Verifying(checked, spec.file.size))
             }

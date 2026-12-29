@@ -58,7 +58,9 @@ class MigrationTest {
     private class Tables(val columns: Map<String, String>, val rows: Map<String, List<List<String?>>>)
 
     private suspend fun SQLiteConnection.tables(names: List<String>): Tables {
-        val columns = names.associateWith { table -> rows("PRAGMA table_info(`$table`)").joinToString { "`${it[1]}`" } }
+        val columns = names.associateWith { table ->
+            rows("PRAGMA table_info(`$table`)").map { it[1] }.filterNot { "$table.$it" in REMOVED }.joinToString { "`$it`" }
+        }
         return Tables(columns, select(columns))
     }
 
@@ -68,7 +70,7 @@ class MigrationTest {
     private suspend fun SQLiteConnection.select(columns: Map<String, String>): Map<String, List<List<String?>>> =
         columns.mapValues { (table, names) -> rows("SELECT $names FROM `$table`") }
 
-    /** 옛 앱이 적은 것이 하나도 바뀌지 않았고 가리키는 곳이 없는 행도 없다. */
+    /** 옛 앱이 적은 것이 [REMOVED] 말고는 하나도 바뀌지 않았고 가리키는 곳이 없는 행도 없다. */
     private suspend fun assertKept(file: File, before: Tables) = sql(file) { connection ->
         assertThat(connection.select(before.columns)).isEqualTo(before.rows)
         assertThat(connection.rows("PRAGMA foreign_key_check")).isEmpty()
@@ -80,7 +82,7 @@ class MigrationTest {
         "INSERT INTO markers VALUES (1, 'a', 1000, 'MEMO', '메모', 5)",
         "INSERT INTO recording_gaps VALUES (1, 'a', 2000, 300, 'OVERRUN')",
         "INSERT INTO processing_runs (id, recording_id, stage, state, processed_samples, total_samples, idle_starts, created_at, updated_at) VALUES (1, 'a', 'TRANSCRIBE', 'DONE', 9, 9, 0, 5, 5), (2, 'a', 'DIARIZE', 'DONE', 9, 9, 0, 5, 5)",
-        "INSERT INTO transcript_pieces VALUES (1, 0, 0, 16000, '하나 둘 셋', 0), (1, 1, 16000, 32000, '시각 모름', 0)",
+        "INSERT INTO transcript_pieces ($PIECE_1) VALUES (1, 0, 0, 16000, '하나 둘 셋', 0), (1, 1, 16000, 32000, '시각 모름', 0)",
         "INSERT INTO words VALUES (1, 0, 0, 0, 300, '하나', 'ALIGNER'), (1, 1, 0, 400, 700, '둘', 'ALIGNER'), (1, 2, 0, 800, 900, '셋', 'ALIGNER')",
         "INSERT INTO speaker_activity VALUES (2, 0, 10000, 8, x'00')",
         "INSERT INTO speakers VALUES (1, 2, 0, '박준성', NULL), (2, 2, 3, NULL, NULL), (3, 2, 5, NULL, 1)",
@@ -130,7 +132,7 @@ class MigrationTest {
 
     /** 버전 1 과 같은 녹음에, 고쳐 쓴 글과 나눈 줄과 사람이 만든 화자를 더했다. */
     private val version2 = version1.take(8) + listOf(
-        "INSERT INTO transcript_pieces VALUES (1, 2, 32000, 48000, '', 1)",
+        "INSERT INTO transcript_pieces ($PIECE_1) VALUES (1, 2, 32000, 48000, '', 1)",
         "INSERT INTO speakers VALUES (1, 2, 0, '김 부장', NULL), (2, 2, 3, NULL, NULL), (4, 2, NULL, NULL, NULL)",
         "INSERT INTO word_speakers VALUES (1, 0, 1, 0.9, 0, 0, NULL), (1, 1, 2, 0.4, 1, 1, 1), (1, 2, 1, 0.9, 0, 0, NULL)",
         "INSERT INTO utterances ($UTTERANCE_2) VALUES (1, 1, 0, 2, NULL, 0, 900, 1, NULL, 0, NULL, NULL), (2, 1, NULL, NULL, 1, 1000, 2000, NULL, '적어 넣음', 0, NULL, NULL), (3, 1, NULL, NULL, 2, 2000, 3000, NULL, NULL, 0, NULL, NULL)",
@@ -259,9 +261,35 @@ class MigrationTest {
         assertKept(file, before)
     }
 
+    /** 버전 6 은 버전 5 에 구간마다의 장치가 붙은 것이다. */
+    private val version6 = version5 + listOf(
+        "UPDATE transcript_pieces SET device = 'CPU', accelerator_share = 0.0 WHERE run_id = 1 AND ordinal > 0",
+    )
+
+    @Test
+    fun `버전 6 의 모든 표가 그대로이고 NPU 로 한 적은 없는 것으로 시작한다`() = runTest {
+        val file = File(folder.root, "old.db")
+        lateinit var before: Tables
+        create(file, version = 6) { connection ->
+            for (it in version6) connection.execSQL(it)
+            before = connection.tables(connection.everyTable())
+        }
+        assertThat(before.rows.filterValues { it.isEmpty() }.keys).containsExactly("engine_states", "speaker_edits")
+
+        val database = open(file)
+        assertThat(TranscriptRepository(database).observe("a").first().lines).hasSize(4)
+        val run = ProcessingRepository(database).observeRun(1).first()!!
+        assertThat(run.npuModel to run.npuFailures).isEqualTo(null to 0)
+        assertThat(run.usedDevice).isEqualTo(ComputeDevice.CPU)
+        assertThat(database.transcripts().pieces("a").map { it.device }).containsExactly(null, ComputeDevice.CPU, ComputeDevice.CPU).inOrder()
+        database.close()
+
+        assertKept(file, before)
+    }
+
     @Test
     fun `올라온 DB 와 새로 만든 DB 의 표가 같다`() = runTest {
-        val olds = listOf(1, 2, 3, 4, 5).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
+        val olds = listOf(1, 2, 3, 4, 5, 6).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
         val shapes = (olds + File(folder.root, "new.db")).map { file ->
             open(file).run { transcripts().pieces("a"); close() }
             sql(file) { connection ->
@@ -280,12 +308,18 @@ class MigrationTest {
     }
 
     private companion object {
+        /** 옮기면서 지운 열. 모두 사용자에게 보인 적이 없는 것이다. */
+        val REMOVED = setOf("processing_runs.requested_device")
+
         /** 풀어쓴(NFD) 「말결」. */
         const val DECOMPOSED = "\u1106\u1161\u11AF\u1100\u1167\u11AF"
 
         /** 버전 1 의 recordings 가 가진 열. */
         const val RECORDING_1 = "id, title, created_at, duration_ms, size_bytes, state, capture_session, is_recovered, is_favorite, folder_id, " +
             "sample_rate, channels, input_name, capture_profile"
+
+        /** 버전 1 의 transcript_pieces 가 가진 열. */
+        const val PIECE_1 = "run_id, ordinal, begin_sample, end_sample, text, is_failed"
 
         /** 버전 2 의 utterances 가 가진 열. */
         const val UTTERANCE_2 = "id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id, " +

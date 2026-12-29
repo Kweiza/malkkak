@@ -7,11 +7,12 @@
 #   samples.tsv   1초 남짓마다. 칸의 이름은 아래 columns
 #   cores.tsv     엔진이 쓸 수 있는 코어가 바뀔 때마다: 허락된 코어, cpuset
 #   memory.tsv    30초 남짓마다 dumpsys meminfo: PSS 합, native heap PSS, swap PSS (kB)
-#   evictions.tsv 1분 남짓마다 그사이 시스템이 메모리 때문에 끝낸 프로세스 수와 가장 낮은 adj
+#   evictions.tsv 15초 남짓마다 그사이 시스템이 메모리 때문에 끝낸 프로세스 수와 가장 낮은 adj
 #   conditions.txt 시작과 끝의 배터리와 온도, 커널 OOM 킬
 #
-# 안전선: 배터리가 30% 아래면 시험 처리만 취소하고 재기를 끝낸다. 사용자가 앱을 쓰고 있을 수 있어 앱은 끝내지 않는다.
-# 조각마다 저장되어 있어 잃는 것은 없다. 뜨거울 때는 앱이 스스로 쉰다.
+# 안전선: 배터리 30% 아래, Thermal Status 3 이상, 여유 메모리 FLOOR_MB(기본 1200) 아래, 시스템이 끝낸 프로세스가
+# KILL_LIMIT(기본 25)개를 넘거나 그 가운데 하나라도 adj 900 미만, 커널 OOM 이면 시험 처리만 취소하고 재기를 끝낸다.
+# 사용자가 앱을 열거나 녹음을 시작해도 비켜 준다. 앱은 끝내지 않는다. 조각마다 저장되어 있어 잃는 것은 없다.
 app=app.malgyeol
 columns='uptime engine rss anon swap app_rss engine_adj app_adj ticks available swap_free thermal skin level charge battery_temp max_mhz charging screen'
 run=$1
@@ -49,9 +50,26 @@ memory() {
 count_evictions() {
     until=$(date '+%m-%d %H:%M:%S.000')
     set -- $(evictions "$since")
-    [ "$1" = 0 ] || printf '%s\t%s\t%s\n' "$(now)" "$1" "$2" >>evictions.tsv
+    if [ "$1" != 0 ]; then
+        printf '%s\t%s\t%s\n' "$(now)" "$1" "$2" >>evictions.tsv
+        evicted=$((evicted + $1))
+        [ "$2" -ge 900 ] || danger="adj $2 인 프로세스가 끝났다"
+    fi
+    [ "$evicted" -le "${KILL_LIMIT:-25}" ] || danger="시스템이 프로세스 $evicted개를 끝냈다"
     since=$until
     echo "$since" >since # 다시 떠도 빈틈에서 끝난 것까지 센다
+}
+# 사용자가 이 앱을 보고 있거나 녹음하고 있다. 다른 앱이 떠 있는지는 보지 않는다
+owner_is_here() {
+    [ "$screen" = 1 ] && dumpsys activity activities | grep -q "topResumedActivity=.* $app/" && return
+    tail -n 2 "/sdcard/Android/data/$app/files/measure-${PWD##*/}.tsv" 2>/dev/null | grep -q RECORDING
+}
+# 하나라도 넘었으면 danger 에 까닭을 적는다
+look_for_danger() {
+    [ "$(oom_kills)" = "$(cat kills)" ] || danger="커널 OOM"
+    [ "${available:-0}" -ge "${FLOOR_MB:-1200}" ] || danger="여유 메모리 $available MB"
+    [ "${heat:-9}" -lt 3 ] || danger="Thermal Status $heat"
+    [ "${level:-100}" -ge 30 ] || danger="배터리 $level%"
 }
 
 [ -f samples.tsv ] || echo "$columns" | tr ' ' '\t' >samples.tsv
@@ -59,9 +77,13 @@ count_evictions() {
 [ -f since ] || date '+%m-%d %H:%M:%S.000' >since
 since=$(cat since)
 conditions "시작"
-turn=0 cores=
+turn=0 cores= danger= evicted=0
+[ ! -f evictions.tsv ] || while read -r _ count _; do evicted=$((evicted + count)); done <evictions.tsv
 while [ ! -f stop ]; do
-    [ $((turn % 8)) != 0 ] || slow_values
+    if [ $((turn % 8)) = 0 ]; then
+        slow_values
+        ! owner_is_here || danger="사용자가 앱을 쓴다"
+    fi
     engine=$(pidof $app:engine) main=$(pidof $app)
     ticks=
     if [ -n "$engine" ]; then
@@ -73,18 +95,21 @@ while [ ! -f stop ]; do
         [ $((turn % 25)) != 10 ] || memory "$engine"
     fi
     status=/proc/${engine:-0}/status
+    available=$(field MemAvailable /proc/meminfo)
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(now)" "$engine" \
         "$(field VmRSS "$status")" "$(field RssAnon "$status")" "$(field VmSwap "$status")" \
         "$(field VmRSS "/proc/${main:-0}/status")" "$(adj "${engine:-0}")" "$(adj "${main:-0}")" "$ticks" \
-        "$(field MemAvailable /proc/meminfo)" "$(field SwapFree /proc/meminfo)" \
+        "$available" "$(field SwapFree /proc/meminfo)" \
         "$heat" "$skin" "$level" "$charge" "$battery_temp" "$mhz" "$charging" "$screen" >>samples.tsv
-    if [ -n "$level" ] && [ "$level" -lt 30 ]; then
-        echo "안전선: 배터리 $level%" >>conditions.txt
+    [ $((turn % 10)) != 9 ] || count_evictions
+    look_for_danger
+    if [ -n "$danger" ]; then
+        echo "안전선: $danger" >>conditions.txt
+        : >halted # 재는 쪽을 다시 켜지 않게
         printf '%s\n' do=cancel "id=measure-${PWD##*/}" >cancel && chmod 644 cancel
         am instrument --no-restart -w -e request "$PWD/cancel" $app.driver/.Driver >/dev/null 2>&1 </dev/null
         break
     fi
-    [ $((turn % 50)) != 49 ] || count_evictions
     turn=$((turn + 1))
     sleep 1
 done

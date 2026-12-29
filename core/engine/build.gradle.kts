@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.malgyeol.android.library)
     alias(libs.plugins.malgyeol.hilt)
+    alias(libs.plugins.malgyeol.npu.libraries)
 }
 
 android {
@@ -13,7 +14,8 @@ android {
             cmake {
                 // 디버그 앱에서도 최적화해서 만든다. 최적화하지 않은 ggml 은 수십 배 느려 쓸 수 없다.
                 arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static", "-DMG_ASR_VULKAN=ON")
-                targets += listOf("malgyeol_engine", "malgyeol_attribution", "malgyeol_words")
+                // malgyeol_npu 를 적어야 그것이 쓰는 libonnxruntime.so 도 함께 실린다.
+                targets += listOf("malgyeol_engine", "malgyeol_npu", "malgyeol_npu_jni", "malgyeol_attribution", "malgyeol_words")
             }
         }
     }

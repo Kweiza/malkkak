@@ -7,17 +7,16 @@ import org.junit.Test
 
 class ProcessingRulesTest {
     @Test
-    fun `발열 단계 3 부터 쉬고 녹음이 가장 먼저다`() {
+    fun `뜨거우면 쉬고 녹음이 가장 먼저다`() {
         val power = Power(isPlugged = false, percent = 50)
-        assertThat((0..6).map { blockedBy(isRecording = false, thermalStatus = it, power) }).containsExactly(
-            null, null, null, PauseReason.HEAT, PauseReason.HEAT, PauseReason.HEAT, PauseReason.HEAT,
-        ).inOrder()
-        assertThat(blockedBy(isRecording = true, thermalStatus = 4, power)).isEqualTo(PauseReason.RECORDING)
+        assertThat(blockedBy(isRecording = false, isHot = false, power)).isNull()
+        assertThat(blockedBy(isRecording = false, isHot = true, power)).isEqualTo(PauseReason.HEAT)
+        assertThat(blockedBy(isRecording = true, isHot = true, power)).isEqualTo(PauseReason.RECORDING)
     }
 
     @Test
     fun `배터리가 10 퍼센트 이하이고 충전하지 않을 때만 충전기를 기다린다`() {
-        fun reason(isPlugged: Boolean, percent: Int?) = blockedBy(false, thermalStatus = 0, Power(isPlugged, percent))
+        fun reason(isPlugged: Boolean, percent: Int?) = blockedBy(isRecording = false, isHot = false, Power(isPlugged, percent))
         assertThat(reason(isPlugged = false, percent = 11)).isNull()
         assertThat(reason(isPlugged = false, percent = 10)).isEqualTo(PauseReason.CHARGER)
         assertThat(reason(isPlugged = true, percent = 3)).isNull()

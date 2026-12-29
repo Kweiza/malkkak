@@ -3,9 +3,9 @@ package app.malgyeol.core.modelmanager.files
 import app.malgyeol.core.common.usedBytes
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstalledModel
+import app.malgyeol.core.modelmanager.catalog.FilePart
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelSpec
-import app.malgyeol.core.modelmanager.catalog.PinnedFile
 import java.io.File
 import java.io.IOException
 import java.util.BitSet
@@ -23,6 +23,8 @@ private data class Receipt(
     val sha256: String,
     val lastModified: Long,
     val installedAt: Long,
+    /** 여러 파일로 나눠 둔 모델에만 있다. */
+    val parts: List<FilePart> = emptyList(),
 )
 
 /** 다 받지 못한 모델. */
@@ -32,7 +34,7 @@ internal data class PartialModel(val goodBytes: Long, val problem: InstallProble
  * 모델 파일의 자리.
  *
  * ```
- * models/<모델>/<파일 해시 앞 12글자>/<파일>            확인이 끝난 모델
+ * models/<모델>/<파일 해시 앞 12글자>/<파일>            확인이 끝난 모델. 여러 파일로 된 모델이면 폴더다
  *                                  /receipt.json    증서
  *                                  /<파일>.part, .blocks, problem   받는 중
  * ```
@@ -44,7 +46,11 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
 
     private fun folder(spec: ModelSpec) = File(home(spec.id), spec.file.sha256.take(12))
 
-    private fun part(spec: ModelSpec) = File(folder(spec), "${spec.file.name}.part")
+    private fun content(spec: ModelSpec, name: String) = ModelContent(File(folder(spec), name), spec.file.size, spec.parts)
+
+    private fun whole(spec: ModelSpec) = content(spec, spec.file.name)
+
+    private fun part(spec: ModelSpec) = content(spec, "${spec.file.name}.part")
 
     private fun journal(spec: ModelSpec) = File(folder(spec), "${spec.file.name}.blocks")
 
@@ -62,9 +68,9 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
         if (!file.isFile) return null
         // 증서를 읽을 수 없으면 확인하지 않은 모델이다. 파일은 그대로 두고 다시 확인받게 한다.
         val receipt = runCatching { Json.decodeFromString<Receipt>(file.readText()) }.getOrNull() ?: return null
-        val model = File(folder, receipt.name)
-        if (model.length() != receipt.size || model.lastModified() != receipt.lastModified) return null
-        return InstalledModel(receipt.id, receipt.revision, receipt.precision, receipt.sha256, receipt.size, model)
+        val model = ModelContent(File(folder, receipt.name), receipt.size, receipt.parts)
+        if (!model.isWhole || model.lastModified != receipt.lastModified) return null
+        return InstalledModel(receipt.id, receipt.revision, receipt.precision, receipt.sha256, receipt.size, model.place)
     }
 
     fun partial(spec: ModelSpec): PartialModel? {
@@ -76,14 +82,13 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
 
     /** 증서와 어긋난 완성 파일은 받는 중인 파일로 되돌린다. 다음 설치가 맞는 블록을 골라 이어 쓴다. */
     private fun reclaim(spec: ModelSpec) {
-        val file = File(folder(spec), spec.file.name)
-        if (!file.exists() || part(spec).exists() || readReceipt(folder(spec)) != null) return
+        if (!whole(spec).exists() || part(spec).exists() || readReceipt(folder(spec)) != null) return
         withdraw(spec, good = null)
     }
 
     /** 이 판의 파일이 벌써 차지한 자리. 재기만 하고 아무것도 바꾸지 않아, 설치하는 중에 불러도 된다. */
     fun takenLength(spec: ModelSpec): Long =
-        maxOf(part(spec).length(), File(folder(spec), spec.file.name).length())
+        maxOf(part(spec).length, whole(spec).length)
 
     fun openPartial(spec: ModelSpec): PartialFile {
         reclaim(spec)
@@ -103,12 +108,12 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
     /** 확인이 끝난 파일을 제자리에 두고 증서를 쓴다. 증서가 마지막이라 도중에 죽어도 덜 된 모델이 나가지 않는다. */
     fun commit(spec: ModelSpec): InstalledModel {
         val folder = folder(spec)
-        val file = File(folder, spec.file.name)
-        if (!part(spec).renameTo(file)) throw IOException("모델 파일의 이름을 바꾸지 못했다")
+        val file = whole(spec)
+        if (!part(spec).moveTo(file)) throw IOException("모델 파일의 이름을 바꾸지 못했다")
         file.setReadOnly()
         val receipt = Receipt(
             spec.id, spec.revision, spec.precision, spec.file.name, spec.file.size, spec.file.sha256,
-            file.lastModified(), now(),
+            file.lastModified, now(), spec.parts,
         )
         val draft = File(folder, "$RECEIPT.new")
         draft.writeText(Json.encodeToString(receipt))
@@ -129,15 +134,15 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
      */
     fun withdraw(spec: ModelSpec, good: BitSet?) {
         File(folder(spec), RECEIPT).delete()
-        val file = File(folder(spec), spec.file.name)
-        file.setWritable(true, true)
-        file.renameTo(part(spec))
+        val file = whole(spec)
+        file.setWritable()
+        file.moveTo(part(spec))
         journal(spec).delete()
         if (good != null) runCatching { PartialFile.writeJournal(journal(spec), spec.file, good) }
     }
 
-    fun check(model: InstalledModel, pinned: PinnedFile, onBytes: (Int) -> Unit): FileCheck =
-        PartialFile.check(model.file, pinned, onBytes)
+    /** 목록의 판으로 설치한 것을 다시 읽어 본다. */
+    fun check(spec: ModelSpec, onBytes: (Int) -> Unit): FileCheck = PartialFile.check(whole(spec), spec.file, onBytes)
 
     /** 받다 만 것까지 모두 지운다. 엔진이 열어 둔 파일은 닫힐 때까지 읽을 수 있다. */
     fun remove(id: ModelId) {
@@ -146,7 +151,7 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
 
     /** 받다 만 것만 지운다. */
     fun discardPartial(spec: ModelSpec) {
-        listOf(part(spec), journal(spec), problem(spec)).forEach(File::delete)
+        listOf(part(spec).place, journal(spec), problem(spec)).forEach(File::deleteRecursively)
     }
 
     /** 받다 만 것까지 모델이 차지한 자리. */

@@ -1,10 +1,13 @@
 package app.malgyeol.core.processing
 
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.ui.durationText
 
 /** 어디쯤인지 한마디로. 목록, 결과 화면, 알림이 같은 말을 쓴다. */
 @StringRes
@@ -42,3 +45,9 @@ fun TranscriptStyle.label(): Int = when (this) {
     TranscriptStyle.VERBATIM -> R.string.processing_style_verbatim
     TranscriptStyle.CLEAN -> R.string.processing_style_clean
 }
+
+/** 「NPU 11분 50초 · CPU 12초」. 장치마다 처리한 소리의 길이다. null 열쇠는 어디서 돌았는지 모르는 것이다. */
+fun Resources.devicesText(millisByDevice: Map<out ComputeDevice?, Long>): String =
+    millisByDevice.entries.sortedByDescending { it.value }.joinToString(" · ") { (device, millis) ->
+        "${device?.name ?: getString(R.string.processing_device_unknown)} ${durationText(millis)}"
+    }

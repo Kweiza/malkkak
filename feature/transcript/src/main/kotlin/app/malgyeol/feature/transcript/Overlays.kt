@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.malgyeol.core.database.model.Marker
 import app.malgyeol.core.database.model.TranscriptLine
 import app.malgyeol.core.processing.StartChoice
@@ -33,6 +34,9 @@ internal sealed interface Overlay : Serializable {
     data object SplitHelp : Overlay
     data class DeleteMemo(val markerId: Long) : Overlay
     data object Restart : Overlay
+
+    /** 무엇으로 전사했는지. */
+    data object MadeWith : Overlay
 
     /** 화자를 나누기로 해 두었는데 그 모델이 없다. */
     data class NoSpeakerModel(val choice: StartChoice) : Overlay
@@ -60,6 +64,7 @@ internal fun Overlays(
     onClose: () -> Unit,
 ) {
     when (overlay) {
+        Overlay.MadeWith -> MadeWithSheet(viewModel.madeWith.collectAsStateWithLifecycle().value, onClose)
         Overlay.Restart -> if (setup != null) RestartDialog(setup.defaultStyle, setup.wordCount, onStart, onClose)
         is Overlay.NoSpeakerModel -> NoSpeakerModelDialog({ viewModel.transcribe(overlay.choice) }, onInstallModels, onClose)
         is Overlay.DeleteMemo -> markers.find { it.id == overlay.markerId }?.let { memo ->

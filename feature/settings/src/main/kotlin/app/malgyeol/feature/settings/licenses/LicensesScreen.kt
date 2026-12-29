@@ -66,6 +66,7 @@ fun LicensesRoute(onClose: () -> Unit) {
                 models?.let { ModelLicenses(it.map(ModelStatus::spec)) }
             }
             notices(R.string.licenses_section_engine, ENGINE_NOTICES, open)
+            notices(R.string.licenses_section_npu, NPU_NOTICES, open)
             notices(R.string.licenses_section_content, CONTENT_NOTICES, open)
             notices(R.string.licenses_section_libraries, libraries, open)
             item { Note(stringResource(R.string.licenses_note)) }

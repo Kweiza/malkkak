@@ -61,7 +61,7 @@ internal fun List<ModelStatus>.toOfferOnLaunch(): Set<ModelId> {
 }
 
 /** 내려받을 것이 남았다. */
-private val ModelStatus.isLeft: Boolean get() = (isMissing || hasUpdate) && !isFromFile
+private val ModelStatus.isLeft: Boolean get() = spec.canDownload && (isMissing || hasUpdate) && !isFromFile
 
 /** 내려받다 아직 끝나지 않은 것. */
 internal fun List<ModelStatus>.unfinishedDownloads(): List<ModelStatus> = filter { it.isLeft && it.activity != null }

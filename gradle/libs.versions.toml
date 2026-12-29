@@ -88,4 +88,5 @@ malgyeol-compose = { id = "malgyeol.compose" }
 malgyeol-device-guard = { id = "malgyeol.device.guard" }
 malgyeol-hilt = { id = "malgyeol.hilt" }
 malgyeol-kotlin-library = { id = "malgyeol.kotlin.library" }
+malgyeol-npu-libraries = { id = "malgyeol.npu.libraries" }
 malgyeol-release-signing = { id = "malgyeol.release.signing" }

@@ -29,20 +29,24 @@ import app.malgyeol.core.inference.WordChange
 import app.malgyeol.core.inference.toLines
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class RemoteTranscriptionEngine @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) : TranscriptionEngine {
-    override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> = remote(context) { engine, handoff ->
+    override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> = remote(context, patienceFor(request.device)) { engine, handoff ->
         val words = request.words.takeIf { it.isNotEmpty() }?.toLines()?.encodeToByteArray()?.toSharedMemory("asr-words")
         val call = TranscribeCall().also {
             it.modelPath = request.model.file.path
             it.useGpu = request.device == ComputeDevice.GPU
+            it.npuEncoderPath = request.npuEncoder?.file?.path
             it.audioPath = request.audio.file.path
             it.language = request.language ?: "auto"
             it.isCleanStyle = request.style == TranscriptStyle.CLEAN
@@ -53,6 +57,9 @@ internal class RemoteTranscriptionEngine @Inject constructor(
             engine.transcribe(call, object : EngineCallback<List<TranscriptPiece>>(handoff) {
                 override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage) =
                     handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample), placement.toPlacement()))
+
+                override fun onStep(decoded: Int, count: Int) =
+                    handoff.deliver(EngineEvent.Step(sampleAt(decoded, count, request.startSample, request.audio.totalSamples)))
             })
         }
     }
@@ -72,18 +79,29 @@ internal class RemoteDiarizationEngine @Inject constructor(
         }
         state.use {
             engine.diarize(call, object : EngineCallback<SpeakerActivity>(handoff) {
-                override fun onActivity(message: ActivityMessage) = handoff.deliver(message.toChunk())
+                // 조각마다 결과가 나오므로 푼 자리와 넘긴 자리가 늘 같다.
+                override fun onActivity(message: ActivityMessage) =
+                    handoff.deliver(message.toChunk()) && handoff.deliver(EngineEvent.Step(message.nextSample))
             })
         }
     }
 }
 
-/** 엔진 프로세스에 묶고 일을 하나 시킨다. 모으는 쪽이 도중에 떠나면 프로세스를 끝내 계산을 곧바로 멈춘다. */
-private fun <T> remote(context: Context, start: (IEngine, Handoff<T>) -> Unit): Flow<EngineEvent<T>> = flow {
-    val handoff = Handoff<T>()
+/**
+ * 엔진 프로세스를 띄워 일을 하나 시킨다. 모으는 쪽이 도중에 떠나면 프로세스를 끝내 계산을 곧바로 멈춘다.
+ *
+ * 끝까지 간 프로세스도 다시 쓰지 않는다. 다음 일이 모델을 올리기 전에 앞의 것이 쥔 것이 모두 돌아와야 하고, NPU 실행기는
+ * 프로세스에 하나만 만들 수 있다(native/npu/include/malgyeol_npu.h). 모델은 어차피 일마다 새로 연다.
+ */
+private fun <T> remote(
+    context: Context,
+    patience: Duration = Duration.INFINITE,
+    start: (IEngine, Handoff<T>) -> Unit,
+): Flow<EngineEvent<T>> = flow {
+    val handoff = Handoff<T>(patience)
     val connection = EngineConnection(context, onDied = { handoff.stop(it) })
     try {
-        val engine = connection.open()
+        val engine = withTimeoutOrNull(patience) { connection.open() } ?: throw noAnswer(patience)
         try {
             start(engine, handoff)
         } catch (e: RemoteException) {
@@ -92,9 +110,20 @@ private fun <T> remote(context: Context, start: (IEngine, Handoff<T>) -> Unit): 
         emitAll(handoff.events)
     } finally {
         handoff.abandon()
-        withContext(NonCancellable) { if (handoff.hasStopped) connection.close() else connection.kill() }
+        withContext(NonCancellable) { connection.kill() }
     }
 }
+
+/**
+ * NPU 를 부른 것이 돌아오지 않으면 기다리는 사이 뒤의 녹음까지 멈춘다. CPU 로 이을 수 있으므로 끊는다.
+ *
+ * 첫 조각을 내기 전에 소리를 끝까지 푸는데 한 시간짜리에 1분 남짓이 든다. 그보다 훨씬 길게 둔다.
+ */
+internal fun patienceFor(device: ComputeDevice): Duration = if (device == ComputeDevice.NPU) 10.minutes else Duration.INFINITE
+
+/** 엔진은 푼 조각의 수만 알린다. 조각의 길이가 고르다고 보고 [start] 와 [total] 사이의 자리로 옮긴다. */
+internal fun sampleAt(decoded: Int, count: Int, start: Long, total: Long): Long =
+    if (count > 0) start + (total - start) * decoded / count else start
 
 private abstract class EngineCallback<T>(private val handoff: Handoff<T>) : IEngineCallback.Stub() {
     override fun onStarted(message: StartedMessage): Boolean = handoff.deliver(
@@ -102,6 +131,8 @@ private abstract class EngineCallback<T>(private val handoff: Handoff<T>) : IEng
     )
 
     override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage): Boolean = error("전사가 아니다")
+
+    override fun onStep(decoded: Int, count: Int): Boolean = error("전사가 아니다")
 
     override fun onActivity(message: ActivityMessage): Boolean = error("화자 분리가 아니다")
 
@@ -113,7 +144,8 @@ private abstract class EngineCallback<T>(private val handoff: Handoff<T>) : IEng
         handoff.stop(EngineException(EngineFailure.valueOf(failure), detail))
 }
 
-private fun PlacementMessage.toPlacement() = Placement(device?.let(ComputeDevice::valueOf), acceleratorShare)
+private fun PlacementMessage.toPlacement() =
+    Placement(device?.let(ComputeDevice::valueOf), acceleratorShare.takeUnless(Double::isNaN))
 
 private fun PieceMessage.toPiece() = TranscriptPiece(
     beginSample = beginSample,

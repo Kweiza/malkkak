@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- NPU 가 있는 칩의 제조사 라이브러리. QNN 이 이것으로 DSP 를 부른다. 없는 기기에서는 CPU 로 전사한다. -->
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false" />
         <!-- 모델이 몇 GB 를 쓰다 시스템에 죽어도 앱 본체와 DB 는 살아 있도록 프로세스를 나눈다. -->
         <service
             android:name=".host.EngineService"

@@ -22,6 +22,7 @@
     <string name="processing_paused_time_limit">뒤에서 돌 수 있는 하루 6시간을 다 썼어요. 앱을 열어 두면 이어져요.</string>
     <string name="processing_paused_interrupted">전사하는 동안 앱이 여러 번 꺼졌어요. 이어서 하기를 누르면 저장한 곳부터 다시 해 볼게요.</string>
     <string name="processing_paused_charger">충전기를 꽂으면 저절로 글로 옮겨요. 배터리가 10% 이하면 꽂아야만 할 수 있어요.</string>
+    <string name="processing_device_unknown">모름</string>
     <string name="processing_done">전사가 끝났어요</string>
     <string name="processing_failed">전사하지 못했어요</string>
     <plurals name="processing_done_count">

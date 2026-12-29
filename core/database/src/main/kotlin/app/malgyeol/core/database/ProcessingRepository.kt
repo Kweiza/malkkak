@@ -11,17 +11,19 @@ import app.malgyeol.core.database.entity.WordChangeEntity
 import app.malgyeol.core.database.entity.WordEntity
 import app.malgyeol.core.database.entity.WordSpeakerEntity
 import app.malgyeol.core.database.entity.toText
+import app.malgyeol.core.database.model.MadeWith
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.database.model.Reached
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.RunState
 import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.database.model.WordTimeSource
+import app.malgyeol.core.database.model.madeWithOf
 import app.malgyeol.core.database.model.statusOf
 import app.malgyeol.core.inference.Attribution
-import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineException
-import app.malgyeol.core.inference.EngineReport
 import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.RecognizedWord
@@ -37,6 +39,8 @@ import java.nio.ByteOrder
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -50,14 +54,24 @@ import kotlinx.coroutines.flow.map
 class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     private val dao = database.processing()
 
+    /** 지금 도는 단계가 푼 자리. 앱이 죽으면 저장하지 못한 조각은 다시 풀므로 디스크에는 적지 않는다. */
+    private val reached = MutableStateFlow<Reached?>(null)
+
     // ---- 화면 ----
 
     fun observeStatus(recordingId: String): Flow<ProcessingStatus> =
-        dao.observe(recordingId).map(::statusOf).distinctUntilChanged()
+        combine(dao.observe(recordingId), reached, ::statusOf).distinctUntilChanged()
 
     /** 전사를 청한 적이 있는 녹음만 들어 있다. */
     fun observeStatuses(): Flow<Map<String, ProcessingStatus>> =
-        dao.observeAll().map { runs -> runs.groupBy { it.recordingId }.mapValues { statusOf(it.value) } }.distinctUntilChanged()
+        combine(dao.observeAll(), reached) { runs, reached -> runs.groupBy { it.recordingId }.mapValues { statusOf(it.value, reached) } }
+            .distinctUntilChanged()
+
+    /** 무엇으로 처리했나. 아직 아무것도 만들지 않은 단계는 없다. */
+    fun observeMadeWith(recordingId: String): Flow<List<MadeWith>> =
+        combine(dao.observe(recordingId), dao.observeDevices(recordingId)) { runs, devices ->
+            runs.mapNotNull { madeWithOf(it, devices) }
+        }.distinctUntilChanged()
 
     /**
      * 처음부터 처리하도록 줄을 세운다. 앞서 만든 결과가 있으면 지운다.
@@ -118,13 +132,27 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     fun observeRun(runId: Long): Flow<ProcessingRunEntity?> = dao.observeRun(runId)
 
     /** 그 사이 취소됐으면 false. */
-    suspend fun begin(runId: Long, device: ComputeDevice, audio: SpeechAudio, now: Long): Boolean =
-        dao.begin(runId, device, audio.totalSamples, now) > 0
+    suspend fun begin(runId: Long, audio: SpeechAudio, now: Long): Boolean {
+        reached.value = null
+        return dao.begin(runId, audio.totalSamples, now) > 0
+    }
 
-    suspend fun setEngine(runId: Long, model: VerifiedModel, report: EngineReport, now: Long) = dao.setEngine(
-        runId, model.id, model.revision, model.sha256,
-        report.precision, report.runtime, report.settings, report.deviceName, now,
-    )
+    /** 엔진이 [sample] 까지 풀었다. 진행률에만 쓴다. 이어 할 자리는 저장한 조각이 정한다. */
+    fun reach(runId: Long, sample: Long) {
+        reached.value = Reached(runId, sample)
+    }
+
+    suspend fun setEngine(runId: Long, model: VerifiedModel, opened: EngineEvent.Started, now: Long) {
+        val report = opened.report
+        dao.setEngine(
+            runId, model.id, model.revision, model.sha256,
+            report.precision, report.runtime, report.settings, report.deviceName, now,
+        )
+        opened.npuEncoder?.let { dao.setNpuModel(runId, it.id, it.revision, it.sha256, now) }
+    }
+
+    /** NPU 가 실패해 CPU 로 잇는다. 이어서 몇 번이나 실패했는지는 [ProcessingRunEntity.npuFailures] 에 있다. */
+    suspend fun addNpuFailure(runId: Long, now: Long) = dao.addNpuFailure(runId, now)
 
     suspend fun resumePoint(run: ProcessingRunEntity) = ResumePoint(run.processedSamples, dao.engineState(run.id))
 

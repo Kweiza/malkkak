@@ -15,6 +15,13 @@ internal interface PieceSink {
      * @param acceleratorShare 행렬곱 연산량 가운데 가속기의 몫, 0~1.
      */
     fun onChunkEnd(nextSample: Long, cpuNodes: Long, acceleratorNodes: Long, acceleratorShare: Double)
+
+    /**
+     * 조각 하나를 풀었다. 그때까지 끝난 묶음은 모두 왔다. 돌아올 때까지 다음 조각을 시작하지 않는다.
+     *
+     * @param decoded 이번에 푼 조각의 수. [count] 는 이번에 풀 조각의 수다.
+     */
+    fun onStep(decoded: Int, count: Int)
 }
 
 /** `native/asr/include/malgyeol_asr.h`. 실패하면 [NativeEngineException] 을 던진다. */
@@ -30,6 +37,9 @@ internal object AsrNative {
 
     external fun isAvailable(backend: Int): Boolean
     external fun open(modelPath: String, backend: Int, threads: Int): Long
+
+    /** encoder 는 [NpuNative] 가 돌리고 나머지는 CPU 가 한다. 모델 파일에서 decoder 만 올린다. */
+    external fun openWithEncoder(modelPath: String, encoder: Long, threads: Int): Long
     external fun close(engine: Long)
 
     /** backend, 장치 이름, 정밀도, 런타임 */
@@ -52,7 +62,6 @@ internal object AsrNative {
         language: String,
         style: Int,
         startSample: Long,
-        scratchDir: String,
         words: Long,
         token: Long,
         sink: PieceSink,

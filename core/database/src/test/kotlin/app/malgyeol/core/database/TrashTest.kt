@@ -13,7 +13,6 @@ import app.malgyeol.core.database.model.RecordingQuery
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.SpeakerPick
 import app.malgyeol.core.database.model.TranscriptOptions
-import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.SpeechAudio
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -165,7 +164,7 @@ class TrashTest {
         recording(id)
         processing.enqueue(id, TranscriptOptions(), now = 0)
         val run = checkNotNull(processing.next())
-        processing.begin(run.id, ComputeDevice.CPU, SpeechAudio(File("없음"), 160_000), now = 1)
+        processing.begin(run.id, SpeechAudio(File("없음"), 160_000), now = 1)
         processing.savePieces(run.id, emptyList(), 80_000, CPU, now = 2)
         return run.id
     }

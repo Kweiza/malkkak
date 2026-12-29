@@ -75,6 +75,7 @@ private val ModelId.jobId: Int
         ModelId.ASR_F16 -> 1
         ModelId.ASR_Q8 -> 2
         ModelId.DIARIZATION -> 3
+        ModelId.NPU_ENCODER -> 4
     }
 
 /**

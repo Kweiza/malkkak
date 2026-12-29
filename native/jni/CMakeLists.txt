@@ -1,6 +1,7 @@
-# 앱이 올리는 라이브러리 셋.
+# 앱이 올리는 라이브러리 넷.
 #
 #   malgyeol_engine       전사 + 화자 분리 + ggml 한 벌. 엔진 프로세스에서만 올린다.
+#   malgyeol_npu_jni      NPU encoder. ONNX Runtime 과 QNN 은 여기에만 걸려 있다. NPU 로 전사할 때만 엔진 프로세스에서 올린다.
 #   malgyeol_attribution  화자 배정. ggml 이 없고 가벼워 앱 본체에서 올린다.
 #   malgyeol_words        등록할 단어를 엔진이 받는지. 이것도 앱 본체에서 올린다.
 #
@@ -31,6 +32,9 @@ set_target_properties(mg_asr_objects PROPERTIES CXX_VISIBILITY_PRESET hidden VIS
 mg_jni_library(malgyeol_engine engine_jni.cpp transcriber_jni.cpp diarizer_jni.cpp)
 target_link_libraries(malgyeol_engine PRIVATE mg_asr_objects mg_diar_api)
 target_compile_definitions(malgyeol_engine PRIVATE $<TARGET_PROPERTY:malgyeol_asr,COMPILE_DEFINITIONS>)
+
+mg_jni_library(malgyeol_npu_jni npu_jni.cpp)
+target_link_libraries(malgyeol_npu_jni PRIVATE malgyeol_npu)
 
 mg_jni_library(malgyeol_attribution attribution_jni.cpp)
 target_link_libraries(malgyeol_attribution PRIVATE mg_align_core)

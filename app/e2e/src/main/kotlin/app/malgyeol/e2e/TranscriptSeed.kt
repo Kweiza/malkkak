@@ -132,7 +132,7 @@ fun markerStatements(recording: String, vararg markers: Pair<Int, String?>): Lis
 }
 
 /** 지금 앱의 DB 버전. */
-const val LATEST = 6
+const val LATEST = 7
 
 private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
 /** [seedRecording] 이 심는 녹음의 id. */

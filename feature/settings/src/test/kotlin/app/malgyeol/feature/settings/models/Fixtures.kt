@@ -8,7 +8,7 @@ import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import java.io.File
 
-private val catalog = ModelCatalog.bundled()
+private val catalog = ModelCatalog.bundled("SM8650")
 
 internal fun status(activity: InstallActivity?, id: ModelId = ModelId.ASR_Q8, request: InstallRequest? = null) =
     ModelStatus(catalog.find(id), installed = null, activity, request)

@@ -3,7 +3,10 @@
 
   ~/Developments/malgyeol/third_party/venv-diar/bin/python scripts/models/make_catalog.py
 
-revision 과 SHA-256 은 scripts/asr, scripts/diar 의 assets.lock.json 에서만 가져온다. 여기서 새로 정하지 않는다.
+revision 과 SHA-256 은 scripts/asr, scripts/diar 의 assets.lock.json 과 scripts/npu/context.lock.json 에서만 가져온다.
+여기서 새로 정하지 않는다.
+NPU 의 문맥 바이너리는 여러 파일이다. 차례로 이어 붙인 것 하나를 고정하고, 기기가 받으면서 다시 나눈다.
+그 파일을 만드는 것은 scripts/npu/pack_context.py 다. repository 를 아직 적지 않아 앱은 파일로만 설치한다.
 화자 분리 엔진이 읽는 GGUF 는 공개 배포본이 없다. 그래서 공식 .nemo 의 어느 바이트를 어디로 옮기면
 convert_gguf.py 의 결과와 바이트까지 같아지는지(조립법)를 적고, 기기가 그대로 옮긴다.
 조립한 결과가 PC 에서 정확도를 잰 GGUF 와 다르면 아무것도 쓰지 않고 멈춘다.
@@ -34,18 +37,26 @@ sys.path.insert(0, str(REPO / "scripts/diar"))
 from convert_gguf import tensor_map  # noqa: E402
 
 
-def pinned(path: Path, name: str, expected: str | None = None) -> dict:
-    """파일 하나의 크기, 전체 해시, 블록 해시. 고정한 해시와 다르면 멈춘다."""
-    whole, blocks = hashlib.sha256(), []
-    with path.open("rb") as file:
-        while data := file.read(BLOCK):
-            whole.update(data)
-            blocks.append(hashlib.sha256(data).hexdigest())
-    if expected and whole.hexdigest() != expected:
-        raise SystemExit(f"SHA-256 이 다르다: {path}")
+def pinned(paths: list[Path], name: str, expected: list[str] | None = None) -> dict:
+    """차례로 이어 붙인 것의 크기, 전체 해시, 블록 해시. 파일마다 고정한 해시와 다르면 멈춘다."""
+    whole, blocks, rest = hashlib.sha256(), [], b""
+    for path, sha in zip(paths, expected or [None] * len(paths), strict=True):
+        own = hashlib.sha256()
+        with path.open("rb") as file:
+            while data := file.read(BLOCK - len(rest)):
+                own.update(data)
+                whole.update(data)
+                rest += data
+                if len(rest) == BLOCK:
+                    blocks.append(hashlib.sha256(rest).hexdigest())
+                    rest = b""
+        if sha and own.hexdigest() != sha:
+            raise SystemExit(f"SHA-256 이 다르다: {path}")
+    if rest:
+        blocks.append(hashlib.sha256(rest).hexdigest())
     return {
         "name": name,
-        "size": path.stat().st_size,
+        "size": sum(path.stat().st_size for path in paths),
         "sha256": whole.hexdigest(),
         "blockSize": BLOCK,
         "blocks": "".join(blocks),
@@ -178,6 +189,7 @@ def assemble(steps: list[dict], nemo: Path) -> str:
 def main() -> None:
     asr = json.loads((REPO / "scripts/asr/assets.lock.json").read_text())
     diar = json.loads((REPO / "scripts/diar/assets.lock.json").read_text())["model"]
+    npu = json.loads((REPO / "scripts/npu/context.lock.json").read_text())
     folder, name = HOME / "models/nemotron-3-diarization", "Nemotron-3-Diarization.nemo"
     nemo, gguf = folder / name, folder / "gguf/nemotron3-diar-bf16.gguf"
     steps = recipe(nemo, gguf)
@@ -195,8 +207,18 @@ def main() -> None:
                 "license": lock["license"],
                 "precision": precision,
             }
-            jobs.append((entry, pool.submit(pinned, HOME / lock["dest"] / file_name, file_name, sha)))
-        source = pool.submit(pinned, nemo, name, diar["files"][name])
+            jobs.append((entry, pool.submit(pinned, [HOME / lock["dest"] / file_name], file_name, [sha])))
+        contexts = [HOME / npu["dest"] / file for file in npu["files"]]
+        entry = {
+            "id": "asr-npu-w8",
+            "revision": npu["revision"],
+            "license": npu["license"],
+            "precision": "INT8+FP16",
+            "soc": npu["soc"],
+            "parts": [{"name": path.name, "size": path.stat().st_size} for path in contexts],
+        }
+        jobs.append((entry, pool.submit(pinned, contexts, npu["bundle"], list(npu["files"].values()))))
+        source = pool.submit(pinned, [nemo], name, [diar["files"][name]])
         entry = {
             "id": "diar-bf16",
             "repository": diar["repo"],
@@ -204,7 +226,7 @@ def main() -> None:
             "license": diar["license"],
             "precision": "BF16",
         }
-        jobs.append((entry, pool.submit(pinned, gguf, gguf.name)))
+        jobs.append((entry, pool.submit(pinned, [gguf], gguf.name)))
         assembled = assemble(steps, nemo)
         models = [{**entry, "file": job.result()} for entry, job in jobs]
 

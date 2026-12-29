@@ -89,8 +89,8 @@ data class ModelStatus(
 ) {
     val hasUpdate: Boolean get() = installed != null && installed.sha256 != spec.file.sha256
 
-    /** 앱이 쓰는 모델인데 지금 쓸 수 있는 파일이 없다. */
-    val isMissing: Boolean get() = spec.id.isUsable && installed == null
+    /** 앱에 있어야 하는 모델인데 지금 쓸 수 있는 파일이 없다. */
+    val isMissing: Boolean get() = spec.id.isUsable && !spec.id.isOptional && installed == null
 
     /** 손대지 않아도 끝까지 간다. */
     val isInProgress: Boolean get() = activity != null && activity !is InstallActivity.Stopped

@@ -9,6 +9,7 @@
 | 모델 | 라이선스 | 고친 점 |
 |---|---|---|
 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Apache-2.0 | [handy-computer 의 GGUF 변환](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)을 고치지 않고 그대로 씁니다 |
+| 위 모델의 encoder 를 NPU 에서 돌게 바꾼 것(「빠른 전사」) | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 Snapdragon 8 Gen 3 의 NPU 형식(QNN 문맥 바이너리)으로 컴파일했습니다. 지금은 파일로만 설치합니다 |
 | [nvidia/Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | OpenMDW-1.1 | 공식 파일을 휴대폰에서 GGUF 로 바꿉니다. 값은 바꾸지 않습니다 |
 
 OpenMDW-1.1 은 SPDX 목록 3.29.0 에 아직 없습니다. 그래서 이름만 적지 않고 전문을 앱에 넣었습니다.
@@ -29,6 +30,34 @@ OpenMDW-1.1 은 SPDX 목록 3.29.0 에 아직 없습니다. 그래서 이름만 
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | 6802bb4 | Apache-2.0 | The Khronos Group Inc. | 헤더만 |
 | [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) | 4965431 | MIT-Khronos-old | The Khronos Group Inc. | 헤더만 |
 | LLVM libc++, libc++abi, libunwind | Android NDK 27.1.12297006 | Apache-2.0 WITH LLVM-exception | The LLVM Project | C++ 실행 라이브러리(정적 링크) |
+
+## NPU 로 전사하는 라이브러리
+
+앱에 따로 실리는 여섯 파일입니다. 저장소에는 넣지 않고, 자리와 SHA-256 만 `scripts/npu/libraries.lock.json` 에 고정합니다.
+
+| 이름 | 판 | 라이선스 | 저작권자 | 쓰임 |
+|---|---|---|---|---|
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | 1.30.0 (f2c39fe) | MIT | Microsoft Corporation | 그래프 실행. 공식 배포본에는 원격 측정이 켜져 있어 빼고 직접 만들었습니다(`scripts/npu/build_onnxruntime.sh`) |
+| [ONNX Runtime QNN Execution Provider](https://github.com/onnxruntime/onnxruntime-qnn) | 2.9.0 | MIT | Qualcomm Technologies, Inc., Microsoft Corporation | ONNX Runtime 과 QNN 을 잇는 것 |
+| Qualcomm AI Engine Direct(QNN) `libQnnHtp`, `libQnnSystem`, `libQnnHtpV75Stub`, `libQnnHtpV75Skel` | 2.53.0 | Qualcomm AI Stack License | Qualcomm Technologies, Inc. | NPU 를 부르는 것. **앱에 넣은 채로만 나눠 줄 수 있고**, 라이브러리만 따로 내보내지 못합니다 |
+
+ONNX Runtime 에 링크된 것입니다. 만들 때 실제로 링크한 목록에서 옮겼습니다.
+
+| 이름 | 판 | 라이선스 |
+|---|---|---|
+| [Abseil](https://github.com/abseil/abseil-cpp) | 20250814.0 | Apache-2.0 |
+| [Arm KleidiAI](https://github.com/ARM-software/kleidiai) | 1.20.0 | Apache-2.0 |
+| [Boost.Mp11](https://github.com/boostorg/mp11) | 1.82.0 | BSL-1.0 |
+| [cpuinfo](https://github.com/pytorch/cpuinfo) | 66ee79c | BSD-2-Clause |
+| [date](https://github.com/HowardHinnant/date) | 3.0.1 | MIT |
+| [Eigen](https://github.com/eigen-mirror/eigen) | 1d8b82b | MPL-2.0 (고치지 않고 썼습니다) |
+| [FlatBuffers](https://github.com/google/flatbuffers) | 23.5.26 | Apache-2.0 |
+| [Guidelines Support Library](https://github.com/microsoft/GSL) | 4.2.1 | MIT |
+| [JSON for Modern C++](https://github.com/nlohmann/json) | 3.11.3 | MIT |
+| [ONNX](https://github.com/onnx/onnx) | 1.22.0 | Apache-2.0 |
+| [Protocol Buffers](https://github.com/protocolbuffers/protobuf), utf8_range | 33.6 | BSD-3-Clause, MIT |
+| [RE2](https://github.com/google/re2) | 2024-07-02 | BSD-3-Clause |
+| [SafeInt](https://github.com/dcleblanc/SafeInt) | 3.0.28 | MIT |
 
 ## 그림과 소리
 

@@ -20,5 +20,5 @@ internal sealed interface Outcome {
 
 internal fun Placement.toMessage() = PlacementMessage().also {
     it.device = device?.name
-    it.acceleratorShare = acceleratorShare
+    it.acceleratorShare = acceleratorShare ?: Double.NaN
 }

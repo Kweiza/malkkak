@@ -482,7 +482,7 @@ class DownloadTest {
     @Test
     fun `모자란 공간은 함께 받을 모델을 모두 셈하고, 설치했거나 잡아 둔 자리는 뺀다`() = runBlocking<Unit> {
         twoModels().use { app ->
-            val both = ModelId.entries.filter(ModelId::isUsable)
+            val both = listOf(id, ModelId.DIARIZATION)
             app.space.free = ROOM_FOR_RECORDING_BYTES + bytes.size
             assertThat(app.manager.shortageFor(listOf(id))).isEqualTo(0)
             assertThat(app.manager.shortageFor(both)).isEqualTo(bytes.size)

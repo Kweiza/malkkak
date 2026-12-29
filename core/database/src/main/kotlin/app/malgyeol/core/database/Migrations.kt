@@ -163,6 +163,23 @@ internal val MIGRATION_5_6 = object : Migration(5, 6) {
     )
 }
 
+/**
+ * 6 → 7: NPU 로 전사하기. 어느 모델을 올렸고 이어서 몇 번 실패했는지 적는다.
+ *
+ * 고른 장치(`requested_device`)는 지운다. 한 녹음을 한 장치로만 하던 때에 이어서 하려고 둔 것이고 화면에는 나온 적이 없다.
+ */
+internal val MIGRATION_6_7 = object : Migration(6, 7) {
+    override suspend fun migrate(connection: SQLiteConnection) = connection.execAll(STATEMENTS)
+
+    private val STATEMENTS = listOf(
+        "ALTER TABLE `processing_runs` ADD COLUMN `npu_model_id` TEXT",
+        "ALTER TABLE `processing_runs` ADD COLUMN `npu_model_revision` TEXT",
+        "ALTER TABLE `processing_runs` ADD COLUMN `npu_model_sha256` TEXT",
+        "ALTER TABLE `processing_runs` ADD COLUMN `npu_failures` INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE `processing_runs` DROP COLUMN `requested_device`",
+    )
+}
+
 /** [query] 가 준 (번호, 글) 가운데 꼴이 달라질 것만 [write] 로 고친다. */
 private fun SQLiteConnection.rewrite(query: String, write: SQLiteConnection.(id: Long, old: String, new: String) -> Unit) {
     val rows = prepare(query).use { row -> buildList { while (row.step()) add(row.getLong(0) to row.getText(1)) } }

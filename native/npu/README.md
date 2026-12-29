@@ -1,7 +1,7 @@
 # native/npu
 
 전사 encoder 를 Hexagon NPU(QNN HTP)에서 돌리는 라이브러리 `libmalgyeol_npu.so` 와 재는 도구다. 결과와 판단은
-`docs/HARDWARE_ACCELERATION.md` 에 있다. 전사 엔진(`native/asr`)과는 그 헤더에 있는 `mg_asr_encoder` 하나로 만난다. 앱에는 아직 잇지 않았다.
+`docs/HARDWARE_ACCELERATION.md` 에 있다. 전사 엔진(`native/asr`)과는 그 헤더에 있는 `mg_asr_encoder` 하나로 만난다. 앱은 `native/jni/npu_jni.cpp` 로 부른다.
 
 | 자리 | 하는 일 |
 |---|---|
@@ -25,7 +25,13 @@ scripts/npu/build_encoder.sh fp16            # 견줄 때만. FP16 8조각
 scripts/npu/build_android.sh                 # 라이브러리, mg-npu, mg-asr, npuprobe.apk 를 native/npu/build/device 와 그 옆에
 ```
 
-앱 빌드(`native/CMakeLists.txt`)에는 `-DMG_NPU_ORT=<third_party/qnn/ort>` 를 주면 `malgyeol_npu` 타깃이 들어간다. 안 주면 지금까지와 같다.
+앱 빌드에는 늘 들어간다. `build-logic` 의 `malgyeol.npu.libraries` 가 `scripts/npu/libraries.lock.json` 의 SHA-256 을 확인하고 `-DMG_NPU_ORT` 를 준다.
+라이브러리를 새로 만들어 해시가 달라졌으면 그 파일을, 문맥 바이너리가 달라졌으면 `context.lock.json` 을 고치고 `scripts/models/make_catalog.py` 로 앱의 목록을 다시 만든다.
+
+```sh
+python3 scripts/npu/pack_context.py                # 앱에 파일로 설치할 「빠른 전사」 모델
+python3 scripts/npu/check_apk.py <APK>             # 다 만든 앱에 든 라이브러리가 고정한 것과 같은지
+```
 
 ## 시험과 실측
 

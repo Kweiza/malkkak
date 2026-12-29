@@ -1,5 +1,6 @@
 package app.malgyeol.core.processing.measure
 
+import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineReport
 import app.malgyeol.core.inference.Placement
@@ -39,8 +40,12 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
                 }
             }
             var report: EngineReport? = null
+            var npuModel: MeasuredModel? = null
+            var npuFailure: String? = null
             var openMillis = 0L
             var computeMillis = 0L
+            var restMillis = 0L
+            val devices = mutableMapOf<ComputeDevice, Long>()
             var reached = startSample
             var placement: Placement? = null
             // 받는 쪽이 저장하고 쉬는 동안 엔진은 기다린다. 돌려준 때부터 다음 것이 올 때까지만 엔진의 시간이다.
@@ -51,26 +56,39 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
                     is EngineEvent.Started -> {
                         report = event.report
                         sample() // 짧은 처리는 다음 차례가 오기 전에 끝난다.
-                        openMillis = engineMillis
+                        event.npuEncoder?.let { npuModel = MeasuredModel(it.id, it.revision, it.sha256) }
+                        openMillis += engineMillis
                     }
                     is EngineEvent.Chunk -> {
                         computeMillis += engineMillis
-                        placement = placement.joined(reached - startSample, event.placement, event.resume.nextSample - reached)
+                        val samples = event.resume.nextSample - reached
+                        placement = placement.joined(reached - startSample, event.placement, samples)
+                        event.placement.device?.let { devices.merge(it, samples, Long::plus) }
                         reached = event.resume.nextSample
+                    }
+                    is EngineEvent.Step -> computeMillis += engineMillis
+                    is EngineEvent.NpuFailed -> {
+                        npuFailure = event.cause.message
+                        if (report == null) openMillis += engineMillis else computeMillis += engineMillis
+                        report = null
                     }
                     EngineEvent.Finished -> report?.let {
                         onMeasured(
                             EngineMeasurement(
-                                model.id, model.revision, model.sha256, it.precision, it.runtime, it.settings, it.deviceName,
-                                placement?.device, placement?.acceleratorShare ?: 0.0,
-                                openMillis, computeMillis, SpeechAudio.samplesToMillis(reached - startSample),
+                                model.id, model.revision, model.sha256, npuModel,
+                                it.precision, it.runtime, it.settings, it.deviceName,
+                                placement?.device, devices.mapValues { (_, samples) -> SpeechAudio.samplesToMillis(samples) },
+                                placement?.acceleratorShare, npuFailure,
+                                openMillis, computeMillis, restMillis, SpeechAudio.samplesToMillis(reached - startSample),
                                 peak, thermalBefore, probe.thermalStatus(), System.currentTimeMillis(),
                             ),
                         )
                     }
                 }
+                val handed = probe.clockMillis()
                 emit(event)
                 handedBack = probe.clockMillis()
+                restMillis += handedBack - handed
             }
             sampler.cancel()
         }

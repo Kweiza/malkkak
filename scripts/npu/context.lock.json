@@ -1,0 +1,26 @@
+{
+  "license": "Apache-2.0",
+  "base": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
+  "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201",
+  "soc": "SM8650",
+  "dest": "models/npu/w8",
+  "bundle": "cohere-transcribe-2.0-encoder-w8-sm8650.bin",
+  "files": {
+    "part0_ctx.onnx": "ba0e729361228a7827c125685b9e149144374d0e7cea3cdfb79e20ea9d65e28d",
+    "part0_ctx_qnn.bin": "7f6ab74f28c1446500804529447efb326fcce46c44be886a7ae85e804d36869f",
+    "part1_ctx.onnx": "3e03e69d16a0abc22c5494a02de863e70b21302e97ea9a2d95632eae162563a1",
+    "part1_ctx_qnn.bin": "27652a000710cca26f6b39abc3eef9766f2ace271897dc7de22ac0d02f632b69",
+    "part2_ctx.onnx": "e69aa070cdeecc28b2a72b0efb6d1c827eaca699de44633c2e368c4c42db80a8",
+    "part2_ctx_qnn.bin": "9947108d5a37d9cce7ed743a5aa40460fbe3db8f396764e6e0ed2ea85309d23d",
+    "part3_ctx.onnx": "615a7449599a6d8e1e15d86957c6a41ed9d4bdcfc87aacf1e281c2b692788c7f",
+    "part3_ctx_qnn.bin": "0b68b3efb8261afb17e4a6363f3acaca4462b2a21243306e74b1bcb5facd3270",
+    "part4_ctx.onnx": "1b0020ae6e3cd5375cfbaaa12f936914c7cb697e8de52bb240e7d1aed887d4eb",
+    "part4_ctx_qnn.bin": "8b263d95f6a172ca2b8454f0f93069c151b5e13d5789b7574fd7f15a92e0ebb6",
+    "part5_ctx.onnx": "f60c9939a8d5ab6a95ffc38ab926e888cc14a14c5fc1a435dda49ede53fbb13b",
+    "part5_ctx_qnn.bin": "8b5a2de38a45223c9321df664d0b3367dfedbec64d9ccda228d4d365b9c2f2f1",
+    "part6_ctx.onnx": "f5f589e2dc11f6be16082b1416676f77e85408f6b35134360c368b8a40158949",
+    "part6_ctx_qnn.bin": "faaa0ba8db9786eae4cee54d6693a170b11ed023e2e2ce9c4ea438e610e9608a",
+    "part7_ctx.onnx": "5de73d5f32bff1d5e89911a9d76baf2400abad9aa26ef567407580eee6f3d8ac",
+    "part7_ctx_qnn.bin": "4f7059a8a9f377912e2922c22b046e7f4d487b786cd8c60741d227afd34c05b8"
+  }
+}

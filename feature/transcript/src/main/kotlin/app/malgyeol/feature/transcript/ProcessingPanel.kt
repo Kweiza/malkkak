@@ -232,7 +232,7 @@ private fun EngineFailure.message(): Int = when (this) {
     EngineFailure.AUDIO_UNREADABLE -> R.string.transcript_failure_audio
     EngineFailure.STORAGE_FULL -> R.string.transcript_failure_storage
     EngineFailure.OUT_OF_MEMORY -> R.string.transcript_failure_memory
-    EngineFailure.STATE_REJECTED, EngineFailure.INFERENCE_FAILED, EngineFailure.ENGINE_DIED,
+    EngineFailure.STATE_REJECTED, EngineFailure.INFERENCE_FAILED, EngineFailure.NPU_FAILED, EngineFailure.ENGINE_DIED,
     EngineFailure.ATTRIBUTION_FAILED, EngineFailure.INTERNAL,
     -> R.string.transcript_failure_other
 }

@@ -29,6 +29,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /**
  * 화면을 켜지 않고 릴리스 앱에 일을 시킨다. scripts/android/measure_app.py 가 am instrument 로 부른다.
@@ -84,10 +85,13 @@ public final class Driver extends Instrumentation {
             case "add": return add();
             case "start": return startProcessing();
             case "cancel": return database("cancel", mine());
+            // 엔진에 넣는 소리가 이 컴퓨터에서 견줄 때 쓴 것과 같은지 확인할 값. 처리하는 동안만 있는 파일이다.
             case "speech": return sha256(new File(recording(), "speech16k.wav"));
             case "export": return export();
             case "remove": return remove();
             case "count": return database("count");
+            case "break": return breakNpuModel();
+            case "digest": return digest();
             default: throw new IllegalArgumentException(action);
         }
     }
@@ -112,6 +116,24 @@ public final class Driver extends Instrumentation {
         StringBuilder out = new StringBuilder();
         list(new File(app().getFilesDir(), "models"), "", out);
         return out.toString();
+    }
+
+    /** 설치된 모델의 파일들을 적은 차례로 이은 것의 해시. */
+    private String digest() throws Exception {
+        File models = new File(app().getFilesDir(), "models");
+        return sha256(Stream.of(argument("files").split(",")).map(name -> new File(models, name)).toArray(File[]::new));
+    }
+
+    /** NPU 로 하는 도중에 조각 하나를 없애, CPU 로 이어지는지 본다. 앱이 스스로 모델을 거두며, 다시 설치하면 이것만 채운다. */
+    private String breakNpuModel() throws IOException {
+        File[] versions = new File(app().getFilesDir(), "models/asr-npu-w8").listFiles(File::isDirectory);
+        for (File version : versions == null ? new File[0] : versions) {
+            File[] places = version.listFiles(File::isDirectory);
+            for (File place : places == null ? new File[0] : places) {
+                if (Files.deleteIfExists(new File(place, "part5_ctx_qnn.bin").toPath())) return "조각 하나를 없앴다";
+            }
+        }
+        throw new IOException("설치된 NPU 모델이 없다");
     }
 
     private static void list(File folder, String prefix, StringBuilder out) {
@@ -166,12 +188,14 @@ public final class Driver extends Instrumentation {
         return said;
     }
 
-    /** 엔진에 넣는 소리가 이 컴퓨터에서 견줄 때 쓴 것과 같은지 확인할 값. 처리하는 동안만 있는 파일이다. */
-    private static String sha256(File file) throws IOException, NoSuchAlgorithmException {
+    /** [files] 를 차례로 이은 것의 해시. */
+    private static String sha256(File... files) throws IOException, NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         byte[] block = new byte[1 << 20];
-        try (InputStream in = new FileInputStream(file)) {
-            for (int count; (count = in.read(block)) > 0; ) digest.update(block, 0, count);
+        for (File file : files) {
+            try (InputStream in = new FileInputStream(file)) {
+                for (int count; (count = in.read(block)) > 0; ) digest.update(block, 0, count);
+            }
         }
         return HexFormat.of().formatHex(digest.digest());
     }

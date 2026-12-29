@@ -73,6 +73,7 @@ class LocalInstallTest {
     fun `앱이 죽었다 떠도 같은 파일에서 이어 간다`() = runBlocking<Unit> {
         val uri = picked("a.gguf", bytes)
         app.jobs.scheduled[ModelId.ASR_Q8] = InstallRequest.LocalFile(ModelId.ASR_Q8, uri)
+        app.restart()
         app.await { it.activity is InstallActivity.Waiting }
         app.jobs.execute(app.jobs.scheduled.getValue(ModelId.ASR_Q8))
         app.awaitInstalled()

@@ -47,7 +47,7 @@ data class BenchmarkReport(
         JsonObject.serializer(),
         buildJsonObject {
             put("format", "malgyeol-benchmark")
-            put("version", 1)
+            put("version", 2)
             put("startedAt", Instant.ofEpochMilli(startedAtMillis).toString())
             put("app", appVersion)
             put("device", PRETTY.encodeToJsonElement(device))

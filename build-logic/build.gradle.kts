@@ -35,6 +35,10 @@ gradlePlugin {
             id = "malgyeol.hilt"
             implementationClass = "HiltConventionPlugin"
         }
+        register("npuLibraries") {
+            id = "malgyeol.npu.libraries"
+            implementationClass = "NpuLibrariesConventionPlugin"
+        }
         register("releaseSigning") {
             id = "malgyeol.release.signing"
             implementationClass = "ReleaseSigningConventionPlugin"

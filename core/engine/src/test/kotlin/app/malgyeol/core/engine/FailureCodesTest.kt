@@ -2,8 +2,10 @@ package app.malgyeol.core.engine
 
 import android.app.ApplicationExitInfo
 import app.malgyeol.core.engine.host.deviceOf
+import app.malgyeol.core.engine.host.placementOf
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.Placement
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import org.junit.Test
@@ -19,6 +21,7 @@ class FailureCodesTest {
         assertThat(asrFailure(asr.getValue("UNSUPPORTED_AUDIO"), Phase.RUNNING)).isEqualTo(EngineFailure.AUDIO_UNREADABLE)
         assertThat(asrFailure(asr.getValue("OUT_OF_MEMORY"), Phase.RUNNING)).isEqualTo(EngineFailure.OUT_OF_MEMORY)
         assertThat(asrFailure(asr.getValue("INFERENCE_FAILED"), Phase.RUNNING)).isEqualTo(EngineFailure.INFERENCE_FAILED)
+        assertThat(asr.getValue("ENCODER_FAILED")).isEqualTo(ASR_ENCODER_FAILED)
         assertThat(asrFailure(asr.getValue("UNSAFE_PRECISION"), Phase.OPENING_MODEL)).isEqualTo(EngineFailure.PRECISION_UNSAFE)
 
         val diar = codes("diar/include/malgyeol_diar.h", "MG_DIAR_")
@@ -50,6 +53,21 @@ class FailureCodesTest {
         assertThat(deviceOf(10, 0)).isEqualTo(ComputeDevice.CPU)
         assertThat(deviceOf(0, 10)).isEqualTo(ComputeDevice.GPU)
         assertThat(deviceOf(1, 10)).isEqualTo(ComputeDevice.MIXED)
+    }
+
+    @Test
+    fun `NPU 에서 돈 조각은 연산량을 세지 않고 NPU 라고 적으며, 돌린 것이 없으면 적지 않는다`() {
+        // decoder 는 CPU 라 CPU 연산이 늘 있다. 그것만 보고 CPU 라고 하지 않는다.
+        assertThat(placementOf(isOnNpu = true, cpuNodes = 10, acceleratorNodes = 0, acceleratorShare = 0.0))
+            .isEqualTo(Placement(ComputeDevice.NPU, acceleratorShare = null))
+        assertThat(placementOf(isOnNpu = true, cpuNodes = 0, acceleratorNodes = 0, acceleratorShare = 0.0).device).isNull()
+        assertThat(placementOf(isOnNpu = false, cpuNodes = 10, acceleratorNodes = 0, acceleratorShare = 0.0))
+            .isEqualTo(Placement(ComputeDevice.CPU, acceleratorShare = 0.0))
+    }
+
+    @Test
+    fun `encoder 의 실패는 NPU 의 실패다`() {
+        for (phase in Phase.entries) assertThat(asrFailure(20, phase)).isEqualTo(EngineFailure.NPU_FAILED)
     }
 
     private fun codes(header: String, prefix: String): Map<String, Int> =

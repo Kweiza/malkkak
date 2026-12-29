@@ -1,18 +1,11 @@
 package app.malgyeol.core.processing
 
-import android.content.Context
-import android.os.PowerManager
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.database.model.PauseReason
-import dagger.hilt.android.qualifiers.ApplicationContext
-import java.util.concurrent.Executor
 import javax.inject.Inject
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 지금 계산해도 되는지. */
@@ -28,28 +21,20 @@ interface ProcessingGate {
 }
 
 internal class DeviceGate @Inject constructor(
-    @param:ApplicationContext private val context: Context,
     recorder: Recorder,
+    heat: HeatMonitor,
     monitor: PowerMonitor,
 ) : ProcessingGate {
     override val blockedBy: Flow<PauseReason?> =
-        combine(recorder.state, thermalStatus(), monitor.power) { recording, heat, power ->
-            blockedBy(recording.isBusy, heat, power)
+        combine(recorder.state, heat.isHot, monitor.power) { recording, isHot, power ->
+            blockedBy(recording.isBusy, isHot, power)
         }.distinctUntilChanged()
-
-    private fun thermalStatus(): Flow<Int> = callbackFlow {
-        val power = context.getSystemService(PowerManager::class.java)
-        val listener = PowerManager.OnThermalStatusChangedListener { trySend(it) }
-        trySend(power.currentThermalStatus)
-        power.addThermalStatusListener(Executor(Runnable::run), listener)
-        awaitClose { power.removeThermalStatusListener(listener) }
-    }.conflate()
 }
 
 /** 녹음이 먼저다. 추론이 CPU 를 다 쓰면 녹음이 표본을 놓칠 수 있다. */
-internal fun blockedBy(isRecording: Boolean, thermalStatus: Int, power: Power): PauseReason? = when {
+internal fun blockedBy(isRecording: Boolean, isHot: Boolean, power: Power): PauseReason? = when {
     isRecording -> PauseReason.RECORDING
     power.isBelow(STOP_PERCENT) -> PauseReason.CHARGER
-    thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> PauseReason.HEAT
+    isHot -> PauseReason.HEAT
     else -> null
 }

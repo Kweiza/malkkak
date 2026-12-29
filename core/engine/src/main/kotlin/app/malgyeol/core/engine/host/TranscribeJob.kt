@@ -1,6 +1,7 @@
 package app.malgyeol.core.engine.host
 
 import app.malgyeol.core.engine.ASR_CANCELLED
+import app.malgyeol.core.engine.ASR_ENCODER_FAILED
 import app.malgyeol.core.engine.Phase
 import app.malgyeol.core.engine.asrFailure
 import app.malgyeol.core.engine.ipc.IEngineCallback
@@ -10,19 +11,20 @@ import app.malgyeol.core.engine.ipc.TranscribeCall
 import app.malgyeol.core.engine.ipc.WordChangeMessage
 import app.malgyeol.core.engine.jni.AsrNative
 import app.malgyeol.core.engine.jni.NativeEngineException
+import app.malgyeol.core.engine.jni.NpuNative
 import app.malgyeol.core.engine.jni.PieceSink
 import app.malgyeol.core.engine.readBytes
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.Placement
 import java.io.File
 
-internal class TranscribeJob(private val call: TranscribeCall, private val scratch: File) : EngineJob {
+/** @param libraries 앱의 네이티브 라이브러리가 풀려 있는 폴더. */
+internal class TranscribeJob(private val call: TranscribeCall, private val libraries: File) : EngineJob {
     private var phase = Phase.OPENING_MODEL
+    private val npuEncoder: String? = call.npuEncoderPath
 
     override fun run(callback: IEngineCallback): Outcome = try {
-        val backend = if (call.useGpu) AsrNative.BACKEND_VULKAN else AsrNative.BACKEND_CPU
-        val engine = AsrNative.open(call.modelPath, backend, threads)
-        try {
+        withEngine { engine ->
             phase = Phase.RUNNING
             val words = call.words?.use { AsrNative.newWordList(it.readBytes()) } ?: NO_WORDS
             try {
@@ -30,11 +32,33 @@ internal class TranscribeJob(private val call: TranscribeCall, private val scrat
             } finally {
                 if (words != NO_WORDS) AsrNative.freeWordList(words)
             }
-        } finally {
-            AsrNative.close(engine)
         }
     } catch (e: NativeEngineException) {
         if (e.code == ASR_CANCELLED) Outcome.Cancelled else Outcome.Failed(asrFailure(e.code, phase), "asr ${e.code}: ${e.message}")
+    }
+
+    private fun withEngine(use: (engine: Long) -> Outcome): Outcome {
+        val npu = npuEncoder?.let(::openNpu) ?: NO_NPU
+        try {
+            val engine = when {
+                npu != NO_NPU -> AsrNative.openWithEncoder(call.modelPath, NpuNative.encoder(npu), threads)
+                call.useGpu -> AsrNative.open(call.modelPath, AsrNative.BACKEND_VULKAN, threads)
+                else -> AsrNative.open(call.modelPath, AsrNative.BACKEND_CPU, threads)
+            }
+            try {
+                return use(engine)
+            } finally {
+                AsrNative.close(engine)
+            }
+        } finally {
+            if (npu != NO_NPU) NpuNative.close(npu)
+        }
+    }
+
+    private fun openNpu(model: String): Long = try {
+        NpuNative.open(libraries.path, model)
+    } catch (e: LinkageError) {
+        throw NativeEngineException(ASR_ENCODER_FAILED, "라이브러리를 올리지 못했다: ${e.message}")
     }
 
     private fun transcribe(engine: Long, words: Long, callback: IEngineCallback): Outcome {
@@ -43,17 +67,15 @@ internal class TranscribeJob(private val call: TranscribeCall, private val scrat
             it.precision = precision
             it.runtime = runtime
             it.settings = asrSettings(call.language, call.isCleanStyle, if (words != NO_WORDS) AsrNative.fingerprint(words) else null)
-            it.deviceName = deviceName
+            it.deviceName = if (npuEncoder != null) "$NPU_NAME + $deviceName" else deviceName
         }
         if (!callback.onStarted(started)) return Outcome.Cancelled
 
         val token = AsrNative.newToken()
         try {
-            val sink = ChunkCollector { pieces, nextSample, placement ->
-                if (!callback.onPieces(pieces, nextSample, placement.toMessage())) AsrNative.cancel(token)
-            }
+            val sink = ChunkCollector(callback, isOnNpu = npuEncoder != null, cancel = { AsrNative.cancel(token) })
             val style = if (call.isCleanStyle) AsrNative.STYLE_CLEAN else AsrNative.STYLE_VERBATIM
-            AsrNative.transcribe(engine, call.audioPath, call.language, style, call.startSample, scratch.path, words, token, sink)
+            AsrNative.transcribe(engine, call.audioPath, call.language, style, call.startSample, words, token, sink)
             return Outcome.Finished
         } finally {
             AsrNative.freeToken(token)
@@ -62,6 +84,10 @@ internal class TranscribeJob(private val call: TranscribeCall, private val scrat
 
     private companion object {
         const val NO_WORDS = 0L
+        const val NO_NPU = 0L
+
+        /** 실행기가 스스로 밝히지 않아 여기 적는다. QNN 은 Hexagon NPU 를 이렇게 부른다. */
+        const val NPU_NAME = "QNN HTP"
 
         /**
          * S24 Ultra 의 8코어에서 여섯이 가장 빨랐고, 느린 코어 둘이 화면과 녹음 몫으로 남는다(docs/ACCURACY_REPORT.md).
@@ -75,8 +101,12 @@ internal class TranscribeJob(private val call: TranscribeCall, private val scrat
 internal fun asrSettings(language: String, isCleanStyle: Boolean, wordsFingerprint: String?): String =
     "language=$language,style=${if (isCleanStyle) "clean" else "verbatim"}" + wordsFingerprint?.let { ",words=$it" }.orEmpty()
 
-/** 구간을 모아 두었다가 묶음이 끝나면 한 번에 넘긴다. */
-private class ChunkCollector(private val deliver: (Array<PieceMessage>, nextSample: Long, Placement) -> Unit) : PieceSink {
+/** 구간을 모아 두었다가 묶음이 끝나면 한 번에 넘긴다. 받는 쪽이 그만 받겠다고 하면 [cancel] 한다. */
+private class ChunkCollector(
+    private val callback: IEngineCallback,
+    private val isOnNpu: Boolean,
+    private val cancel: () -> Unit,
+) : PieceSink {
     private val pieces = mutableListOf<PieceMessage>()
 
     override fun onPiece(
@@ -111,9 +141,25 @@ private class ChunkCollector(private val deliver: (Array<PieceMessage>, nextSamp
     }
 
     override fun onChunkEnd(nextSample: Long, cpuNodes: Long, acceleratorNodes: Long, acceleratorShare: Double) {
-        deliver(pieces.toTypedArray(), nextSample, Placement(deviceOf(cpuNodes, acceleratorNodes), acceleratorShare))
+        val placement = placementOf(isOnNpu, cpuNodes, acceleratorNodes, acceleratorShare)
+        if (!callback.onPieces(pieces.toTypedArray(), nextSample, placement.toMessage())) cancel()
         pieces.clear()
     }
+
+    override fun onStep(decoded: Int, count: Int) {
+        if (!callback.onStep(decoded, count)) cancel()
+    }
+}
+
+/**
+ * 조각 하나를 계산한 자리.
+ *
+ * 노드의 수에는 엔진이 스스로 돌린 것만 있어, encoder 를 NPU 에 맡기면 decoder 의 것만 남는다. NPU 실행기는 연산 하나라도
+ * CPU 로 넘어가는 모델은 열지 않으므로(native/npu/src/npu.cpp), 조각이 나왔으면 그 encoder 는 NPU 에서 돈 것이다.
+ */
+internal fun placementOf(isOnNpu: Boolean, cpuNodes: Long, acceleratorNodes: Long, acceleratorShare: Double): Placement {
+    val device = deviceOf(cpuNodes, acceleratorNodes)?.let { if (isOnNpu) ComputeDevice.NPU else it }
+    return Placement(device, acceleratorShare.takeUnless { device == null || device == ComputeDevice.NPU })
 }
 
 /** 그래프 노드가 돈 장치마다의 수로 실제 장치를 정한다. */

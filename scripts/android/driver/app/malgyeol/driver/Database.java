@@ -141,13 +141,14 @@ public final class Database {
         db.execSQL("DETACH DATABASE copy");
     }
 
-    /** 사용자의 녹음과 딸린 행의 수만 센다. 덮어 깐 앞뒤로 견줄 때 쓰고, 제목과 글은 읽지 않는다. */
+    /** DB 의 판과, 사용자의 녹음과 딸린 행의 수만 센다. 덮어 깐 앞뒤로 견줄 때 쓰고, 제목과 글은 읽지 않는다. */
     private static void count(SQLiteDatabase db) {
         Map<String, String> tables = new LinkedHashMap<>();
         tables.put("recordings", "id NOT LIKE ?");
         tables.put("markers", "recording_id NOT LIKE ?");
         tables.put("processing_runs", "recording_id NOT LIKE ?");
         for (String table : results(db)) tables.put(table, "run_id IN (SELECT id FROM processing_runs WHERE recording_id NOT LIKE ?)");
+        System.out.println("DB 판 " + db.getVersion());
         tables.forEach((table, where) ->
             System.out.println(table + " " + one(db, "SELECT COUNT(*) FROM " + table + " WHERE " + where, Driver.MINE + "%")));
     }

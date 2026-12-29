@@ -123,6 +123,14 @@
     <string name="transcript_use_words">자주 쓰는 단어 쓰기</string>
     <string name="transcript_use_words_body">등록한 단어 %1$d개를 알아듣고 그대로 적어요.</string>
 
+    <string name="transcript_made_with">처리 정보</string>
+    <string name="transcript_made_with_transcription">전사</string>
+    <string name="transcript_made_with_diarization">화자 나누기</string>
+    <string name="transcript_made_with_device">실제로 돈 장치</string>
+    <string name="transcript_made_with_model">모델</string>
+    <string name="transcript_made_with_npu_model">NPU 모델</string>
+    <string name="transcript_made_with_runtime">실행 엔진</string>
+
     <string name="transcript_history">고친 기록</string>
     <string name="transcript_history_empty">고친 것이 없어요.</string>
     <string name="transcript_history_note">되돌려도 그 뒤에 또 고친 곳은 그대로 두어요. 원문은 언제나 남아 있어요.</string>

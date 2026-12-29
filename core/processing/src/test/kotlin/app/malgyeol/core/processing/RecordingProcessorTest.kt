@@ -89,6 +89,7 @@ class RecordingProcessorTest {
     private val log = CopyOnWriteArrayList<String>()
     private val speech = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("asr.gguf"), "asr", "r1", "q8_0", "aaa"))
     private val voices = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("diar.gguf"), "diar", "r1", "bf16", "bbb"))
+    private val npu = MutableStateFlow<VerifiedModel?>(null)
     private val gate = MutableStateFlow<PauseReason?>(null)
     private val saved by lazy { folder.settingsFile("s") }
     private val settings by lazy { ProcessingSettings(saved, usable = TRANSCRIPTION_DEVICES.toSet()) }
@@ -107,17 +108,21 @@ class RecordingProcessorTest {
     @After
     fun tearDown() = database.close()
 
+    private val models = object : VerifiedModels {
+        override fun observe(role: ModelRole): Flow<VerifiedModel?> = when (role) {
+            ModelRole.TRANSCRIPTION -> speech
+            ModelRole.NPU_ENCODER -> npu
+            ModelRole.DIARIZATION -> voices
+        }
+        override suspend fun find(role: ModelRole) = observe(role).first()
+        override fun reportUnusable(role: ModelRole, model: VerifiedModel) {
+            log += "못 엶 ${model.id}"
+        }
+    }
+
     /** 앱을 새로 켠 것과 같다. 상태는 DB 와 파일에만 있다. */
     private fun processor() = RecordingProcessor(
-        processing, dictionary,
-        object : VerifiedModels {
-            override fun observe(role: ModelRole): Flow<VerifiedModel?> = if (role == ModelRole.TRANSCRIPTION) speech else voices
-            override suspend fun find(role: ModelRole) = observe(role).first()
-            override fun reportUnusable(role: ModelRole, model: VerifiedModel) {
-                log += "못 엶 ${model.id}"
-            }
-        },
-        settings, transcriber, diarizer, FakeAttributor, maker, files,
+        processing, dictionary, models, Transcriber(transcriber, models, settings), diarizer, FakeAttributor, maker, files,
         LeftBehind(processing, files, maker, Dispatchers.IO),
         object : ProcessingGate {
             override val blockedBy: Flow<PauseReason?> = gate
@@ -141,11 +146,11 @@ class RecordingProcessorTest {
 
     private val diagnostics by lazy { EngineDiagnostics(folder.settingsFile("d")) }
 
-    /** 5초짜리 녹음을 만들어 줄을 세운다. 가짜 엔진은 1초를 한 조각으로 본다. */
-    private suspend fun enqueue(id: String, options: TranscriptOptions = TranscriptOptions()) {
+    /** 녹음을 만들어 줄을 세운다. 가짜 엔진은 1초를 한 조각으로 본다. */
+    private suspend fun enqueue(id: String, options: TranscriptOptions = TranscriptOptions(), seconds: Int = 5) {
         val format = PcmFormat(48_000)
         files.directory(id).mkdirs()
-        val bytes = ByteArray(5 * format.bytesPerSecond) { (it * 7).toByte() }
+        val bytes = ByteArray(seconds * format.bytesPerSecond) { (it * 7).toByte() }
         WavWriter.create(files.audio(id), format).run { append(bytes, bytes.size); finish() }
         recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
         processing.enqueue(id, options, now = 0)
@@ -242,6 +247,29 @@ class RecordingProcessorTest {
         withTimeout(20_000) { process.join() }
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
         assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1) // 잠깐 쉬는 것이라 모델을 내리지 않는다
+    }
+
+    @Test
+    fun `조각이 늦게 몰려 와도 푸는 사이마다 쉬고 진행률이 나아가며, 멈추면 저장한 자리로 돌아간다`() = runBlocking<Unit> {
+        enqueue("기준")
+        processor().drain()
+        enqueue("a")
+        transcriber.held = 4
+        transcriber.made = 0
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.HEAT) }
+        assertThat(transcriber.made).isEqualTo(2)
+        assertThat(processing.words("a")).isEmpty()
+
+        processing.cancel("a", now = 1)
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0f))
+        gate.value = null
+        transcriber.onChunk = {}
+        processing.resume("a", now = 2)
+        processor().drain()
+        assertThat(result("a")).isEqualTo(result("기준"))
     }
 
     @Test
@@ -579,9 +607,9 @@ class RecordingProcessorTest {
         assertThat(measured.modelSha256).isEqualTo("aaa")
         assertThat(measured.device).isEqualTo(ComputeDevice.CPU)
         assertThat(measured.openMillis).isEqualTo(10)
-        assertThat(measured.computeMillis).isEqualTo(50) // 조각 다섯. 저장한 시간은 세지 않는다.
+        assertThat(measured.computeMillis).isEqualTo(100) // 조각 다섯과 걸음 다섯. 저장하고 쉰 시간은 세지 않는다.
         assertThat(measured.audioMillis).isEqualTo(5_000)
-        assertThat(measured.realTimeFactor).isEqualTo(0.01)
+        assertThat(measured.realTimeFactor).isEqualTo(0.02)
         assertThat(measured.peakMemoryBytes).isEqualTo(5_000)
         assertThat(diagnostics.observe(RunStage.DIARIZE).first()!!.modelId).isEqualTo("diar")
 
@@ -637,21 +665,149 @@ class RecordingProcessorTest {
     }
 
     @Test
-    fun `고른 장치는 새로 시작하는 전사부터 쓰고, 하던 것은 하던 장치에서 마친다`() = runBlocking<Unit> {
+    fun `장치를 바꾸면 하던 전사도 저장한 자리부터 새 장치로 잇는다`() = runBlocking<Unit> {
         enqueue("a")
         transcriber.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험")
         processor().drain()
         settings.setTranscriptionDevice(ComputeDevice.GPU)
         processing.resume("a", now = 1)
         processor().drain()
-        assertThat(transcriber.devices).containsExactly(DEFAULT_TRANSCRIPTION_DEVICE, DEFAULT_TRANSCRIPTION_DEVICE)
-
-        enqueue("b")
-        processor().drain()
-        assertThat(transcriber.devices.last()).isEqualTo(ComputeDevice.GPU)
+        assertThat(transcriber.devices).containsExactly(ComputeDevice.CPU, ComputeDevice.GPU).inOrder()
+        assertThat(log.filter { it.startsWith("전사 열기") }).containsExactly("전사 열기 0", "전사 열기 16000").inOrder()
+        assertThat(transcripts.observe("a").first().lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
 
         // 골라 둔 장치를 이제 쓸 수 없으면 기본값으로 돌아간다.
-        assertThat(ProcessingSettings(saved, usable = setOf(ComputeDevice.CPU)).transcriptionDevice.first()).isEqualTo(ComputeDevice.CPU)
+        assertThat(ProcessingSettings(saved).transcriptionDevice.first()).isEqualTo(DEFAULT_TRANSCRIPTION_DEVICE)
+    }
+
+    // ---- NPU ----
+
+    private suspend fun transcription(id: String) = processing.observeRun(diarizeRun(id) - 1).first()!!
+
+    private suspend fun madeWith(id: String) = processing.observeMadeWith(id).first().first { it.stage == RunStage.TRANSCRIBE }
+
+    /** 구간을 이으면 빈틈도 겹침도 없다. 가짜 엔진의 말은 자리마다 달라, 글이 같으면 자리도 같다. */
+    private suspend fun assertWhole(id: String, seconds: Int) {
+        assertThat(status(id)).isEqualTo(ProcessingStatus.Done())
+        assertThat(transcripts.observe(id).first().lines.joinToString(" ") { it.text }).isEqualTo((0 until seconds).joinToString(" ") { "w$it" })
+        assertThat(madeWith(id).millisByDevice.values.sum()).isEqualTo(seconds * 1000L)
+    }
+
+    @Test
+    fun `NPU 가 도중에 실패하면 끝난 조각은 두고 그 자리부터 CPU 로 이으며, 실제로 돈 장치를 적는다`() = runBlocking<Unit> {
+        npu.value = NPU_MODEL
+        transcriber.npuFailsAt = 12
+        enqueue("a", seconds = 20)
+        processor().drain()
+        assertWhole("a", 20)
+        assertThat(log.filter { it.startsWith("전사 열기") }).containsExactly("전사 열기 0", "전사 열기 192000").inOrder()
+        assertThat(madeWith("a").millisByDevice).containsExactly(ComputeDevice.NPU, 12_000L, ComputeDevice.CPU, 8_000L)
+        assertThat(madeWith("a").npuModel!!.sha256).isEqualTo("ccc")
+        assertThat(transcription("a").usedDevice).isEqualTo(ComputeDevice.MIXED)
+        assertThat(transcription("a").acceleratorShare).isNull() // NPU 는 연산량을 알려 주지 않는다. 지어내지 않는다.
+        assertThat(transcription("a").npuFailures).isEqualTo(1)
+
+        val measured = diagnostics.observe(RunStage.TRANSCRIBE).first()!!
+        assertThat(measured.device).isEqualTo(ComputeDevice.MIXED)
+        assertThat(measured.audioMillisByDevice).containsExactly(ComputeDevice.NPU, 12_000L, ComputeDevice.CPU, 8_000L)
+        assertThat(measured.npuFailure).isEqualTo("NPU_FAILED: 시험")
+        assertThat(measured.npuModel!!.sha256).isEqualTo("ccc")
+        // 두 번 연 시간을 더하고, 실패하기까지의 시간은 계산한 시간에 든다(부를 때마다 10ms 가는 시계).
+        assertThat(measured.openMillis).isEqualTo(20)
+        assertThat(measured.computeMillis).isEqualTo(410)
+    }
+
+    @Test
+    fun `NPU 로 열지 못했으면 NPU 로 했다고 어디에도 적지 않는다`() = runBlocking<Unit> {
+        npu.value = NPU_MODEL
+        transcriber.npuFailsAt = 0
+        enqueue("a", seconds = 20)
+        processor().drain()
+        assertWhole("a", 20)
+        assertThat(madeWith("a").millisByDevice).containsExactly(ComputeDevice.CPU, 20_000L)
+        assertThat(madeWith("a").npuModel).isNull()
+        assertThat(transcription("a").usedDevice).isEqualTo(ComputeDevice.CPU)
+        assertThat(diagnostics.observe(RunStage.TRANSCRIBE).first()!!.device).isEqualTo(ComputeDevice.CPU)
+        assertThat(log).contains("못 엶 npu")
+    }
+
+    @Test
+    fun `NPU 가 이어서 두 번 실패한 녹음은 끝까지 CPU 로 하고, 다음 녹음은 다시 NPU 로 해 본다`() = runBlocking<Unit> {
+        npu.value = NPU_MODEL
+        transcriber.npuFailsAt = 0
+        enqueue("a", seconds = 40)
+        // 앞의 두 번은 CPU 로 이어 조금 하다가 앱이 죽는다.
+        for (chunk in listOf(5, 10, null)) {
+            transcriber.reset()
+            chunk?.let { transcriber.hangAfter = it }
+            val process = launch(Dispatchers.Default) { processor().drain() }
+            if (chunk != null) {
+                withTimeout(20_000) { transcriber.hung.await() }
+                process.cancelAndJoin()
+                processing.requeueLeftBehind(now = 1)
+            } else {
+                withTimeout(20_000) { process.join() }
+            }
+        }
+        assertThat(transcriber.devices).containsExactly(
+            ComputeDevice.NPU, ComputeDevice.CPU, ComputeDevice.NPU, ComputeDevice.CPU, ComputeDevice.CPU,
+        ).inOrder()
+        assertWhole("a", 40)
+
+        enqueue("b", seconds = 20)
+        processor().drain()
+        assertThat(transcriber.devices.takeLast(2)).containsExactly(ComputeDevice.NPU, ComputeDevice.CPU).inOrder()
+    }
+
+    @Test
+    fun `NPU 가 조각을 만들었으면 실패한 횟수를 다시 센다`() = runBlocking<Unit> {
+        npu.value = NPU_MODEL
+        enqueue("a", seconds = 60)
+        // 저마다 NPU 로 조금 하다 실패하고, CPU 로 잇다가 앱이 죽는다.
+        for ((failsAt, diesAt) in listOf(3 to 6, 9 to 12, 15 to 18)) {
+            transcriber.reset()
+            transcriber.npuFailsAt = failsAt
+            transcriber.hangAfter = diesAt
+            val process = launch(Dispatchers.Default) { processor().drain() }
+            withTimeout(20_000) { transcriber.hung.await() }
+            process.cancelAndJoin()
+            processing.requeueLeftBehind(now = 1)
+            assertThat(transcription("a").npuFailures).isEqualTo(1)
+        }
+        transcriber.reset()
+        transcriber.npuFailsAt = null
+        processor().drain()
+        assertThat(transcriber.devices.last()).isEqualTo(ComputeDevice.NPU)
+        assertWhole("a", 60)
+        assertThat(madeWith("a").millisByDevice).containsExactly(ComputeDevice.NPU, 51_000L, ComputeDevice.CPU, 9_000L)
+    }
+
+    @Test
+    fun `어느 조각에서 끊겨도 다른 장치로 이은 글이 한 번에 한 것과 같다`() = runBlocking<Unit> {
+        enqueue("기준", seconds = 40)
+        processor().drain()
+        val expected = result("기준")
+        for (first in listOf(null, NPU_MODEL)) for (chunk in listOf(0, 1, 7, 8, 9, 20)) {
+            val id = "$first-$chunk"
+            enqueue(id, seconds = 40)
+            npu.value = first
+            transcriber.hangAfter = chunk
+            val process = launch(Dispatchers.Default) { processor().drain() }
+            withTimeout(20_000) { transcriber.hung.await() }
+            // 녹음이 시작돼 엔진을 놓고, 그 사이에 NPU 모델을 설치하거나 지웠다.
+            gate.value = PauseReason.RECORDING
+            awaitStatus(id) { it is ProcessingStatus.Paused }
+            npu.value = if (first == null) NPU_MODEL else null
+            transcriber.reset()
+            gate.value = null
+            withTimeout(20_000) { process.join() }
+            val (before, after) = if (first == null) ComputeDevice.CPU to ComputeDevice.NPU else ComputeDevice.NPU to ComputeDevice.CPU
+            assertThat(transcriber.devices.takeLast(2)).containsExactly(before, after).inOrder()
+            assertThat(madeWith(id).millisByDevice.filterValues { it > 0 }).isEqualTo(
+                mapOf(before to chunk * 1000L, after to (40 - chunk) * 1000L).filterValues { it > 0 },
+            )
+            assertThat(result(id)).isEqualTo(expected)
+        }
     }
 
     @Test
@@ -768,7 +924,7 @@ class RecordingProcessorTest {
 
     // ---- 가짜 엔진. 1초를 한 조각으로 내고, 시킨 자리에서 멈추거나 실패한다 ----
 
-    private val CPU = Placement(ComputeDevice.CPU, 0.0)
+    private val NPU_MODEL = VerifiedModel(File("w8"), "npu", "r1", "w8", "ccc")
 
     private abstract inner class FakeEngine(private val name: String) {
         var hangAfter = Int.MAX_VALUE
@@ -779,6 +935,9 @@ class RecordingProcessorTest {
         var made = 0
         var settings = "설정"
 
+        /** 앞의 이만큼은 다 푼 뒤에 몰아서 넘긴다. 빠진 말을 다시 듣는 엔진이 그런다. */
+        var held = 0
+
         /** 엔진 프로세스가 떠 있다. */
         @Volatile var isOpen = false
             private set
@@ -788,11 +947,13 @@ class RecordingProcessorTest {
             hung = CompletableDeferred()
         }
 
-        protected fun <T> events(from: Long, total: Long, settings: String = this.settings, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
+        protected fun <T> events(from: Long, total: Long, settings: String = this.settings, onOpen: () -> Unit = {}, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
             log += "$name 열기 $from"
             isOpen = true
             try {
+                onOpen()
                 emit(EngineEvent.Started(EngineReport("q8_0", "가짜", settings, "CPU")))
+                val waiting = mutableListOf<EngineEvent.Chunk<T>>()
                 for (second in (from / 16_000).toInt() until (total / 16_000).toInt()) {
                     if (second == hangAfter) {
                         hung.complete(Unit)
@@ -800,7 +961,9 @@ class RecordingProcessorTest {
                     }
                     made++
                     onChunk(second)
-                    emit(chunk(second))
+                    waiting += chunk(second)
+                    if (second + 1 >= held) waiting.also { it.forEach { chunk -> emit(chunk) } }.clear()
+                    emit(EngineEvent.Step((second + 1) * 16_000L))
                     failOnceWith?.let { failOnceWith = null; throw it }
                 }
             } finally {
@@ -817,14 +980,23 @@ class RecordingProcessorTest {
         val words = mutableListOf<List<ListedWord>>()
         var rules = 1
 
+        /** NPU 는 이 조각을 만들지 못하고 실패한다. 0 이면 열지 못한다. */
+        var npuFailsAt: Int? = null
+
         override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
             devices += request.device
             words += request.words
             val settings = if (request.words.isEmpty()) settings else "$settings,words=$rules/${request.words}"
-            return events(request.startSample, request.audio.totalSamples, settings) { second ->
+            val isOnNpu = request.device == ComputeDevice.NPU
+            fun failAt(second: Int) {
+                if (isOnNpu && npuFailsAt?.let { second >= it } == true) throw EngineException(EngineFailure.NPU_FAILED, "시험")
+            }
+            val placement = Placement(request.device, if (isOnNpu) null else if (request.device == ComputeDevice.GPU) 1.0 else 0.0)
+            return events(request.startSample, request.audio.totalSamples, settings, onOpen = { if (npuFailsAt == 0) failAt(0) }) { second ->
+                failAt(second)
                 val end = (second + 1) * 16_000L
                 val word = RecognizedWord("w$second", second * 1_000L, second * 1_000L + 500)
-                EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end), CPU)
+                EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end), placement)
             }
         }
     }
@@ -844,7 +1016,7 @@ class RecordingProcessorTest {
                 EngineEvent.Chunk(
                     SpeakerActivity(second * 100L, 10_000, 8, FloatArray(800) { second + it / 800f }),
                     ResumePoint((second + 1) * 16_000L, byteArrayOf((second + 1).toByte())),
-                    CPU,
+                    Placement(ComputeDevice.CPU, 0.0),
                 )
             }
         }

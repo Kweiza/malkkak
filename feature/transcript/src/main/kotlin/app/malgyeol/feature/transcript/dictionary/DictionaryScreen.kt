@@ -64,7 +64,7 @@ private enum class DictionaryPage { LIST, PASTE, REVIEW }
 /** 단어장을 연 녹음. 이미 전사한 [lines] 에서도 찾아 바꿀 수 있다. */
 internal class OpenRecording(val lines: List<TranscriptLine>, val folderId: Long?, val onReplace: (List<TextChange>) -> Unit)
 
-/** 설정에서 여는 단어장. */
+/** 홈과 설정에서 여는 단어장. 연 녹음이 없다. */
 @Composable
 fun DictionaryRoute(onClose: () -> Unit) = DictionaryScreen(recording = null, onClose)
 

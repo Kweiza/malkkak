@@ -21,6 +21,7 @@ internal val ModelId.title: Int
     get() = when (this) {
         ModelId.ASR_F16 -> R.string.models_name_asr_f16
         ModelId.ASR_Q8 -> R.string.models_name_asr_q8
+        ModelId.NPU_ENCODER -> R.string.models_name_npu_encoder
         ModelId.DIARIZATION -> R.string.models_name_diarization
     }
 
@@ -29,6 +30,7 @@ internal val ModelId.title: Int
 internal val ModelTask.title: Int
     get() = when (this) {
         ModelTask.TRANSCRIPTION -> R.string.models_section_transcription
+        ModelTask.NPU_ENCODER -> R.string.models_section_npu_encoder
         ModelTask.DIARIZATION -> R.string.models_section_diarization
     }
 

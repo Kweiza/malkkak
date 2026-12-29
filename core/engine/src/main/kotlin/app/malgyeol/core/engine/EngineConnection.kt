@@ -51,14 +51,8 @@ internal class EngineConnection(private val context: Context, private val onDied
         return connected.await()
     }
 
-    /** 일을 마친 엔진을 놓는다. */
-    fun close() {
-        context.unbindService(connection)
-        events.shutdown()
-    }
-
     /**
-     * 하던 계산을 그 자리에서 버리고 엔진 프로세스를 끝낸다. 메모리가 돌아온 뒤에 돌아간다.
+     * 하던 계산이 있으면 그 자리에서 버리고 엔진 프로세스를 끝낸다. 메모리가 돌아온 뒤에 돌아간다.
      *
      * 멈추라고 부탁하면 돌던 그래프가 끝나야 멈추고, 긴 조각에서는 그것이 몇 초다. 어느 장치에서 돌든 프로세스를 끝내면
      * 시스템이 모두 거둬 간다. 저장은 본체가 하므로 잃는 것은 풀던 조각뿐이다.
@@ -72,7 +66,8 @@ internal class EngineConnection(private val context: Context, private val onDied
             isDead.complete(Unit)
         }
         // 묶인 채로 죽이면 시스템이 엔진을 다시 띄운다. 먼저 푼다.
-        close()
+        context.unbindService(connection)
+        events.shutdown()
         if (engine == null || isDead.isCompleted) return
         Process.killProcess(pid)
         withTimeoutOrNull(DEATH_TIMEOUT) { isDead.await() }

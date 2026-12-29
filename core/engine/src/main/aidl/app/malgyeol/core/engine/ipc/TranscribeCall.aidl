@@ -5,6 +5,8 @@ import android.os.SharedMemory;
 parcelable TranscribeCall {
     String modelPath;
     boolean useGpu;
+    /** NPU 에서 돌릴 encoder 가 든 폴더. NPU 를 쓰지 않으면 null. 있으면 useGpu 는 false 다. */
+    @nullable String npuEncoderPath;
     String audioPath;
     /** 언어 코드 또는 "auto". */
     String language;

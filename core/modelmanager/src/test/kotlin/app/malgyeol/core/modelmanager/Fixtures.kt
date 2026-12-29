@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager
 
+import app.malgyeol.core.modelmanager.catalog.FilePart
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelSpec
@@ -55,6 +56,12 @@ internal fun pinned(bytes: ByteArray, name: String = "model.gguf") = PinnedFile(
 
 internal fun spec(bytes: ByteArray, id: ModelId = ModelId.ASR_Q8, revision: String = "r1") =
     ModelSpec(id, "someone/model", revision, "Apache-2.0", "Q8_0", pinned(bytes))
+
+/** 같은 내용을 엔진이 읽는 세 파일로 나눠 두는 모델. 작은 파일이 앞에 있고, 나뉘는 자리는 블록의 경계와 어긋난다. */
+internal fun splitSpec(bytes: ByteArray, id: ModelId = ModelId.NPU_ENCODER) = ModelSpec(
+    id, repository = null, "r1", "Apache-2.0", "W8", pinned(bytes, "bundle.bin"),
+    parts = listOf(FilePart("part0_ctx.onnx", 961), FilePart("part0_ctx_qnn.bin", BLOCK * 5L), FilePart("part1_ctx.onnx", bytes.size - 961 - BLOCK * 5L)),
+)
 
 internal fun ByteArray.flipped(at: Int): ByteArray = copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
 

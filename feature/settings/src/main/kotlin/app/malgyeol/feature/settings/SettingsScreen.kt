@@ -164,7 +164,8 @@ private fun Transcription(
     var isPickingLanguage by rememberSaveable { mutableStateOf(false) }
     Panel {
         val installed = when (missing) {
-            null -> R.string.settings_models_ready
+            // NPU 에 올릴 모델은 없어도 된다. 모자란 것으로 치지 않는다.
+            null, ModelRole.NPU_ENCODER -> R.string.settings_models_ready
             ModelRole.TRANSCRIPTION -> R.string.settings_models_missing
             ModelRole.DIARIZATION -> R.string.settings_models_missing_speakers
         }
@@ -174,7 +175,7 @@ private fun Transcription(
             val body = when (missing) {
                 ModelRole.TRANSCRIPTION -> R.string.settings_auto_no_model
                 // 화자 나누기 모델만 없으면 글은 저절로 옮긴다. 없다는 말은 바로 위 줄에 있다.
-                ModelRole.DIARIZATION, null -> auto.body
+                ModelRole.DIARIZATION, ModelRole.NPU_ENCODER, null -> auto.body
             }
             TitleAndDescription(stringResource(R.string.settings_auto_title), stringResource(body))
             ChoiceRow(AutoTranscription.entries, auto, { stringResource(it.label) }, onAuto)

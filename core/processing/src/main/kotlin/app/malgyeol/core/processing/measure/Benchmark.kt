@@ -11,7 +11,6 @@ import app.malgyeol.core.inference.DiarizationRequest
 import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.SpeechAudio
-import app.malgyeol.core.inference.TranscriptionEngine
 import app.malgyeol.core.inference.TranscriptionRequest
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
@@ -21,6 +20,7 @@ import app.malgyeol.core.processing.ProcessingGate
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.R
 import app.malgyeol.core.processing.SpeechAudioMaker
+import app.malgyeol.core.processing.Transcriber
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -54,7 +54,7 @@ class Benchmark @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val models: VerifiedModels,
     private val settings: ProcessingSettings,
-    private val transcriptionEngine: TranscriptionEngine,
+    private val transcriber: Transcriber,
     private val diarizationEngine: DiarizationEngine,
     private val meter: EngineMeter,
     private val turn: EngineTurn,
@@ -92,9 +92,9 @@ class Benchmark @Inject constructor(
         val defaults = settings.defaults.first().toOptions()
         val text = StringBuilder()
         val transcription = follow(
-            transcriptionEngine.transcribe(
+            transcriber.transcribe(
                 TranscriptionRequest(
-                    speechModel, settings.transcriptionDevice.first(), speech,
+                    speechModel, speech,
                     // 앱에 든 소리는 한국어다. 다른 말로 풀면 정답과 견줄 수 없다.
                     if (audio is BenchmarkAudio.Sample) "ko" else defaults.language, defaults.style,
                 ),
@@ -144,9 +144,10 @@ class Benchmark @Inject constructor(
         var measurement: EngineMeasurement? = null
         onProgress(0f)
         meter.measure(events, model, startSample = 0) { measurement = it }.collect { event ->
-            if (event is EngineEvent.Chunk) {
-                onOutput(event.output)
-                onProgress((event.resume.nextSample.toFloat() / speech.totalSamples).coerceIn(0f, 1f))
+            when (event) {
+                is EngineEvent.Chunk -> onOutput(event.output)
+                is EngineEvent.Step -> onProgress((event.reachedSample.toFloat() / speech.totalSamples).coerceIn(0f, 1f))
+                else -> Unit
             }
         }
         return checkNotNull(measurement) { "엔진이 끝을 알리지 않았다" }

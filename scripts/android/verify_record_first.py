@@ -39,7 +39,8 @@ from statistics import median
 from typing import NamedTuple
 
 from verify_pipeline import (
-    PACKAGE, Checks, Choice, Device, Progress, compare_runs, dump, install_models, is_done, process_whole, start, write_recording,
+    PACKAGE, Checks, Choice, Device, Progress, compare_runs, dump, install_models, is_done, process_whole, start, start_over,
+    write_recording,
 )
 
 ENGINE = f"{PACKAGE}:engine"
@@ -246,12 +247,13 @@ def main() -> None:
         recording = folder / "recording48k.wav"
         print(f"== {write_recording(args.audio, recording):.0f}초 녹음", flush=True)
         install_models(device)
+        for permission in ("RECORD_AUDIO", "POST_NOTIFICATIONS"):  # 새로 깐 앱이면 권한을 묻는 창이 단추를 가린다
+            device.shell(f"pm grant {PACKAGE} android.permission.{permission}")
         if not args.no_compare:
             whole, _ = process_whole(device, recording, folder, KOREAN)
             print("  한 번에 처리했다", flush=True)
 
-        device.stop()
-        device.app("rm -rf files/recordings databases")
+        start_over(device)
         device.wake()
         device.open()
         buttons = find_buttons(device)

@@ -31,6 +31,9 @@ data class EngineStamp(
     @ColumnInfo(name = "device_name") val deviceName: String,
 )
 
+/** 확인을 마친 모델 하나. */
+data class ModelStamp(val id: String, val revision: String, val sha256: String)
+
 /**
  * 녹음 하나의 처리 단계 하나. 대기열의 원본이기도 하다.
  *
@@ -59,15 +62,18 @@ data class ProcessingRunEntity(
     val style: TranscriptStyle? = null,
     /** 전사에만 있다. 받아 적을 때 자주 쓰는 단어를 쓰기로 했다. 무엇을 썼는지는 [RunWordsEntity] 에 있다. */
     @ColumnInfo(name = "uses_words", defaultValue = "1") val usesWords: Boolean = true,
-    @ColumnInfo(name = "requested_device") val requestedDevice: ComputeDevice? = null,
     /** 모델을 열기 전에는 null. */
     @Embedded(prefix = "engine_") val engine: EngineStamp? = null,
+    /** NPU 로 연 적이 있으면 거기에 올린 모델. 그 뒤에 CPU 로 다시 열어도 남는다. */
+    @Embedded(prefix = "npu_model_") val npuModel: ModelStamp? = null,
+    /** NPU 가 이어서 실패한 횟수. NPU 가 만든 조각을 저장하면 0 으로 돌아간다. */
+    @ColumnInfo(name = "npu_failures", defaultValue = "0") val npuFailures: Int = 0,
     /**
      * 연산이 실제로 돈 장치. [processedSamples] 까지의 조각들이 알린 것을 합친 값이고 그것과 함께 바뀐다. 모르는 조각이 있으면 null.
-     * 요청한 장치를 여기에 옮겨 적지 않는다. 구간마다의 장치는 [TranscriptPieceEntity.device] 에 있다.
+     * 고른 장치를 여기에 옮겨 적지 않는다. 구간마다의 장치는 [TranscriptPieceEntity.device] 에 있다.
      */
     @ColumnInfo(name = "used_device") val usedDevice: ComputeDevice? = null,
-    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. 조각마다의 몫을 소리 길이로 무게를 두어 평균 냈다. */
+    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. 조각마다의 몫을 소리 길이로 무게를 두어 평균 냈다. NPU 가 끼었으면 몫을 몰라 null. */
     @ColumnInfo(name = "accelerator_share") val acceleratorShare: Double? = null,
     /** 저장을 마친 자리. 16kHz 표본 수이고, 이어서 할 때 여기서 시작한다. */
     @ColumnInfo(name = "processed_samples") val processedSamples: Long = 0,
@@ -148,7 +154,7 @@ data class TranscriptPieceEntity(
     @ColumnInfo(name = "is_failed") val isFailed: Boolean,
     /** 이 구간의 연산이 실제로 돈 장치. 구간마다 적지 않던 DB 5 까지의 앱이 만들었거나, 너무 짧아 계산할 것이 없었으면 null. */
     val device: ComputeDevice? = null,
-    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. [device] 를 모르면 null. */
+    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. [device] 를 모르거나 NPU 이면 null. */
     @ColumnInfo(name = "accelerator_share") val acceleratorShare: Double? = null,
 )
 

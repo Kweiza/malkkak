@@ -18,11 +18,14 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-/** 전사를 돌릴 장치의 기본값. 근거는 docs/ACCURACY_REPORT.md 의 「S24 Ultra 실측」. */
-val DEFAULT_TRANSCRIPTION_DEVICE = ComputeDevice.CPU
+/**
+ * 전사를 돌릴 장치의 기본값. 12분 녹음이 앱에서 CPU 로 9~11분, NPU 로 2분 남짓 걸렸다(docs/PERFORMANCE_REPORT.md 의 「NPU 로 전사」).
+ * NPU 에 올릴 모델이 없으면 [Transcriber] 가 CPU 로 한다.
+ */
+val DEFAULT_TRANSCRIPTION_DEVICE = ComputeDevice.NPU
 
 /** 엔진이 아는 전사 장치. 화자 분리 엔진은 CPU 만 쓴다. */
-val TRANSCRIPTION_DEVICES = listOf(ComputeDevice.CPU, ComputeDevice.GPU)
+val TRANSCRIPTION_DEVICES = listOf(ComputeDevice.CPU, ComputeDevice.GPU, ComputeDevice.NPU)
 
 /**
  * 그 가운데 지금 고를 수 있는 것.
@@ -30,7 +33,7 @@ val TRANSCRIPTION_DEVICES = listOf(ComputeDevice.CPU, ComputeDevice.GPU)
  * GPU 에서 쓸 모델이 없다. F16 은 메모리 때문에 이 폰에서 버티지 못했고, Q8_0 은 CPU 보다 느려 엔진이 막아 두었다.
  * GPU 에서 쓸 모델이 생기면 여기에 더한다.
  */
-val USABLE_TRANSCRIPTION_DEVICES = setOf(ComputeDevice.CPU)
+private val USABLE_TRANSCRIPTION_DEVICES = setOf(ComputeDevice.CPU, ComputeDevice.NPU)
 
 /** 고를 수 있는 말. 모델은 14개를 알지만 정확도를 잰 것은 한국어뿐이다. 이름이 그대로 저장된다. */
 enum class SpokenLanguage(val code: String?) {
@@ -61,7 +64,7 @@ private val Context.processingStore: DataStore<Preferences> by preferencesDataSt
 @Singleton
 class ProcessingSettings internal constructor(
     private val file: SettingsFile,
-    private val usable: Set<ComputeDevice> = USABLE_TRANSCRIPTION_DEVICES,
+    internal val usable: Set<ComputeDevice> = USABLE_TRANSCRIPTION_DEVICES,
 ) {
     @Inject constructor(@ApplicationContext context: Context, edits: Edits) : this(SettingsFile(context.processingStore, edits))
 
@@ -97,7 +100,8 @@ class ProcessingSettings internal constructor(
         TranscriptDefaults(choice(LANGUAGE, SpokenLanguage.KOREAN), choice(STYLE, TranscriptStyle.VERBATIM), this[SPEAKERS] ?: true)
 
     private companion object {
-        val DEVICE = stringPreferencesKey("transcription_device")
+        /** 앞서 쓰던 `transcription_device` 는 CPU 하나만 누를 수 있던 때의 것이라 고른 것으로 치지 않는다. */
+        val DEVICE = stringPreferencesKey("transcribe_on")
         val AUTO = stringPreferencesKey("auto_transcription")
         val LANGUAGE = stringPreferencesKey("language")
         val STYLE = stringPreferencesKey("style")

@@ -29,6 +29,7 @@ internal class InstalledVerifiedModels @Inject constructor(private val installed
 private val ModelRole.task: ModelTask
     get() = when (this) {
         ModelRole.TRANSCRIPTION -> ModelTask.TRANSCRIPTION
+        ModelRole.NPU_ENCODER -> ModelTask.NPU_ENCODER
         ModelRole.DIARIZATION -> ModelTask.DIARIZATION
     }
 
