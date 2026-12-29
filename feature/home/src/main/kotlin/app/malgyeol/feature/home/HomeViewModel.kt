@@ -13,6 +13,7 @@ import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.TranscriptRepository
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
@@ -24,14 +25,21 @@ import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private val Context.homeStore: DataStore<Preferences> by preferencesDataStore("home")
@@ -44,23 +52,26 @@ sealed interface HomeFilter {
 }
 
 data class HomeUiState(
-    /** 아직 읽지 못했으면 null. 「녹음이 없다」와 구별한다. */
+    /** 아직 읽지 못했으면 null. 「녹음이 없다」와 구별한다. 찾는 중이면 찾은 녹음만 들어 있다. */
     val recordings: List<Recording>? = null,
+    /** 찾는 중이 아니면 null. 글자를 막 고쳤으면 앞에 찾은 것이 새것이 나올 때까지 남아 있다. */
+    val findings: Findings? = null,
     val folders: List<Folder> = emptyList(),
     val filter: HomeFilter = HomeFilter.All,
     val sort: RecordingSort = RecordingSort.NEWEST,
-    val searchText: String = "",
     /** 전사를 청한 적이 있는 녹음만 들어 있다. */
     val processing: Map<String, ProcessingStatus> = emptyMap(),
+    /** 화자를 나눈 녹음만 들어 있다. */
+    val speakerCounts: Map<String, Int> = emptyMap(),
     val hasModel: Boolean = true,
 ) {
-    val isNarrowed: Boolean get() = filter != HomeFilter.All || searchText.isNotBlank()
+    val isNarrowed: Boolean get() = filter != HomeFilter.All || findings != null
 
     /** 처음 연 것처럼 아무것도 없다. 고르거나 줄 세울 것이 없으니 그런 단추도 보이지 않는다. */
     val isUntouched: Boolean get() = recordings?.isEmpty() == true && !isNarrowed && folders.isEmpty()
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
@@ -70,31 +81,48 @@ class HomeViewModel @Inject constructor(
     val recorder: Recorder,
     val importer: Importer,
     processing: ProcessingRepository,
+    transcripts: TranscriptRepository,
     models: VerifiedModels,
 ) : ViewModel() {
-    private val searchText = savedState.getStateFlow(KEY_SEARCH, "")
+    /** 입력칸은 이것을 바로 읽는다. 찾은 결과와 함께 돌아온 글을 넣으면 빨리 칠 때 글자가 빠진다. */
+    val searchText: StateFlow<String> = savedState.getStateFlow(KEY_SEARCH, "")
+
+    /** 찾은 줄을 모두 펼친 녹음. */
+    private val expanded = MutableStateFlow(emptySet<String>())
     private val favoritesOnly = savedState.getStateFlow(KEY_FAVORITES, false)
     private val folderId = savedState.getStateFlow<Long?>(KEY_FOLDER, null)
     private val sort: Flow<RecordingSort> = context.homeStore.data
         .map { if (it[OLDEST_FIRST] == true) RecordingSort.OLDEST else RecordingSort.NEWEST }
 
-    private val query = combine(searchText, folderId, favoritesOnly, sort, ::RecordingQuery)
+    private val query = combine(folderId, favoritesOnly, sort, ::RecordingQuery)
+
+    /** 글자를 칠 때마다 모든 글을 훑지 않게, 손이 잠깐 멈춘 뒤에 찾는다. */
+    private val findings: Flow<Findings?> = searchText
+        .debounce { if (it.isBlank()) 0 else TYPING_PAUSE_MILLIS }
+        .flatMapLatest { text ->
+            if (text.isBlank()) flowOf(null)
+            else expanded.flatMapLatest { transcripts.observeFound(text, it) }.map { Findings(text, it) }
+        }
 
     val state: StateFlow<HomeUiState> = combine(
         query,
-        query.flatMapLatest(repository::observe),
+        combine(query.flatMapLatest(repository::observe), findings) { all, findings ->
+            (if (findings == null) all else all.filter(findings::has)) to findings
+        },
         repository.observeFolders(),
-        processing.observeStatuses(),
+        combine(processing.observeStatuses(), transcripts.observeSpeakerCounts(), ::Pair),
         models.observe(ModelRole.TRANSCRIPTION),
-    ) { query, recordings, folders, statuses, model ->
-        HomeUiState(
-            recordings, folders, query.toFilter(), query.sort, query.titleContains, statuses, hasModel = model != null,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    ) { query, (recordings, findings), folders, (statuses, speakerCounts), model ->
+        HomeUiState(recordings, findings, folders, query.toFilter(), query.sort, statuses, speakerCounts, hasModel = model != null)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     fun search(text: String) {
         savedState[KEY_SEARCH] = text
+        expanded.value = emptySet()
     }
+
+    /** 이 녹음에서 찾은 줄을 모두 보인다. */
+    fun expand(recordingId: String) = expanded.update { it + recordingId }
 
     fun show(filter: HomeFilter) {
         savedState[KEY_FAVORITES] = filter == HomeFilter.Favorites
@@ -129,6 +157,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private companion object {
+        const val TYPING_PAUSE_MILLIS = 150L
         const val KEY_SEARCH = "search"
         const val KEY_FAVORITES = "favorites"
         const val KEY_FOLDER = "folder"

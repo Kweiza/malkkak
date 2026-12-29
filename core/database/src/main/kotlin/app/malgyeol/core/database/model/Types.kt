@@ -19,7 +19,12 @@ enum class GapKind {
 /** 하는 순서대로 적는다. */
 enum class RunStage { TRANSCRIBE, DIARIZE }
 
-enum class RunState { QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
+enum class RunState {
+    QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED,
+
+    /** 화자 나누기에만 있다. 모델이 없어 하지 않고 넘어갔다. 전사는 화자 없이 끝났고, 나중에 화자만 나눌 수 있다. */
+    SKIPPED,
+}
 
 /** 하던 일을 잠깐 멈춘 까닭. 까닭이 사라지면 저장한 자리부터 잇는다. */
 enum class PauseReason {

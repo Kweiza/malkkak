@@ -13,7 +13,7 @@
     <string name="settings_models_title">모델 관리</string>
     <string name="settings_models_ready">필요한 모델이 모두 설치되어 있어요.</string>
     <string name="settings_models_missing">전사 모델이 아직 없어요.</string>
-    <string name="settings_models_missing_speakers">화자 나누기 모델이 아직 없어요.</string>
+    <string name="settings_models_missing_speakers">화자 나누기 모델이 아직 없어요. 전사하면 글만 남아요.</string>
     <string name="settings_auto_title">녹음이 끝나면 저절로 전사</string>
     <string name="settings_auto_off">끔</string>
     <string name="settings_auto_charging">충전할 때</string>
@@ -23,7 +23,6 @@
     <string name="settings_auto_always_body">녹음이 끝나면 바로 시작해요. Galaxy S24 Ultra에서 12분 녹음에 10분 30초쯤 걸렸고 배터리를 6% 썼어요. 배터리가 20% 이하면 충전할 때까지 기다려요.</string>
     <string name="settings_auto_note">기기가 뜨거우면 식을 때까지, 배터리가 10% 이하면 충전할 때까지 쉬어요. 끝나거나 멈추면 알림으로 알려요. 알림에는 녹음 제목과 내용이 나오지 않아요.</string>
     <string name="settings_auto_no_model">전사 모델을 설치해야 저절로 전사할 수 있어요.</string>
-    <string name="settings_auto_no_speaker_model">화자 나누기 모델도 설치하거나 화자 나누기를 꺼야 저절로 전사할 수 있어요.</string>
     <string name="settings_language_title">말하는 언어</string>
     <string name="settings_language_korean">한국어</string>
     <string name="settings_language_english">영어</string>

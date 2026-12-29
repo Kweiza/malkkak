@@ -102,6 +102,23 @@ class MalgyeolRobot {
         ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
     }
 
+    /**
+     * [id] 모델을 설치한 것처럼 보이게 한다. 파일은 비어 있다시피 해서 엔진은 열지 못한다. 앱을 열기 전에 부른다.
+     *
+     * 앱은 증서와 파일의 크기, 고친 때가 맞으면 설치된 것으로 본다.
+     */
+    fun seedModel(id: String) {
+        val folder = "files/models/$id/seeded"
+        writeAppFile("$folder/model.gguf", "시험")
+        shell("run-as $packageName touch -d @$SEEDED_AT $folder/model.gguf")
+        val size = "시험".toByteArray().size
+        writeAppFile(
+            "$folder/receipt.json",
+            """{"id":"$id","revision":"시험","precision":"시험","name":"model.gguf","size":$size,"sha256":"시험",""" +
+                """"lastModified":${SEEDED_AT}000,"installedAt":${SEEDED_AT}000}""",
+        )
+    }
+
     fun readAppFile(path: String): String = shell("run-as $packageName cat $path")
 
     fun appFiles(path: String): String = shell("run-as $packageName find $path")
@@ -360,6 +377,7 @@ class MalgyeolRobot {
         /** `ModelSettings` 의 guide_seen = true 를 DataStore 가 저장하는 꼴(protobuf) 그대로 적은 것. */
         const val GUIDE_SEEN = "\n\u0010\n\nguide_seen\u0012\u0002\b\u0001"
 
+        const val SEEDED_AT = 1_700_000_000
         const val SQL_FILE = "files/statements.sql"
         const val SQL_DONE = "끝까지 실행함"
         const val FILLER = "/data/local/tmp/malgyeol_filler"

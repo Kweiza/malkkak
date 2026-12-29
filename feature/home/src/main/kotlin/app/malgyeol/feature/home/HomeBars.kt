@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -75,8 +76,10 @@ internal fun HomeBar(count: Int?, hasCount: Boolean, onSettings: () -> Unit, scr
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchBar(text: String, onChange: (String) -> Unit, onClose: () -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
     TopAppBar(
-        title = { BarSearchField(text, onChange, stringResource(R.string.home_search)) },
+        // 치는 대로 찾으므로 자판의 찾기 단추는 결과를 가리는 자판을 치우는 일만 한다.
+        title = { BarSearchField(text, onChange, stringResource(R.string.home_search), onSearch = { keyboard?.hide() }) },
         navigationIcon = { BackButton(onClose, stringResource(R.string.home_search_close)) },
         actions = {
             if (text.isNotEmpty()) {

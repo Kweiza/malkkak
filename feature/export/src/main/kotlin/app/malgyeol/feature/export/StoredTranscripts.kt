@@ -48,7 +48,7 @@ internal class StoredTranscripts @Inject constructor(
 
 /** 화자를 다 나누지 못했어도 글은 끝까지 있다. */
 internal val ProcessingStatus.hasWholeText: Boolean
-    get() = this == ProcessingStatus.Done || this is ProcessingStatus.Unfinished && stage == RunStage.DIARIZE
+    get() = this is ProcessingStatus.Done || this is ProcessingStatus.Unfinished && stage == RunStage.DIARIZE
 
 /** 사람이 지운 줄은 싣지 않는다. 원문에는 지운 줄이 없으므로 그대로 다 실린다. */
 internal fun Transcript.toExport(recording: Recording, zone: ZoneId, version: TextVersion) = ExportDocument(

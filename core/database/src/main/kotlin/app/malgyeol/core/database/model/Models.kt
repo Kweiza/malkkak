@@ -42,7 +42,6 @@ data class NewRecording(
 enum class RecordingSort { NEWEST, OLDEST }
 
 data class RecordingQuery(
-    val titleContains: String = "",
     val folderId: Long? = null,
     val favoritesOnly: Boolean = false,
     val sort: RecordingSort = RecordingSort.NEWEST,

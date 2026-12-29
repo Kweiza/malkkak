@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +67,8 @@ import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.database.model.lines
 import app.malgyeol.core.database.model.person
+import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.processing.speakerCountText
 import app.malgyeol.core.ui.ActionChip
 import app.malgyeol.core.ui.BackButton
 import app.malgyeol.core.ui.ChoiceRow
@@ -87,10 +90,11 @@ import app.malgyeol.core.ui.R as UiR
 /** 목록 위에 여는 화면. */
 private enum class Opened { NOTHING, EDITOR, HISTORY, DICTIONARY }
 
+/** @param found 있으면 이 줄을 보이고 재생 위치도 거기 둔다. */
 @Composable
-fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onExport: () -> Unit, onOpenModels: () -> Unit) {
+fun TranscriptRoute(recordingId: String, found: FoundPlace?, onClose: () -> Unit, onExport: () -> Unit, onOpenModels: () -> Unit) {
     val viewModel = hiltViewModel<TranscriptViewModel, TranscriptViewModel.Factory>(key = recordingId) {
-        it.create(recordingId)
+        it.create(recordingId, found)
     }
     val detail by viewModel.detail.collectAsStateWithLifecycle()
     val page by viewModel.page.collectAsStateWithLifecycle()
@@ -150,22 +154,31 @@ private fun ReadingScreen(
     val isRecorderBusy by viewModel.isRecorderBusy.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val hasModel by viewModel.hasModel.collectAsStateWithLifecycle()
+    val hasSpeakerModel by viewModel.hasSpeakerModel.collectAsStateWithLifecycle()
+    val wantsSpeakers by viewModel.wantsSpeakers.collectAsStateWithLifecycle()
     val defaultStyle by viewModel.defaultStyle.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val matches by viewModel.matches.collectAsStateWithLifecycle()
+    val arrival by viewModel.arrival.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     var isRestarting by rememberSaveable { mutableStateOf(false) }
+    val isSeparatingAsked by viewModel.isSeparatingAsked.collectAsStateWithLifecycle()
+    var startingWithoutSpeakers by rememberSaveable { mutableStateOf<TranscriptStyle?>(null) }
     var isSplitExplained by rememberSaveable { mutableStateOf(false) }
     var isSpeakersOpen by rememberSaveable { mutableStateOf(false) }
     var deletingMemo by rememberSaveable { mutableStateOf<Long?>(null) }
     var sheetLine by rememberSaveable { mutableStateOf<Long?>(null) }
     var pickingFor by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var chosenMatch by rememberSaveable(query) { mutableIntStateOf(0) }
+    var movedTo by rememberSaveable(query) { mutableStateOf<Int?>(null) }
+    // 찾아 들어온 자리에서 이어 찾는다.
+    val chosenMatch = movedTo ?: maxOf(matches.indexOf(arrival), 0)
 
     val rows = remember(page, selection?.speakerId) {
         val only = selection?.speakerId
         page?.rows.orEmpty().let { rows -> if (only == null) rows else rows.filter { it.line.speaker.person?.id == only } }
     }
+    // 글이 다 있어도 화자를 나누는 동안에는 고치지 못한다. 다 나누면 지워질 것을 새로 적게 된다.
+    val isWorking = status.let { it is ProcessingStatus.Unfinished && !it.waitsForUser }
     val position = viewModel.player.position.collectAsStateWithLifecycle()
     // 자주 바뀌는 위치를 여기서 읽지 않는다. 들리는 낱말이 바뀔 때만, 그 줄만 다시 그린다.
     val playing = remember(rows, selection == null) {
@@ -183,6 +196,14 @@ private fun ReadingScreen(
             follower.resume()
             viewModel.player.playFrom(millis)
         }
+    }
+    val start = { style: TranscriptStyle -> if (wantsSpeakers && hasSpeakerModel == false) startingWithoutSpeakers = style else viewModel.transcribe(style) }
+    LaunchedEffect(arrival) {
+        val match = arrival?.takeIf { !viewModel.hasArrived } ?: return@LaunchedEffect
+        val row = rows.getOrNull(match.row) ?: return@LaunchedEffect
+        viewModel.hasArrived = true
+        viewModel.player.startAt(row.startOf(match.start))
+        follower.jumpTo(match.row)
     }
     LaunchedEffect(matches, chosenMatch) {
         val match = matches.getOrNull(chosenMatch) ?: return@LaunchedEffect
@@ -204,8 +225,8 @@ private fun ReadingScreen(
                     finding != null -> SearchBar(
                         finding, matches.size, chosenMatch,
                         onQuery = { viewModel.query.value = it },
-                        onMove = { if (matches.isNotEmpty()) chosenMatch = (chosenMatch + it).mod(matches.size) },
-                        onClose = { viewModel.query.value = null },
+                        onMove = { if (matches.isNotEmpty()) movedTo = (chosenMatch + it).mod(matches.size) },
+                        onClose = viewModel::closeSearch,
                     )
                     else -> TopAppBar(
                         title = {
@@ -216,7 +237,7 @@ private fun ReadingScreen(
                         navigationIcon = { BackButton(onClose) },
                         actions = {
                             if (rows.isNotEmpty()) {
-                                IconButton({ viewModel.query.value = "" }) {
+                                IconButton(viewModel::openSearch) {
                                     Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.transcript_search))
                                 }
                             }
@@ -254,8 +275,12 @@ private fun ReadingScreen(
                         now.copy(lineIds = if (line.id in now.lineIds) now.lineIds - line.id else now.lineIds + line.id)
                 },
             )
-            val marks = LineMarks(playing, remember(matches) { matches.groupBy { it.row } }, matches.getOrNull(chosenMatch))
-            val canEdit = page?.isEditable == true
+            val shownMatches = if (query == null) listOfNotNull(arrival) else matches
+            val marks = LineMarks(
+                playing, remember(shownMatches) { shownMatches.groupBy { it.row } },
+                chosenMatch = if (query == null) arrival else matches.getOrNull(chosenMatch),
+            )
+            val canEdit = page?.isEditable == true && !isWorking
             LazyColumn(
                 Modifier.fillMaxSize().onPlaced { follower.viewport = it },
                 state = list,
@@ -276,17 +301,19 @@ private fun ReadingScreen(
                             ProcessingPanel(
                                 status = known,
                                 hasModel = hasModel ?: return@Column,
+                                hasSpeakerModel = hasSpeakerModel ?: return@Column,
                                 defaultStyle = defaultStyle,
-                                onStart = viewModel::transcribe,
+                                onStart = start,
                                 onStop = viewModel::stopProcessing,
                                 onResume = viewModel::resumeProcessing,
+                                onSeparateSpeakers = viewModel::separateSpeakers,
                                 onOpenModels = onOpenModels,
                             )
-                            if (known == ProcessingStatus.Done && page.rows.isEmpty()) {
+                            if (known is ProcessingStatus.Done && page.rows.isEmpty()) {
                                 Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(PanelPadding)) }
                             }
                             if (page.rows.isNotEmpty()) {
-                                TranscriptTools(page, edits, viewModel::show, onSpeakers = { isSpeakersOpen = true }, onOpen)
+                                TranscriptTools(page, edits, canEdit, viewModel::show, onSpeakers = { isSpeakersOpen = true }, onOpen)
                                 Legend(page)
                             }
                         }
@@ -302,7 +329,7 @@ private fun ReadingScreen(
                     )
                 }
                 val known = status
-                if (page != null && known != null && selection == null && (known == ProcessingStatus.Done || known.waitsForUser)) {
+                if (page != null && known != null && known != ProcessingStatus.None && selection == null && !isWorking) {
                     item(key = "restart") {
                         TextButton({ isRestarting = true }, Modifier.fillMaxWidth().padding(top = 4.dp)) {
                             Text(stringResource(R.string.transcript_restart))
@@ -319,7 +346,16 @@ private fun ReadingScreen(
         }
     }
 
-    if (isRestarting) RestartDialog(defaultStyle, onRestart = viewModel::transcribe, onDismiss = { isRestarting = false })
+    if (isRestarting) RestartDialog(defaultStyle, onRestart = start, onDismiss = { isRestarting = false })
+    startingWithoutSpeakers?.let { style ->
+        NoSpeakerModelDialog(onStart = { viewModel.transcribe(style) }, onOpenModels, onDismiss = { startingWithoutSpeakers = null })
+    }
+    if (isSeparatingAsked) {
+        DestructiveDialog(
+            stringResource(R.string.transcript_separate_title), stringResource(R.string.transcript_separate_body),
+            stringResource(R.string.transcript_separate_action), onConfirm = viewModel::separateSpeakersAnyway, onDismiss = { viewModel.isSeparatingAsked.value = false },
+        )
+    }
     shown?.markers?.find { it.id == deletingMemo }?.let { memo ->
         DestructiveDialog(
             stringResource(R.string.transcript_memo_delete_title), stringResource(R.string.transcript_memo_delete_body, memo.text.orEmpty()),
@@ -349,7 +385,7 @@ private fun ReadingScreen(
         )
     }
     val line = page.line(sheetLine) ?: return
-    LineSheet(line, canEdit = page.isEditable && line.isEditable, onDismiss = { sheetLine = null }, onChoose = { task ->
+    LineSheet(line, canEdit = page.isEditable && line.isEditable && !isWorking, onDismiss = { sheetLine = null }, onChoose = { task ->
         when (task) {
             LineTask.EDIT -> onOpen(Opened.EDITOR, line.id)
             LineTask.HISTORY -> onOpen(Opened.HISTORY, line.id)
@@ -377,14 +413,15 @@ private fun TranscriptLine.toClip() = ClipEntry(
 private fun TranscriptTools(
     page: TranscriptPage,
     edits: List<TranscriptEdit>,
+    canEdit: Boolean,
     onShow: (TranscriptVersion) -> Unit,
     onSpeakers: () -> Unit,
     onOpen: (Opened, Long?) -> Unit,
 ) {
-    if (page.isEditable) {
+    if (canEdit) {
         FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (page.transcript.speakers.isNotEmpty()) {
-                ActionChip(stringResource(R.string.transcript_speaker_count, page.transcript.speakers.size), onSpeakers)
+                ActionChip(speakerCountText(page.transcript.speakers.size, LocalResources.current), onSpeakers)
             }
             ActionChip(stringResource(R.string.dictionary), { onOpen(Opened.DICTIONARY, null) })
             if (edits.isNotEmpty()) ActionChip(stringResource(R.string.transcript_history), { onOpen(Opened.HISTORY, null) })

@@ -169,7 +169,7 @@ class RecordingProcessorTest {
         assertThat(log).containsExactly(
             "전사 열기 0", "전사 닫기", "분리 열기 0", "분리 닫기",
         ).inOrder()
-        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
         val transcript = transcripts.observe("a").first()
         assertThat(transcript.lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
         assertThat(transcript.speakers).hasSize(2)
@@ -197,7 +197,7 @@ class RecordingProcessorTest {
             engine.reset()
             processing.requeueLeftBehind(now = 1)
             processor().drain()
-            assertThat(status(id)).isEqualTo(ProcessingStatus.Done)
+            assertThat(status(id)).isEqualTo(ProcessingStatus.Done())
             assertThat(log.filter { "열기" in it }.drop(if (stage == RunStage.TRANSCRIBE) 1 else 2).first())
                 .endsWith(" ${chunk * 16_000L}")
             assertThat(result(id)).isEqualTo(expected)
@@ -220,7 +220,7 @@ class RecordingProcessorTest {
         processing.resume("a", now = 2)
         processor().drain()
         assertThat(log[2]).isEqualTo("전사 열기 32000")
-        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
     }
 
     @Test
@@ -234,7 +234,7 @@ class RecordingProcessorTest {
         assertThat(transcriber.made).isEqualTo(2) // 쉬는 동안 다음 조각을 만들지 않았다
         gate.value = null
         withTimeout(20_000) { process.join() }
-        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
         assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1)
     }
 
@@ -267,11 +267,89 @@ class RecordingProcessorTest {
         enqueue("a", TranscriptOptions(hasSpeakers = false))
         processor().drain()
         assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
-        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
         val transcript = transcripts.observe("a").first()
         assertThat(transcript.lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
         assertThat(transcript.lines.map { it.speaker }.distinct()).containsExactly(LineSpeaker.Unknown)
         assertThat(transcript.speakers).isEmpty()
+    }
+
+    @Test
+    fun `화자 모델이 없으면 글은 남기고 끝내며, 모델이 생기면 화자만 나눈다`() = runBlocking<Unit> {
+        enqueue("기준")
+        processor().drain()
+        val expected = transcripts.observe("기준").first().lines.map { it.text to (it.speaker as LineSpeaker.Known).speaker.number }
+
+        val installed = voices.value
+        voices.value = null
+        enqueue("a")
+        log.clear()
+        val settled = CopyOnWriteArrayList<Settled>()
+        processor().drain { _, how -> settled += how }
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
+        assertThat(settled).containsExactly(Settled.DONE_WITHOUT_SPEAKERS)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done(isMissingSpeakers = true))
+        val plain = transcripts.observe("a").first()
+        assertThat(plain.lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
+        assertThat(plain.lines.map { it.speaker }.distinct()).containsExactly(LineSpeaker.Unknown)
+        assertThat(files.speech("a").exists()).isFalse()
+
+        // 전사는 다시 하지 않는다.
+        voices.value = installed
+        processing.requeueDiarization("a", now = 1)
+        processor().drain { _, how -> settled += how }
+        assertThat(log.drop(2)).containsExactly("분리 열기 0", "분리 닫기").inOrder()
+        assertThat(settled.last()).isEqualTo(Settled.DONE)
+        val lines = transcripts.observe("a").first().lines
+        assertThat(lines.map { it.text to (it.speaker as LineSpeaker.Known).speaker.number }).isEqualTo(expected)
+    }
+
+    @Test
+    fun `화자를 나누는 도중에 모델이 없어져도 글은 남고, 다시 나누면 저장한 자리부터 간다`() = runBlocking<Unit> {
+        enqueue("a")
+        diarizer.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험")
+        processor().drain()
+        val installed = voices.value
+        voices.value = null
+        processing.resume("a", now = 1)
+        processor().drain()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done(isMissingSpeakers = true))
+        voices.value = installed
+        log.clear()
+        processing.requeueDiarization("a", now = 2)
+        processor().drain()
+        assertThat(log).containsExactly("분리 열기 16000", "분리 닫기").inOrder()
+        assertThat(processing.activity(diarizeRun("a")).toList()).hasSize(5)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+    }
+
+    @Test
+    fun `화자만 나누다 멈추면 글만 있는 상태로 돌아가고, 다시 나누면 저장한 자리부터 간다`() = runBlocking<Unit> {
+        val installed = voices.value
+        voices.value = null
+        enqueue("a")
+        processor().drain()
+        val plain = transcripts.observe("a").first()
+        voices.value = installed
+        log.clear()
+        processing.requeueDiarization("a", now = 1)
+        diarizer.hangAfter = 2
+        val settled = CopyOnWriteArrayList<Settled>()
+        val process = launch(Dispatchers.Default) { processor().drain { _, how -> settled += how } }
+        withTimeout(20_000) { diarizer.hung.await() }
+        processing.cancel("a", now = 2)
+        withTimeout(20_000) { process.join() }
+        assertThat(log).containsExactly("분리 열기 0", "분리 닫기").inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done(isMissingSpeakers = true))
+        assertThat(transcripts.observe("a").first()).isEqualTo(plain)
+        assertThat(settled).isEmpty() // 스스로 멈춘 것은 알리지 않는다.
+
+        diarizer.reset()
+        processing.requeueDiarization("a", now = 3)
+        processor().drain()
+        assertThat(log[2]).isEqualTo("분리 열기 32000")
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+        assertThat(transcripts.observe("a").first().speakers).hasSize(2)
     }
 
     @Test
@@ -297,7 +375,7 @@ class RecordingProcessorTest {
         transcriber.onChunk = {}
         processing.resume("b", now = 1)
         processor().drain()
-        assertThat(status("b")).isEqualTo(ProcessingStatus.Done)
+        assertThat(status("b")).isEqualTo(ProcessingStatus.Done())
         assertThat(diagnostics.observe(RunStage.TRANSCRIBE).first()).isEqualTo(measured)
     }
 
@@ -309,7 +387,7 @@ class RecordingProcessorTest {
         processor().drain()
         assertThat(status("a")).isEqualTo(ProcessingStatus.Failed(RunStage.TRANSCRIBE, 0.2f, EngineFailure.OUT_OF_MEMORY))
         assertThat(processing.observeRun(1).first()!!.errorDetail).isEqualTo("종료 까닭 3")
-        assertThat(status("b")).isEqualTo(ProcessingStatus.Done)
+        assertThat(status("b")).isEqualTo(ProcessingStatus.Done())
         // 이미 받아 적은 앞부분은 남는다.
         assertThat(transcripts.observe("a").first().lines.map { it.text }).containsExactly("w0")
         assertThat(log.filter { "못 엶" in it }).isEmpty()
@@ -370,7 +448,7 @@ class RecordingProcessorTest {
             processing.resume(id, now = 1)
             processor().drain()
             assertThat(log.filter { "열기" in it }).containsExactly("분리 열기 16000", "분리 열기 0").inOrder()
-            assertThat(status(id)).isEqualTo(ProcessingStatus.Done)
+            assertThat(status(id)).isEqualTo(ProcessingStatus.Done())
             assertThat(processing.activity(diarizeRun(id)).toList().map { it.firstFrame }).containsExactly(0L, 100L, 200L, 300L, 400L).inOrder()
         }
     }

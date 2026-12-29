@@ -10,6 +10,7 @@ import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.RunState
+import app.malgyeol.core.inference.Attribution
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.DiarizationEngine
 import app.malgyeol.core.inference.DiarizationRequest
@@ -47,7 +48,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 녹음 하나를 어떻게 끝냈나. */
-enum class Settled { DONE, FAILED, WAITS_FOR_CHARGER }
+enum class Settled {
+    DONE,
+
+    /** 글로 옮겼지만 화자 나누기 모델이 없어 화자는 나누지 못했다. */
+    DONE_WITHOUT_SPEAKERS,
+    FAILED,
+    WAITS_FOR_CHARGER,
+}
 
 /**
  * 엔진을 쓸 차례. 처리와 벤치마크가 함께 쥔다. 앞서 멈춘 것이 모델을 다 내리기 전에 다음 것이 시작하지 않게 한다.
@@ -86,7 +94,12 @@ class RecordingProcessor @Inject constructor(
             val run = repository.next() ?: break
             process(run)
             val settled = when (val status = repository.observeStatus(run.recordingId).first()) {
-                ProcessingStatus.Done -> Settled.DONE
+                is ProcessingStatus.Done -> when {
+                    !status.isMissingSpeakers -> Settled.DONE
+                    // 모델이 있는데 나누지 않았으면 사용자가 그만둔 것이다. 알릴 일이 아니다.
+                    models.find(ModelRole.DIARIZATION) == null -> Settled.DONE_WITHOUT_SPEAKERS
+                    else -> null
+                }
                 is ProcessingStatus.Failed -> Settled.FAILED
                 is ProcessingStatus.Paused -> Settled.WAITS_FOR_CHARGER.takeIf { status.reason == PauseReason.CHARGER }
                 else -> null
@@ -98,7 +111,7 @@ class RecordingProcessor @Inject constructor(
     private suspend fun process(run: ProcessingRunEntity) = coroutineScope {
         val work = launch { attempt(run) }
         val watcher = launch {
-            repository.observeRun(run.id).first { it == null || it.state == RunState.CANCELLED }
+            repository.observeRun(run.id).first { it == null || it.state == RunState.CANCELLED || it.state == RunState.SKIPPED }
             work.cancel()
         }
         work.join()
@@ -129,7 +142,12 @@ class RecordingProcessor @Inject constructor(
             RunStage.TRANSCRIBE -> ModelRole.TRANSCRIPTION
             RunStage.DIARIZE -> ModelRole.DIARIZATION
         }
-        val model = models.find(role) ?: throw EngineException(EngineFailure.MODEL_MISSING, role.name)
+        val model = models.find(role)
+        if (model == null) {
+            // 다 받아 적은 글을 실패로 끝내지 않는다. 화자는 모델을 설치한 뒤에 따로 나눌 수 있다.
+            if (run.stage == RunStage.DIARIZE) return skipSpeakers(run)
+            throw EngineException(EngineFailure.MODEL_MISSING, role.name)
+        }
         val audio = withContext(io) {
             val context = currentCoroutineContext()
             maker.make(files.audio(run.recordingId), files.speech(run.recordingId), checkActive = context::ensureActive)
@@ -178,20 +196,22 @@ class RecordingProcessor @Inject constructor(
                     repository.savePieces(run.id, it.output, it.resume.nextSample, now())
                 }
                 if (repository.hasDiarization(run.recordingId)) repository.finishTranscription(run.id, placement, now())
-                else assignSpeakers(run, placement, emptyFlow())
+                else repository.finishDiarization(run, placement, attribute(run), now())
             }
             RunStage.DIARIZE -> {
                 val placement = follow(run, model, from, diarization.diarize(DiarizationRequest(model, audio, from))) {
                     repository.saveActivity(run.id, it.output, it.resume, now())
                 }
-                assignSpeakers(run, placement, repository.activity(run.id))
+                repository.finishDiarization(run, placement, attribute(run, repository.activity(run.id)), now())
             }
         }
     }
 
-    /** 단어마다 화자를 붙이고 녹음을 끝맺는다. [activity] 가 비었으면 모두 「모름」이 된다. */
-    private suspend fun assignSpeakers(run: ProcessingRunEntity, placement: Placement, activity: Flow<SpeakerActivity>) =
-        repository.finishDiarization(run, placement, attributor.attribute(repository.words(run.recordingId), activity), now())
+    private suspend fun skipSpeakers(run: ProcessingRunEntity) = repository.skipDiarization(run, attribute(run), now())
+
+    /** 단어마다 화자를 붙인다. [activity] 가 비었으면 모두 「모름」이 된다. */
+    private suspend fun attribute(run: ProcessingRunEntity, activity: Flow<SpeakerActivity> = emptyFlow()): Attribution =
+        attributor.attribute(repository.words(run.recordingId), activity)
 
     /** 엔진이 내는 것을 차례로 저장한다. 저장하고 쉬는 동안에는 엔진도 기다린다. */
     private suspend fun <T> follow(

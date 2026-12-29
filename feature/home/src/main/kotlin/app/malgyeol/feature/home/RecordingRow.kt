@@ -16,20 +16,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.malgyeol.core.common.text.TextPlace
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingState
+import app.malgyeol.core.processing.speakerCountText
 import app.malgyeol.core.processing.title
 import app.malgyeol.core.ui.FolderChoice
 import app.malgyeol.core.ui.PanelPadding
@@ -62,29 +64,37 @@ internal fun rowStatus(
         is ProcessingStatus.Paused ->
             RowStatus(processing.title(), if (processing.reason == PauseReason.INTERRUPTED) StatusTone.FAILED else StatusTone.QUIET)
         is ProcessingStatus.Unfinished -> RowStatus(processing.title())
-        ProcessingStatus.Done -> RowStatus(R.string.home_status_done, StatusTone.DONE)
+        is ProcessingStatus.Done -> RowStatus(R.string.home_status_done, StatusTone.DONE)
     }
 }
 
 /** 올림하지 않는다. 다 되기 전에 100 이라고 하지 않으려는 것이다. */
 private val ProcessingStatus.Unfinished.percent: Int get() = (progress * 100).toInt()
 
-/** @param madeAt 언제 녹음했나. 어느 묶음에 들었느냐에 따라 시각이거나 날짜다. */
+/**
+ * @param titlePlaces 제목에서 찾은 말의 자리.
+ * @param madeAt 언제 녹음했나. 어느 묶음에 들었느냐에 따라 시각이거나 날짜다.
+ * @param speakerCount 화자를 나누지 않았으면 null.
+ * @param hasDivider 찾은 줄이 아래에 이어지면 긋지 않는다.
+ */
 @Composable
 internal fun RecordingRow(
     recording: Recording,
+    titlePlaces: List<TextPlace>,
     madeAt: String,
+    speakerCount: Int?,
     status: RowStatus,
     isActive: Boolean,
     folders: List<FolderChoice>,
     isFirst: Boolean,
     isLast: Boolean,
+    hasDivider: Boolean,
     onOpen: () -> Unit,
     onExport: () -> Unit,
     editor: RecordingEditor,
     modifier: Modifier = Modifier,
 ) {
-    PanelSlice(isFirst, isLast, modifier) {
+    PanelSlice(isFirst, isLast, modifier, hasDivider = hasDivider) {
         Row(
             Modifier
                 .clickable(onClick = onOpen)
@@ -93,13 +103,8 @@ internal fun RecordingRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    recording.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Summary(recording, madeAt, status)
+                MarkedText(recording.title, titlePlaces, MaterialTheme.typography.titleMedium)
+                Summary(recording, madeAt, speakerCount, status)
                 if (status.percent != null) ProgressLine(status.percent / 100f, Modifier.padding(top = 8.dp, bottom = 2.dp, end = 8.dp))
             }
             if (!isActive) {
@@ -124,13 +129,14 @@ private const val NO_BREAK = '\u00A0'
 private const val DOT = " ·$NO_BREAK"
 private fun String.unbroken() = replace(' ', NO_BREAK)
 
-/** 「오전 7:41 · 3분 12초 · 전사 실패」. 녹음 중이면 길이는 아직 없고, 전사가 다 된 것은 글 대신 작은 그림으로 알린다. */
+/** 「오전 7:41 · 3분 12초 · 화자 4명 · 전사 실패」. 녹음 중이면 길이는 아직 없고, 전사가 다 된 것은 글 대신 작은 그림으로 알린다. */
 @Composable
-private fun Summary(recording: Recording, madeAt: String, status: RowStatus) {
+private fun Summary(recording: Recording, madeAt: String, speakerCount: Int?, status: RowStatus) {
     val colors = MaterialTheme.colorScheme
     val facts = listOfNotNull(
         madeAt.unbroken(),
         durationText(recording.durationMillis).unbroken().takeIf { recording.state == RecordingState.SAVED },
+        speakerCount?.let { speakerCountText(it, LocalResources.current).unbroken() },
         stringResource(R.string.home_status_recovered).takeIf { recording.isRecovered },
     )
     val label = stringResource(status.label)

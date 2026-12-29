@@ -89,7 +89,7 @@ class StoredTranscriptsTest {
 
     @Test
     fun `글이 끝까지 있을 때만 내보낸다`() {
-        val whole = listOf(ProcessingStatus.Done, ProcessingStatus.Running(RunStage.DIARIZE, 0.2f), ProcessingStatus.Cancelled(RunStage.DIARIZE, 0f))
+        val whole = listOf(ProcessingStatus.Done(), ProcessingStatus.Done(isMissingSpeakers = true), ProcessingStatus.Running(RunStage.DIARIZE, 0.2f), ProcessingStatus.Cancelled(RunStage.DIARIZE, 0f))
         val partial = listOf(ProcessingStatus.None, ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.9f), ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0.9f))
         assertThat(whole.all { it.hasWholeText }).isTrue()
         assertThat(partial.none { it.hasWholeText }).isTrue()

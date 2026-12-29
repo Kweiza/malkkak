@@ -110,11 +110,54 @@ class MigrationTest {
         }
     }
 
+    /** 버전 1 과 같은 녹음에, 고쳐 쓴 글과 나눈 줄과 사람이 만든 화자를 더했다. */
+    private val version2 = version1.take(8) + listOf(
+        "INSERT INTO transcript_pieces VALUES (1, 2, 32000, 48000, '', 1)",
+        "INSERT INTO speakers VALUES (1, 2, 0, '박준성', NULL), (2, 2, 3, NULL, NULL), (4, 2, NULL, NULL, NULL)",
+        "INSERT INTO word_speakers VALUES (1, 0, 1, 0.9, 0, 0, NULL), (1, 1, 2, 0.4, 1, 1, 1), (1, 2, 1, 0.9, 0, 0, NULL)",
+        "INSERT INTO utterances ($UTTERANCE_2) VALUES (1, 1, 0, 2, NULL, 0, 900, 1, NULL, 0, NULL, NULL), (2, 1, NULL, NULL, 1, 1000, 2000, NULL, '적어 넣음', 0, NULL, NULL), (3, 1, NULL, NULL, 2, 2000, 3000, NULL, NULL, 0, NULL, NULL)",
+        "INSERT INTO utterances ($UTTERANCE_2) VALUES (4, 1, 0, 1, NULL, 0, 700, 1, NULL, 0, NULL, 1), (5, 1, 2, 2, NULL, 800, 900, 1, '삼', 1, 4, 1)",
+        "INSERT INTO edits VALUES (1, 1, 'TEXT', 6, NULL), (2, 1, 'SPLIT', 7, NULL)",
+        "INSERT INTO utterance_edits VALUES (1, 1, 2, NULL, 0, NULL, '적어 넣음', 0, NULL), (2, 2, 1, NULL, 0, NULL, NULL, 0, NULL)",
+        "INSERT INTO dictionary_terms VALUES (1, 'Figma', NULL)",
+        "INSERT INTO dictionary_aliases VALUES (1, '피그마')",
+    )
+
+    @Test
+    fun `버전 2 의 발화마다 원문이 채워지고 나머지는 그대로다`() = runTest {
+        val file = File(folder.root, "old.db")
+        val before = mutableMapOf<String, List<List<String?>>>()
+        suspend fun SQLiteConnection.all(): Map<String, List<List<String?>>> = rows("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .map { it[0]!! }.filterNot { it.startsWith("sqlite_") || it.startsWith("room_") || it == "android_metadata" }
+            .associateWith { table -> rows("SELECT ${if (table == "utterances") UTTERANCE_2 else "*"} FROM $table") }
+        create(file, version = 2) { connection ->
+            for (it in version2) connection.execSQL(it)
+            before += connection.all()
+        }
+
+        val database = open(file)
+        val transcripts = TranscriptRepository(database)
+        val shown = transcripts.observe("a").first()
+        assertThat(shown.lines.map { it.text }).containsExactly("하나 둘", "삼", "적어 넣음", "").inOrder()
+        assertThat(shown.lines.map { it.originalText }).containsExactly("하나 둘", "셋", "시각 모름", "").inOrder()
+        assertThat(shown.lines.map { it.speaker.person?.number }).containsExactly(1, 3, null, null).inOrder()
+        assertThat(transcripts.observe("a", TranscriptVersion.ORIGINAL).first().lines.map { it.text })
+            .containsExactly("하나 둘 셋", "시각 모름", "").inOrder()
+        assertThat(transcripts.observeFound("나둘").first().getValue("a").lines.single().id).isEqualTo(4)
+        assertThat(transcripts.observeFound("시각").first()).isEmpty()
+        assertThat(transcripts.observeSpeakerCounts().first()).containsExactly("a", 3)
+        database.close()
+
+        sql(file) { connection ->
+            assertThat(connection.all()).isEqualTo(before)
+            assertThat(connection.rows("PRAGMA foreign_key_check")).isEmpty()
+        }
+    }
+
     @Test
     fun `올라온 DB 와 새로 만든 DB 의 표가 같다`() = runTest {
-        val old = File(folder.root, "old.db")
-        create(old, version = 1) {}
-        val shapes = listOf(old, File(folder.root, "new.db")).map { file ->
+        val olds = listOf(1, 2).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
+        val shapes = (olds + File(folder.root, "new.db")).map { file ->
             open(file).run { transcripts().pieces("a"); close() }
             sql(file) { connection ->
                 val tables = connection.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map { it[0] }
@@ -128,6 +171,12 @@ class MigrationTest {
                 }
             }
         }
-        assertThat(shapes[0]).isEqualTo(shapes[1])
+        for (upgraded in shapes.dropLast(1)) assertThat(upgraded).isEqualTo(shapes.last())
+    }
+
+    private companion object {
+        /** 버전 2 의 utterances 가 가진 열. */
+        const val UTTERANCE_2 = "id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id, " +
+            "edited_text, edited_speaker_set, edited_speaker_id, split_from"
     }
 }

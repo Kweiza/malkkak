@@ -1,14 +1,17 @@
 package app.malgyeol.core.database
 
 import app.malgyeol.core.database.dao.EditHistory
+import app.malgyeol.core.database.dao.FoundInDatabase
+import app.malgyeol.core.database.dao.SpeakerInRecording
 import app.malgyeol.core.database.dao.TranscriptSnapshot
 import app.malgyeol.core.database.dao.WordRow
 import app.malgyeol.core.database.entity.Correction
-import app.malgyeol.core.database.entity.SpeakerEntity
 import app.malgyeol.core.database.entity.UtteranceEditEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
 import app.malgyeol.core.database.model.EditChange
 import app.malgyeol.core.database.model.EditKind
+import app.malgyeol.core.database.model.FoundLine
+import app.malgyeol.core.database.model.FoundLines
 import app.malgyeol.core.database.model.LinePlace
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.LineWord
@@ -18,6 +21,7 @@ import app.malgyeol.core.database.model.Transcript
 import app.malgyeol.core.database.model.TranscriptEdit
 import app.malgyeol.core.database.model.TranscriptLine
 import app.malgyeol.core.database.model.TranscriptVersion
+import app.malgyeol.core.database.model.person
 import app.malgyeol.core.inference.SpeechAudio
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,8 +29,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+
+/** 찾은 줄이 많아도 녹음마다 이만큼만 먼저 보인다. */
+const val FIRST_FOUND_LINES = 3
 
 /** 전사 결과를 읽는 창구. 고치는 것은 [TranscriptEditor] 가 한다. */
 @Singleton
@@ -43,6 +51,24 @@ class TranscriptRepository @Inject constructor(private val database: MalgyeolDat
     fun observeEdits(recordingId: String): Flow<List<TranscriptEdit>> =
         observe(EDIT_TABLES) { database.edits().history(recordingId).toEdits() }
 
+    /**
+     * 모든 녹음의 지금 보이는 글에서 [query] 가 나오는 줄. 찾은 녹음만 들어 있다.
+     *
+     * 띄어쓰기를 가리지 않고 말 가운데도 찾는다(`findText` 와 같다). 색인을 두지 않고 훑는다. 한 시간 녹음 200개에서
+     * 넉넉히 빠르고, 글을 고칠 때마다 맞춰 둘 것도 없다. 잰 값은 ARCHITECTURE.md 의 「찾기」에 있다.
+     *
+     * @param expanded 찾은 줄을 [FIRST_FOUND_LINES] 개만이 아니라 모두 볼 녹음.
+     */
+    fun observeFound(query: String, expanded: Set<String> = emptySet()): Flow<Map<String, FoundLines>> {
+        val wanted = query.filterNot(Char::isWhitespace).lowercaseAscii()
+        if (wanted.isEmpty()) return flowOf(emptyMap())
+        return observe(RESULT_TABLES) { database.transcripts().found(wanted, FIRST_FOUND_LINES, expanded).toFoundLines() }
+    }
+
+    /** 녹음마다 화자가 몇인지. [Transcript.speakers] 의 수와 같다. 화자를 나누지 않은 녹음은 없다. */
+    fun observeSpeakerCounts(): Flow<Map<String, Int>> =
+        observe(SPEAKER_TABLES) { database.transcripts().allSpeakers().toCounts() }
+
     private fun <T> observe(tables: Array<String>, read: suspend () -> T): Flow<T> =
         database.invalidationTracker.createFlow(*tables)
             .conflate()
@@ -52,34 +78,9 @@ class TranscriptRepository @Inject constructor(private val database: MalgyeolDat
 
     private companion object {
         val RESULT_TABLES = arrayOf("transcript_pieces", "words", "word_speakers", "speakers", "utterances")
+        val SPEAKER_TABLES = arrayOf("speakers", "utterances")
         val EDIT_TABLES = arrayOf("edits", "speakers", "utterances")
     }
-}
-
-/** 한 녹음의 화자. [rows] 는 id 순서다. */
-private class People(rows: List<SpeakerEntity>, private val followsMerges: Boolean) {
-    private val rowById = rows.associateBy { it.id }
-    private val speakerById = rows.mapIndexed { i, row -> row.id to Speaker(row.id, number = i + 1, row.label.name) }.toMap()
-
-    /** 합쳤으면 합친 뒤의 사람. */
-    operator fun get(id: Long?): Speaker? {
-        var row = rowById[id] ?: return null
-        while (followsMerges) row = rowById[row.label.mergedInto] ?: break
-        return speakerById[row.id]
-    }
-
-    /** 합치기를 따라가지 않은 그 사람. */
-    fun exactly(id: Long?): Speaker? = speakerById[id]
-
-    /** 모델이 찾은 화자는 언제나, 사람이 만든 화자는 누구든 그 화자일 때만 보인다. 만들었다 되돌린 화자를 숨긴다. */
-    fun shown(used: Set<Long>): List<Speaker> = rowById.values
-        .filter { if (followsMerges) it.label.mergedInto == null && (it.slot != null || it.id in used) else it.slot != null }
-        .mapNotNull { speakerById[it.id] }
-
-    fun merged(): Map<Long, List<Speaker>> =
-        if (!followsMerges) emptyMap()
-        else rowById.values.filter { it.label.mergedInto != null }
-            .groupBy({ checkNotNull(get(it.id)).id }, { speakerById.getValue(it.id) })
 }
 
 internal fun TranscriptSnapshot.toTranscript(version: TranscriptVersion): Transcript {
@@ -93,8 +94,7 @@ internal fun TranscriptSnapshot.toTranscript(version: TranscriptVersion): Transc
         utterances.filter { it.splitFrom == null }
     }
     val lines = rows.map { line(it, if (isCorrected) it.correction else Correction(), people) }
-    val used = lines.mapNotNullTo(HashSet()) { it.speaker.let { by -> (by as? LineSpeaker.Known)?.speaker?.id } }
-    return Transcript(lines, people.shown(used), people.merged())
+    return Transcript(lines, people.shown(lines.mapNotNull { it.speaker.person?.id }), people.merged())
 }
 
 /** 화자를 나누기 전에는 받아 적은 구간 그대로 보여 준다. */
@@ -117,27 +117,24 @@ private fun TranscriptSnapshot.unattributedLines(): List<TranscriptLine> {
 private fun TranscriptSnapshot.line(row: UtteranceEntity, correction: Correction, people: People): TranscriptLine {
     val untimed = row.piece?.let(pieces::get)
     val said = if (row.firstWord != null && row.lastWord != null) words.subList(row.firstWord, row.lastWord + 1) else emptyList()
-    val original = untimed?.text?.trim() ?: said.joinToString(" ") { it.text }
-    val speaker = people[if (correction.isSpeakerSet) correction.speakerId else row.speakerId]
+    val speaker = people.whoSaid(
+        if (correction.isSpeakerSet) correction.speakerId else row.speakerId,
+        isGuess = !correction.isSpeakerSet && said.all { it.isUncertain == true },
+    )
     return TranscriptLine(
         id = row.id,
         startMillis = row.startMillis,
         endMillis = row.endMillis,
-        speaker = when {
-            speaker == null -> LineSpeaker.Unknown
-            correction.isSpeakerSet -> LineSpeaker.Known(speaker)
-            said.all { it.isUncertain == true } -> LineSpeaker.Likely(speaker)
-            else -> LineSpeaker.Known(speaker)
-        },
-        text = correction.text ?: original,
+        speaker = speaker,
+        text = correction.text ?: row.originalText,
         words = said.map { word ->
             val both = listOfNotNull(people[word.otherSpeakerId], people[word.speakerId])
             // 두 사람을 한 사람으로 합쳤으면 더는 함께 말한 것이 아니다.
             val isOnePerson = both.size == 2 && both[0] == both[1]
-            word.toLineWord(correction.isSpeakerSet, isOnePerson, both.firstOrNull { it != speaker })
+            word.toLineWord(correction.isSpeakerSet, isOnePerson, both.firstOrNull { it != speaker.person })
         },
         isFailed = untimed?.isFailed == true && correction.text == null,
-        originalText = original,
+        originalText = row.originalText,
         isSpeakerEdited = correction.isSpeakerSet,
     )
 }
@@ -152,12 +149,37 @@ private fun WordRow.toLineWord(isSpeakerSettled: Boolean, isOnePerson: Boolean, 
     )
 }
 
+private fun FoundInDatabase.toFoundLines(): Map<String, FoundLines> {
+    val people = speakers.groupBy({ it.recordingId }, { it.speaker }).mapValues { People(it.value, followsMerges = true) }
+    return lines.groupBy { it.recordingId }.mapValues { (recordingId, rows) ->
+        FoundLines(
+            total = rows.first().total,
+            lines = rows.map { row ->
+                val speaker = when {
+                    !row.isAttributed -> LineSpeaker.Pending
+                    else -> people[recordingId]?.whoSaid(row.speakerId, row.isGuess) ?: LineSpeaker.Unknown
+                }
+                FoundLine(row.lineId, row.startMillis, speaker, row.text)
+            },
+        )
+    }
+}
+
+private fun List<SpeakerInRecording>.toCounts(): Map<String, Int> = groupBy { it.recordingId }
+    .mapValues { (_, rows) ->
+        People(rows.map { it.speaker }, followsMerges = true).shown(rows.filter { it.isUsed }.map { it.speaker.id }).size
+    }
+    .filterValues { it > 0 }
+
+/** SQLite 의 `lower` 와 같다. 거기서 바꾸지 않는 글자를 여기서 바꾸면 똑같이 적힌 글도 못 찾는다. */
+private fun String.lowercaseAscii() = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
+
 internal fun EditHistory.toEdits(): List<TranscriptEdit> {
     val people = People(speakers, followsMerges = false)
     val said = utteranceEdits.groupBy { it.editId }
     val labels = speakerEdits.groupBy { it.editId }
     fun place(edit: UtteranceEditEntity) = LinePlace(edit.utteranceId, utterances.getValue(edit.utteranceId).startMillis)
-    fun text(edit: UtteranceEditEntity) = originals.getValue(edit.utteranceId).let { original ->
+    fun text(edit: UtteranceEditEntity) = utterances.getValue(edit.utteranceId).originalText.let { original ->
         TextChange(place(edit), edit.previous.text ?: original, edit.new.text ?: original)
     }
     return edits.mapNotNull { edit ->

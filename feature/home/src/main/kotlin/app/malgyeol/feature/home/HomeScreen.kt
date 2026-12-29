@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -26,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +35,7 @@ import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.ui.DockSpace
 import app.malgyeol.core.ui.FolderChoice
+import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.ScrolledUnder
 import app.malgyeol.core.ui.SectionTitle
@@ -41,21 +44,27 @@ import app.malgyeol.core.ui.timeText
 import app.malgyeol.core.ui.toLocalDateTime
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.filterIsInstance
 
 /** 어느 파일을 풀 수 있는지는 기기가 정하므로 종류를 더 좁히지 않는다. OGG 를 application 으로 알려 주는 앱도 있다. */
 private val IMPORTABLE_TYPES = arrayOf("audio/*", "video/*", "application/ogg")
 
-/** @param onRecord 녹음 화면을 연다. 이미 녹음 중이면 그 녹음이 보인다. */
+/**
+ * @param onRecord 녹음 화면을 연다. 이미 녹음 중이면 그 녹음이 보인다.
+ * @param onOpenFound 녹음을 열고, 찾은 말이 있는 줄로 바로 간다.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeRoute(
     onRecord: (folderId: Long?) -> Unit,
     onOpen: (recordingId: String) -> Unit,
+    onOpenFound: (recordingId: String, lineId: Long, query: String) -> Unit,
     onExport: (recordingId: String) -> Unit,
     onSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val searchText by viewModel.searchText.collectAsStateWithLifecycle()
     val recorderState by viewModel.recorder.state.collectAsStateWithLifecycle()
     val imports by viewModel.importer.queue.items.collectAsStateWithLifecycle()
     var isSearching by rememberSaveable { mutableStateOf(false) }
@@ -79,6 +88,21 @@ fun HomeRoute(
         if (hasStarted) list.animateScrollToItem(0)
     }
 
+    // 찾는 말이 바뀌면 맨 위의 결과부터 본다. 결과를 열어 봤다 돌아왔을 때는 보던 자리를 지킨다.
+    val foundQuery = state.findings?.query
+    var shownQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(foundQuery) {
+        val isNew = foundQuery != shownQuery
+        shownQuery = foundQuery
+        if (isNew) list.scrollToItem(0)
+    }
+
+    // 결과를 훑기 시작하면 자판을 치운다. 화면의 절반을 가린다.
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(list, keyboard) {
+        list.interactionSource.interactions.filterIsInstance<DragInteraction.Start>().collect { keyboard?.hide() }
+    }
+
     // 찾는 동안에는 결과를 가리지 않게 비키되, 녹음 중이라는 것은 늘 보인다.
     val hasDock = !isSearching || recorderState.isBusy
 
@@ -88,7 +112,7 @@ fun HomeRoute(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             ScrolledUnder(isUnderBar) {
-                if (isSearching) SearchBar(state.searchText, viewModel::search, closeSearch)
+                if (isSearching) SearchBar(searchText, viewModel::search, closeSearch)
                 else HomeBar(state.recordings?.size, hasCount = !state.isUntouched, onSettings, scroll)
             }
         },
@@ -108,8 +132,9 @@ fun HomeRoute(
     ) { insets ->
         val today = LocalDate.now()
         val recordings = state.recordings
-        val sections = remember(recordings, today) {
+        val sections = remember(recordings, state.findings, today) {
             recordings.orEmpty().inSections(today) { it.createdAt.toLocalDateTime().toLocalDate() }
+                .map { (section, items) -> section to items.toRows(state.findings) }
         }
         val folders = remember(state.folders) { state.folders.map { FolderChoice(it.id, it.name) } }
         // 아래쪽 여백은 목록 안에 둔다. 글이 막대와 시스템 단추 밑으로 끝까지 지나간다.
@@ -130,30 +155,47 @@ fun HomeRoute(
                 item(key = "imports") { ImportPanel(imports, viewModel.importer.queue, onOpen) }
             }
             if (recordings?.isEmpty() == true) {
-                item(key = "empty") { EmptyList(state.isNarrowed, onImport = pickFiles) }
+                item(key = "empty") { EmptyList(state.filter, isSearching = state.findings != null, onImport = pickFiles) }
             }
-            for ((section, items) in sections) {
+            for ((section, rows) in sections) {
                 item(key = section.toString()) {
                     SectionTitle(section.text(), Modifier.animateItem().padding(horizontal = ScreenPadding))
                 }
-                itemsIndexed(items, key = { _, item -> item.id }, contentType = { _, _ -> "recording" }) { index, recording ->
-                    RecordingRow(
-                        recording = recording,
-                        madeAt = section.rowTime(recording.createdAt),
-                        status = rowStatus(
-                            recording, recording.id == activeId, state.processing[recording.id], state.hasModel,
-                        ),
-                        isActive = recording.id == activeId,
-                        folders = folders,
-                        isFirst = index == 0,
-                        isLast = index == items.lastIndex,
-                        onOpen = {
-                            if (recording.id == activeId) onRecord(null) else onOpen(recording.id)
-                        },
-                        onExport = { onExport(recording.id) },
-                        editor = viewModel.editor,
-                        modifier = Modifier.animateItem().padding(horizontal = ScreenPadding),
-                    )
+                itemsIndexed(rows, key = { _, row -> row.key }, contentType = { _, row -> row::class }) { index, row ->
+                    val isFirst = index == 0
+                    val isLast = index == rows.lastIndex
+                    val hasDivider = rows.getOrNull(index + 1) is HomeRow.Of
+                    val place = Modifier.animateItem().padding(horizontal = ScreenPadding)
+                    when (row) {
+                        is HomeRow.Of -> {
+                            val recording = row.recording
+                            val isActive = recording.id == activeId
+                            RecordingRow(
+                                recording = recording,
+                                titlePlaces = row.titlePlaces,
+                                madeAt = section.rowTime(recording.createdAt),
+                                speakerCount = state.speakerCounts[recording.id],
+                                status = rowStatus(recording, isActive, state.processing[recording.id], state.hasModel),
+                                isActive = isActive,
+                                folders = folders,
+                                isFirst = isFirst,
+                                isLast = isLast,
+                                hasDivider = hasDivider,
+                                onOpen = { if (isActive) onRecord(null) else onOpen(recording.id) },
+                                onExport = { onExport(recording.id) },
+                                editor = viewModel.editor,
+                                modifier = place,
+                            )
+                        }
+                        is HomeRow.Line -> PanelSlice(isFirst, isLast, place, hasDivider = hasDivider) {
+                            FoundLineRow(row.line, foundQuery.orEmpty(), isEnd = isLast || hasDivider) {
+                                onOpenFound(row.recordingId, row.line.id, foundQuery.orEmpty())
+                            }
+                        }
+                        is HomeRow.More -> PanelSlice(isFirst, isLast, place, hasDivider = hasDivider) {
+                            MoreLinesRow(row.recording.title, row.count) { viewModel.expand(row.recording.id) }
+                        }
+                    }
                 }
             }
         }

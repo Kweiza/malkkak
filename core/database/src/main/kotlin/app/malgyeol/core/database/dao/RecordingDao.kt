@@ -24,12 +24,10 @@ internal interface RecordingDao {
     @Insert
     suspend fun insert(recording: RecordingEntity)
 
-    /** [titlePattern] 은 `\` 로 특수 문자를 막은 LIKE 무늬. */
     @Query(
         """
         SELECT * FROM recordings
-        WHERE title LIKE :titlePattern ESCAPE '\'
-          AND (:folderId IS NULL OR folder_id = :folderId)
+        WHERE (:folderId IS NULL OR folder_id = :folderId)
           AND (:favoritesOnly = 0 OR is_favorite = 1)
         ORDER BY
           CASE WHEN :oldestFirst = 1 THEN created_at END ASC,
@@ -37,12 +35,7 @@ internal interface RecordingDao {
           id
         """,
     )
-    fun observe(
-        titlePattern: String,
-        folderId: Long?,
-        favoritesOnly: Boolean,
-        oldestFirst: Boolean,
-    ): Flow<List<RecordingEntity>>
+    fun observe(folderId: Long?, favoritesOnly: Boolean, oldestFirst: Boolean): Flow<List<RecordingEntity>>
 
     @Query("SELECT * FROM recordings WHERE id = :id")
     fun observeOne(id: String): Flow<RecordingEntity?>

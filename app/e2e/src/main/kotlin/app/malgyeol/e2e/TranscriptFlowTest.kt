@@ -23,7 +23,7 @@ class TranscriptFlowTest {
     @After
     fun tearDown() = app.forceStop()
 
-    private fun open(version: Int = 2, then: List<String> = emptyList()) {
+    private fun open(version: Int = LATEST, then: List<String> = emptyList()) {
         app.seedRecording(TITLE, seconds = 90, LINES, version, then)
         openAgain()
     }
@@ -272,7 +272,7 @@ class TranscriptFlowTest {
         app.seeText("화자 3")
 
         app.forceStop()
-        assertThat(app.sql(listOf("PRAGMA user_version", "PRAGMA foreign_key_check"))).isEqualTo("2")
+        assertThat(app.sql(listOf("PRAGMA user_version", "PRAGMA foreign_key_check"))).isEqualTo("$LATEST")
     }
 
     private companion object {

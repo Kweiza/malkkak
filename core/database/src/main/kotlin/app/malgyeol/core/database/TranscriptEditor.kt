@@ -30,13 +30,13 @@ class TranscriptEditor @Inject constructor(database: MalgyeolDatabase) {
         val byLine = changes.associateBy { it.line.lineId }
         return dao.correct(EditKind.DICTIONARY, byLine.keys, now) { row ->
             val change = byLine.getValue(row.id)
-            if ((row.correction.text ?: dao.originalText(row)) == change.before) row.withText(change.after) else row.correction
+            if ((row.correction.text ?: row.originalText) == change.before) row.withText(change.after) else row.correction
         }
     }
 
     /** 원문과 같은 글이면 고치지 않은 것으로 둔다. */
-    private suspend fun UtteranceEntity.withText(text: String?): Correction =
-        correction.copy(text = text?.tidy()?.takeIf { it != dao.originalText(this) })
+    private fun UtteranceEntity.withText(text: String?): Correction =
+        correction.copy(text = text?.tidy()?.takeIf { it != originalText })
 
     suspend fun setSpeaker(lineIds: Collection<Long>, pick: SpeakerPick, now: Long): Long? {
         var created: Long? = null

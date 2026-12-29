@@ -48,7 +48,7 @@ data class TranscriptDefaults(
     val style: TranscriptStyle = TranscriptStyle.VERBATIM,
     val hasSpeakers: Boolean = true,
 ) {
-    /** 이대로 끝까지 하는 데 드는 모델. 쓰는 차례다. */
+    /** 이대로 빠짐없이 하는 데 드는 모델. 쓰는 차례다. */
     val neededModels: List<ModelRole>
         get() = listOfNotNull(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION.takeIf { hasSpeakers })
 

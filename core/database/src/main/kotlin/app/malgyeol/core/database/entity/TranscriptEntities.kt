@@ -153,6 +153,9 @@ data class WordEntity(
     @ColumnInfo(name = "time_source") val timeSource: WordTimeSource,
 )
 
+/** 이어진 단어를 화면에 보이는 글로. */
+internal fun List<WordEntity>.toText(): String = joinToString(" ") { it.text }
+
 /**
  * 화자 분리 모델의 프레임별 확률. 조각마다 한 행이고 처음부터 빈틈없이 이어진다.
  *
@@ -203,7 +206,7 @@ class SpeakerActivityEntity(
 )
 data class SpeakerEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** 화자 분리 처리의 id. */
+    /** 화자 분리 처리의 id. 화자를 나누지 않기로 한 녹음에서 사람이 만든 화자만 전사 처리의 id 다. */
     @ColumnInfo(name = "run_id") val runId: Long,
     /** 모델 출력의 화자 칸 번호. 사람이 나눠 만든 화자는 null 이다. */
     val slot: Int?,
@@ -270,7 +273,7 @@ data class Correction(
 /**
  * 화면에 보이는 발화 한 덩어리. 화자를 정한 뒤에 생긴다.
  *
- * 원문은 [firstWord]..[lastWord] 의 [WordEntity] 를 이어 붙인 것이거나, 시각을 맞추지 못한 [piece] 의
+ * [originalText] 는 [firstWord]..[lastWord] 의 [WordEntity] 를 이어 붙인 것이거나, 시각을 맞추지 못한 [piece] 의
  * 글이다. 둘 가운데 하나만 있다. 처리가 넣은 행의 [correction] 말고는 고치지 않는다.
  * 사람이 발화를 둘로 나누면 [splitFrom] 이 원래 발화인 행이 둘 생기고, 원래 행은 남은 채 보이지 않게 된다.
  */
@@ -317,4 +320,10 @@ data class UtteranceEntity(
     @ColumnInfo(name = "speaker_id") val speakerId: Long?,
     @Embedded(prefix = "edited_") val correction: Correction = Correction(),
     @ColumnInfo(name = "split_from") val splitFrom: Long? = null,
+    /**
+     * 모델이 받아 적은 그대로의 글. 행을 만들 때 한 번 적는다. 전사하지 못한 구간이면 비어 있다.
+     *
+     * 단어에서 다시 이을 수 있지만, 모든 녹음의 글을 찾을 때마다 잇기에는 단어가 너무 많다(한 시간에 약 4천 개).
+     */
+    @ColumnInfo(name = "original_text", defaultValue = "") val originalText: String,
 )

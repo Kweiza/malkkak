@@ -12,8 +12,8 @@ internal const val AUTO_MIN_PERCENT = 20
 /** 배터리가 이만큼 이하면 하던 전사도 멈추고 충전기를 기다린다. */
 internal const val STOP_PERCENT = 10
 
-internal fun planFor(choice: AutoTranscription, hasModels: Boolean, power: Power): AutoPlan = when {
-    choice == AutoTranscription.OFF || !hasModels -> AutoPlan.NOTHING
+internal fun planFor(choice: AutoTranscription, hasModel: Boolean, power: Power): AutoPlan = when {
+    choice == AutoTranscription.OFF || !hasModel -> AutoPlan.NOTHING
     choice == AutoTranscription.CHARGING || power.isBelow(AUTO_MIN_PERCENT) -> AutoPlan.WHEN_CHARGING
     else -> AutoPlan.NOW
 }

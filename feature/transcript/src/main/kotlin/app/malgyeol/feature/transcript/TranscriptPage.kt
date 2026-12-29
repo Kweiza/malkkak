@@ -120,6 +120,10 @@ internal fun List<TranscriptRow>.search(query: String): List<SearchMatch> {
     return matches
 }
 
+/** 다른 화면에서 찾은 줄에서 그 말이 처음 나오는 자리. */
+internal fun List<TranscriptRow>.placeOf(found: FoundPlace): SearchMatch? =
+    search(found.query).firstOrNull { this[it.row].line.id == found.lineId }
+
 private fun Transcript.shares(): List<SpeakerShare> {
     // 전사하지 못한 구간과 지운 줄은 누구의 말도 아니다.
     val said = lines.filter { !it.isFailed && !it.isRemoved && it.isEditable }.groupBy { it.speaker.person }

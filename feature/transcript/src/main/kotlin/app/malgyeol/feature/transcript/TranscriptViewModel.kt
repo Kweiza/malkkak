@@ -2,6 +2,7 @@ package app.malgyeol.feature.transcript
 
 import android.content.Context
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
@@ -68,6 +69,9 @@ internal sealed interface EditNotice {
 
 internal enum class DoneKind { TEXT, TERMS, SPEAKER, SPLIT, RENAME, MERGE, UNMERGE }
 
+/** 다른 화면에서 찾은 줄과 그때 찾던 말. */
+data class FoundPlace(val lineId: Long, val query: String)
+
 /** 여러 줄을 고르는 중. [speakerId] 가 있으면 그 화자의 줄만 보여 준다. */
 internal data class LineSelection(val lineIds: Set<Long> = emptySet(), val speakerId: Long? = null)
 
@@ -75,13 +79,16 @@ internal data class LineSelection(val lineIds: Set<Long> = emptySet(), val speak
 @HiltViewModel(assistedFactory = TranscriptViewModel.Factory::class)
 class TranscriptViewModel @AssistedInject constructor(
     @Assisted private val recordingId: String,
+    /** 있으면 이 줄에서 시작한다. */
+    @Assisted found: FoundPlace?,
+    private val savedState: SavedStateHandle,
     @ApplicationContext context: Context,
     private val repository: RecordingRepository,
     waveforms: WaveformStore,
     recorder: Recorder,
     models: VerifiedModels,
     statuses: ProcessingRepository,
-    transcripts: TranscriptRepository,
+    private val transcripts: TranscriptRepository,
     private val transcriptEditor: TranscriptEditor,
     private val processing: Processing,
     processingSettings: ProcessingSettings,
@@ -90,7 +97,7 @@ class TranscriptViewModel @AssistedInject constructor(
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
-        fun create(recordingId: String): TranscriptViewModel
+        fun create(recordingId: String, found: FoundPlace?): TranscriptViewModel
     }
 
     val player = RecordingPlayer(context, recordingId, viewModelScope)
@@ -121,6 +128,12 @@ class TranscriptViewModel @AssistedInject constructor(
 
     /** 읽기 전이면 null. */
     val hasModel: StateFlow<Boolean?> = models.observe(ModelRole.TRANSCRIPTION).map { it != null }.whileVisible(null)
+
+    /** 읽기 전이면 null. */
+    val hasSpeakerModel: StateFlow<Boolean?> = models.observe(ModelRole.DIARIZATION).map { it != null }.whileVisible(null)
+
+    /** 새로 전사하면 화자도 나누기로 해 두었다. */
+    val wantsSpeakers: StateFlow<Boolean> = processingSettings.defaults.map { it.hasSpeakers }.whileVisible(false)
     val status: StateFlow<ProcessingStatus?> = statuses.observeStatus(recordingId).whileVisible(null)
 
     private val version = MutableStateFlow(TranscriptVersion.CORRECTED)
@@ -136,9 +149,25 @@ class TranscriptViewModel @AssistedInject constructor(
         .flowOn(Dispatchers.Default)
         .whileVisible(emptyList())
 
+    /** 이 녹음을 열게 한 찾기. 여기서 새로 찾고 나면 없다. */
+    private val found = MutableStateFlow(found)
+
+    /** [found] 의 자리. 아직 읽지 못했거나 그 말이 이제 없으면 null. */
+    internal val arrival: StateFlow<SearchMatch?> = combine(page, this.found) { page, found -> found?.let { page?.rows?.placeOf(it) } }
+        .flowOn(Dispatchers.Default)
+        .whileVisible(null)
+
+    /** [arrival] 로 이미 데려갔다. 다른 화면을 열었다 돌아오거나 앱이 죽었다 살아나도 보던 자리에 둔다. */
+    internal var hasArrived: Boolean
+        get() = savedState[KEY_ARRIVED] ?: false
+        set(value) = savedState.set(KEY_ARRIVED, value)
+
     /** null 이면 고르는 중이 아니다. */
     internal val selection = MutableStateFlow<LineSelection?>(null)
     internal val notice = MutableStateFlow<EditNotice?>(null)
+
+    /** 화자를 나누면 고친 것이 지워진다고 알리고 답을 기다린다. */
+    val isSeparatingAsked = MutableStateFlow(false)
 
     init {
         // 화면이 뒤에 있어도 지워진 녹음의 재생은 멈춘다.
@@ -147,9 +176,31 @@ class TranscriptViewModel @AssistedInject constructor(
 
     fun transcribe(style: TranscriptStyle) = processing.start(recordingId, style)
 
-    fun resumeProcessing() = processing.resume(recordingId)
+    /** 글만 있는 녹음의 화자를 나눈다. 지워질 것이 있으면 먼저 묻는다. */
+    fun separateSpeakers() = unlessEdited(::separateSpeakersAnyway)
+
+    fun separateSpeakersAnyway() = processing.separateSpeakers(recordingId)
+
+    fun resumeProcessing() = unlessEdited { processing.resume(recordingId) }
+
+    /** 아직 끝나지 않았는데 고친 것이 있으면 화자만 나누던 것이고, 다 나누면 그것이 지워진다. */
+    private fun unlessEdited(start: () -> Unit) {
+        viewModelScope.launch {
+            if (transcripts.observeEdits(recordingId).first().any { !it.isUndone }) isSeparatingAsked.value = true else start()
+        }
+    }
 
     fun stopProcessing() = processing.cancel(recordingId)
+
+    /** 다른 화면에서 찾던 말이 있으면 그것부터 잇는다. */
+    fun openSearch() {
+        query.value = found.value?.query.orEmpty()
+    }
+
+    fun closeSearch() {
+        query.value = null
+        found.value = null
+    }
 
     fun show(version: TranscriptVersion) {
         this.version.value = version
@@ -190,4 +241,8 @@ class TranscriptViewModel @AssistedInject constructor(
 
     private fun <T> Flow<T>.whileVisible(initial: T) =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+
+    private companion object {
+        const val KEY_ARRIVED = "arrived"
+    }
 }

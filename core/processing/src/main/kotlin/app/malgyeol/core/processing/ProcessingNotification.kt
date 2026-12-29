@@ -115,12 +115,13 @@ private fun ProcessingStatus.isAtWork(): Boolean = when (this) {
 internal fun settledText(counts: Map<Settled, Int>, resources: Resources): Pair<Int, String?> {
     fun line(settled: Settled, text: Int): String? = counts[settled]?.let { resources.getQuantityString(text, it, it) }
     val title = when {
-        Settled.DONE in counts -> R.string.processing_done
+        Settled.DONE in counts || Settled.DONE_WITHOUT_SPEAKERS in counts -> R.string.processing_done
         Settled.FAILED in counts -> R.string.processing_failed
         else -> R.string.processing_waits_for_charger
     }
     val lines = listOfNotNull(
         line(Settled.DONE, R.plurals.processing_done_count),
+        line(Settled.DONE_WITHOUT_SPEAKERS, R.plurals.processing_done_without_speakers_count),
         line(Settled.FAILED, R.plurals.processing_failed_count),
         line(Settled.WAITS_FOR_CHARGER, R.plurals.processing_waiting_count),
     )

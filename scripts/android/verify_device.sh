@@ -6,7 +6,7 @@
 #   기본    설치하고 열어 홈 화면이 그려졌는지, 튕기지 않았는지 본다. 마이크를 켜지 않는다.
 #   --record  실제로 녹음하는 시험(강제 종료와 복구 포함)까지 한다. debug 앱에서만 되고, 그 앱의 자료를 비운다.
 #             진짜 폰에서는 ALLOW_DEVICE_MICROPHONE=1 을 함께 주어야 한다.
-#   --transcript  전사가 끝난 녹음을 심어 두고 결과 화면을 눌러 본다(고치기, 화자, 용어 사전, 찾기, 내보낸 내용, 옛 DB).
+#   --transcript  전사가 끝난 녹음을 심어 두고 결과 화면과 홈의 찾기를 눌러 본다(고치기, 화자, 용어 사전, 내보낸 내용, 옛 DB).
 #             debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
 #   --models  이 컴퓨터의 시험 서버에서 화자 분리 모델을 받아 본다(끊김, 깨짐, 공간 부족, 앱이 죽음).
 #             online debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
     --build) build="$2"; shift 2 ;;
     --edition) edition="$2"; shift 2 ;;
     --record) suite="RecordingFlowTest"; build="debug"; shift ;;
-    --transcript) suite="TranscriptFlowTest"; build="debug"; shift ;;
+    --transcript) suite="TranscriptFlowTest FindFlowTest"; build="debug"; shift ;;
     --models) suite="ModelInstallTest"; build="debug"; edition="online"; shift ;;
     *) sed -n '2,13p' "$0"; exit 2 ;;
   esac
@@ -57,7 +57,7 @@ if [ "$suite" = RecordingFlowTest ] && [ "$is_emulator" != 1 ] && [ "${ALLOW_DEV
   fail "진짜 폰에서 마이크를 켜려면 ALLOW_DEVICE_MICROPHONE=1 을 주세요."
 fi
 # DB 를 심는 sqlite3 는 에뮬레이터에만 있다.
-if [ "$suite" = TranscriptFlowTest ] && [ "$is_emulator" != 1 ]; then fail "결과 화면 시험은 에뮬레이터에서만 합니다."; fi
+if [[ "$suite" = TranscriptFlowTest* ]] && [ "$is_emulator" != 1 ]; then fail "결과 화면 시험은 에뮬레이터에서만 합니다."; fi
 # 저장공간을 일부러 채우는 시험이 들어 있다.
 if [ "$suite" = ModelInstallTest ] && [ "$is_emulator" != 1 ]; then fail "모델 시험은 에뮬레이터에서만 합니다."; fi
 
@@ -73,6 +73,8 @@ aapt2="$(ls -d "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)"
 echo "$(basename "$apk") $(($(stat -f %z "$apk" 2>/dev/null || stat -c %s "$apk") / 1024 / 1024))MB, 인터넷 권한 $has_internet"
 
 say "설치"
+# 앱이 떠 있을 때 덮어 깔면 시스템이 앱을 다시 띄운다. 그것이 아래의 실행과 겹치면 홈이 떴는지 알 수 없다.
+on_device am force-stop "$package"
 "$ADB" -s "$serial" install -r "$apk" | tail -1
 
 say "실행"
@@ -103,13 +105,14 @@ fi
 
 if [ -n "$suite" ]; then
   say "$suite"
+  classes="${suite// /,app.malgyeol.e2e.}"
   "$ADB" -s "$serial" install -r "$ROOT/app/e2e/build/outputs/apk/debug/e2e-debug.apk" | tail -1
   # 도중에 연결이 끊겨도 어디까지 갔는지 보이도록 나오는 대로 보인다. 합격은 끝에 나오는 OK 로만 가린다.
   passed=""
   while IFS= read -r line; do
     [[ "$line" == "OK ("* ]] && passed=1
     [[ "$line" =~ ^[[:space:]]*(at\ .*)?$ ]] || echo "$line"
-  done < <(on_device am instrument -w -e targetPackage "$package" -e class "app.malgyeol.e2e.$suite" \
+  done < <(on_device am instrument -w -e targetPackage "$package" -e class "app.malgyeol.e2e.$classes" \
     app.malgyeol.e2e/androidx.test.runner.AndroidJUnitRunner 2>&1 | tr -d '\r')
   [ -n "$passed" ] || fail "$suite 를 끝까지 통과하지 못했습니다."
 fi

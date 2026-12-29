@@ -8,6 +8,7 @@ import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
 import app.malgyeol.core.database.entity.WordEntity
 import app.malgyeol.core.database.entity.WordSpeakerEntity
+import app.malgyeol.core.database.entity.toText
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
@@ -78,11 +79,18 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     /** [reason] 으로 멈춰 둔 녹음 가운데 가장 먼저 청한 것. */
     suspend fun nextHeld(reason: PauseReason): String? = dao.nextHeld(reason.name)
 
-    /** 저장한 자리는 남는다. */
+    /** 저장한 자리는 남는다. 화자만 나누던 것이면 글만 있는 상태로 돌아간다. */
     suspend fun cancel(recordingId: String, now: Long) = dao.cancel(recordingId, now)
 
     /** 멈췄거나 실패했거나 취소한 것을 저장한 자리부터 잇는다. */
     suspend fun resume(recordingId: String, now: Long) = dao.requeue(recordingId, now)
+
+    /**
+     * 건너뛰었거나 하다 만 화자 나누기를 줄에 세운다. 다 나눴거나 나누지 않기로 한 녹음이면 아무것도 하지 않는다.
+     *
+     * 화자를 나누면 발화가 새로 갈리므로, 다 나눈 순간에 지금 발화와 거기에 고친 것이 지워진다.
+     */
+    suspend fun requeueDiarization(recordingId: String, now: Long) = dao.requeueDiarization(recordingId, now)
 
     /**
      * 앞선 프로세스가 돌리다 만 것을 다시 줄 세운다. 이 프로세스가 아무것도 돌리지 않을 때만 부른다.
@@ -174,11 +182,25 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     }
 
     /** 단어마다 정한 화자와 발화를 저장하고 마지막 단계인 [run] 을 끝맺는다. 한 트랜잭션이다. */
-    suspend fun finishDiarization(run: ProcessingRunEntity, placement: Placement, attribution: Attribution, now: Long) {
+    suspend fun finishDiarization(run: ProcessingRunEntity, placement: Placement, attribution: Attribution, now: Long) =
+        saveUtterances(run, attribution) { dao.finish(run.id, placement.device, placement.acceleratorShare, now) }
+
+    /**
+     * 화자 나누기인 [run] 을 하지 않고 넘어간다. 글은 화자 없이도 읽고 고칠 수 있게 발화로 남긴다.
+     *
+     * 앞서 건너뛰며 만든 발화가 있으면 사람이 고쳤을 수 있으니 그대로 둔다.
+     */
+    suspend fun skipDiarization(run: ProcessingRunEntity, attribution: Attribution, now: Long) {
+        if (dao.hasUtterances(transcription(run.recordingId))) dao.markSkipped(run.id, now)
+        else saveUtterances(run, attribution) { dao.markSkipped(run.id, now) }
+    }
+
+    private suspend fun saveUtterances(run: ProcessingRunEntity, attribution: Attribution, finish: suspend () -> Unit) {
         val transcription = transcription(run.recordingId)
+        val said = dao.words(transcription)
         val untimed = dao.untimedPieces(transcription)
         val slots = attribution.words.flatMap { listOfNotNull(it.slot, it.otherSlot) }.distinct().sorted()
-        dao.finishWithSpeakers(run.id, placement.device, placement.acceleratorShare, slots, now) { ids ->
+        fun rows(ids: Map<Int, Long>): Pair<List<WordSpeakerEntity>, List<UtteranceEntity>> {
             val words = attribution.words.mapIndexed { i, word ->
                 WordSpeakerEntity(
                     transcription, i, word.slot?.let(ids::getValue), word.confidence,
@@ -189,6 +211,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
                 UtteranceEntity(
                     runId = transcription, firstWord = it.firstWord, lastWord = it.firstWord + it.wordCount - 1, piece = null,
                     startMillis = it.startMillis, endMillis = it.endMillis, speakerId = it.slot?.let(ids::getValue),
+                    originalText = said.subList(it.firstWord, it.firstWord + it.wordCount).toText(),
                 )
             }
             // 시각을 모르는 글은 누가 말했는지도 알 수 없다. 버리지 않고 화자 없이 남긴다. 전사하지 못한 구간도 자리를 남긴다.
@@ -196,11 +219,12 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
                 UtteranceEntity(
                     runId = transcription, firstWord = null, lastWord = null, piece = it.ordinal,
                     startMillis = SpeechAudio.samplesToMillis(it.beginSample),
-                    endMillis = SpeechAudio.samplesToMillis(it.endSample), speakerId = null,
+                    endMillis = SpeechAudio.samplesToMillis(it.endSample), speakerId = null, originalText = it.text.trim(),
                 )
             }
-            words to utterances + texts
+            return words to utterances + texts
         }
+        dao.finishWithUtterances(run.id, transcription, slots, ::rows, finish)
     }
 
     private suspend fun transcription(recordingId: String): Long =

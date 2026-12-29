@@ -80,7 +80,7 @@ fun AppTextField(
     )
 }
 
-/** 위쪽 막대 안의 찾기 칸. 열리면 바로 적을 수 있다. */
+/** 위쪽 막대 안의 찾기 칸. 빈 칸으로 열리면 바로 적을 수 있다. 찾던 말이 있으면 자판으로 결과를 가리지 않는다. */
 @Composable
 fun BarSearchField(
     text: String,
@@ -90,7 +90,7 @@ fun BarSearchField(
     suffix: (@Composable () -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (text.isEmpty()) focus.requestFocus() }
     TextField(
         text, onChange,
         Modifier.fillMaxWidth().focusRequester(focus),

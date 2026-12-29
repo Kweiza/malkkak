@@ -117,7 +117,7 @@ private fun ShareRow(share: SpeakerShare, totalMillis: Long, onClick: (() -> Uni
     ) {
         SpeakerDot(share.speaker)
         TitleAndDescription(
-            share.speaker?.label() ?: stringResource(R.string.transcript_speaker_unknown),
+            share.speaker.label(),
             facts.joinToString("\n"),
             Modifier.weight(1f),
         )
@@ -142,7 +142,7 @@ internal fun SpeakerPickSheet(
             stringResource(R.string.transcript_speaker_new), { pick(SpeakerPick.New) },
             stringResource(R.string.transcript_speaker_new_body),
         )
-        ActionRow(stringResource(R.string.transcript_speaker_unknown), { pick(SpeakerPick.Unknown) })
+        ActionRow(null.label(), { pick(SpeakerPick.Unknown) })
         if (canRestore) ActionRow(stringResource(R.string.transcript_speaker_by_model), { pick(SpeakerPick.ByModel) })
     }
 }

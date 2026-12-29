@@ -138,13 +138,14 @@ class AutoTranscriptionTest {
     }
 
     @Test
-    fun `모델이 없으면 실패를 쌓지 않는다`() = runBlocking<Unit> {
+    fun `전사 모델이 없으면 실패를 쌓지 않고, 화자 모델만 없으면 글이라도 옮긴다`() = runBlocking<Unit> {
         settings.setAutoTranscription(AutoTranscription.ALWAYS)
-        installed = setOf(ModelRole.TRANSCRIPTION)
+        installed = setOf(ModelRole.DIARIZATION)
         assertThat(record("a").first).isEqualTo(ProcessingStatus.None)
-        // 화자를 나누지 않기로 했으면 전사 모델만 있으면 된다.
-        settings.setDefaults(TranscriptDefaults(hasSpeakers = false))
+        installed = setOf(ModelRole.TRANSCRIPTION)
         assertThat(record("b").first).isInstanceOf(ProcessingStatus.Queued::class.java)
+        // 그 사이 모델을 설치하면 화자까지 나눈다.
+        assertThat(repository.hasDiarization("b")).isTrue()
     }
 
     @Test
@@ -165,6 +166,8 @@ class AutoTranscriptionTest {
         assertThat(title).isEqualTo(R.string.processing_done)
         assertThat(body).isEqualTo("녹음 2개를 글로 옮겼어요.\n녹음 1개는 충전기를 꽂으면 이어서 할게요.")
         assertThat(settledText(mapOf(Settled.FAILED to 1), app.resources).first).isEqualTo(R.string.processing_failed)
+        assertThat(settledText(mapOf(Settled.DONE_WITHOUT_SPEAKERS to 1), app.resources))
+            .isEqualTo(R.string.processing_done to "녹음 1개는 글만 옮겼어요. 화자 나누기 모델이 없어 화자는 나누지 못했어요.")
     }
 
     @Test

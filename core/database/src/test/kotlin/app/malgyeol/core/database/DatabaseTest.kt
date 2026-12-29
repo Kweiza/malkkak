@@ -60,19 +60,6 @@ class DatabaseTest {
     // ---- 목록 ----
 
     @Test
-    fun `제목으로 찾을 때 퍼센트와 밑줄을 글자로 본다`() = runTest {
-        repository.begin(recording("a", "매출 100% 달성"))
-        repository.begin(recording("b", "매출 100 회의"))
-        repository.begin(recording("c", "a_b"))
-        repository.begin(recording("d", "axb"))
-
-        assertThat(titles(RecordingQuery("100%"))).containsExactly("매출 100% 달성")
-        assertThat(titles(RecordingQuery("a_b"))).containsExactly("a_b")
-        assertThat(titles(RecordingQuery(" 매출 "))).hasSize(2)
-        assertThat(titles(RecordingQuery("A_B"))).containsExactly("a_b")
-    }
-
-    @Test
     fun `날짜로 줄 세우고 폴더와 즐겨찾기로 거른다`() = runTest {
         val work = repository.createFolder("회사", now = 0)
         repository.begin(recording("a", createdAt = 1, folderId = work))
@@ -131,7 +118,7 @@ class DatabaseTest {
 
         repository.finish("남은 것", 1_000, 96_080, isRecovered = true)
         assertThat(repository.unfinished()).isEmpty()
-        assertThat(repository.observe(RecordingQuery("남은")).first().single().isRecovered).isTrue()
+        assertThat(repository.observe(RecordingQuery()).first().single { it.id == "남은 것" }.isRecovered).isTrue()
     }
 
     @Test

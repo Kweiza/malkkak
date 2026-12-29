@@ -7,6 +7,7 @@ import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -37,7 +38,7 @@ class Processing @Inject constructor(
     /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 충전기를 기다린다. */
     fun onRecorded(recordingId: String) = submit {
         val defaults = settings.defaults.first()
-        val plan = planFor(settings.autoTranscription.first(), hasModels(defaults), power.power.first())
+        val plan = planFor(settings.autoTranscription.first(), hasModel(), power.power.first())
         if (plan != AutoPlan.NOTHING) {
             val holdFor = PauseReason.CHARGER.takeIf { plan == AutoPlan.WHEN_CHARGING }
             repository.enqueue(recordingId, defaults.toOptions(), now(), holdFor)
@@ -46,6 +47,9 @@ class Processing @Inject constructor(
 
     /** 멈췄거나 실패했거나 취소한 것을 저장한 자리부터 잇는다. */
     fun resume(recordingId: String) = submit { repository.resume(recordingId, now()) }
+
+    /** 글만 있는 녹음의 화자를 나눈다. 다 나누면 그 글에 고친 것이 지워진다. */
+    fun separateSpeakers(recordingId: String) = submit { repository.requeueDiarization(recordingId, now()) }
 
     /** 저장한 자리는 남는다. */
     fun cancel(recordingId: String) {
@@ -58,8 +62,8 @@ class Processing @Inject constructor(
         submit { repository.requeueTimeLimited(now()) }
     }
 
-    private suspend fun hasModels(defaults: TranscriptDefaults): Boolean =
-        defaults.neededModels.all { models.observe(it).first() != null }
+    /** 화자 나누기 모델은 없어도 시작한다. 글은 남고 화자만 나누지 못한다. */
+    private suspend fun hasModel(): Boolean = models.observe(ModelRole.TRANSCRIPTION).first() != null
 
     private fun submit(change: suspend () -> Unit) {
         scope.launch {

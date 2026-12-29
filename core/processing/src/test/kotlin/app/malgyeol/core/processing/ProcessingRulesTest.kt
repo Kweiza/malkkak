@@ -35,10 +35,10 @@ class ProcessingRulesTest {
         val full = Power(isPlugged = false, percent = 80)
         val low = Power(isPlugged = false, percent = 20)
         val charging = Power(isPlugged = true, percent = 5)
-        fun plan(choice: AutoTranscription, power: Power, hasModels: Boolean = true) = planFor(choice, hasModels, power)
+        fun plan(choice: AutoTranscription, power: Power, hasModel: Boolean = true) = planFor(choice, hasModel, power)
         for (power in listOf(full, low, charging)) {
             assertThat(plan(AutoTranscription.OFF, power)).isEqualTo(AutoPlan.NOTHING)
-            assertThat(plan(AutoTranscription.ALWAYS, power, hasModels = false)).isEqualTo(AutoPlan.NOTHING)
+            assertThat(plan(AutoTranscription.ALWAYS, power, hasModel = false)).isEqualTo(AutoPlan.NOTHING)
             // 꽂혀 있어도 작업에 맡긴다. 그래야 충전기를 빼면 멈춘다.
             assertThat(plan(AutoTranscription.CHARGING, power)).isEqualTo(AutoPlan.WHEN_CHARGING)
         }

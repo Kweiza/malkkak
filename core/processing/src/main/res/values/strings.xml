@@ -2,6 +2,10 @@
 <resources>
     <string name="processing_style_verbatim">말한 그대로</string>
     <string name="processing_style_clean">군말 빼기</string>
+    <string name="processing_speaker">화자 %1$d</string>
+    <string name="processing_speaker_likely">%1$s 추정</string>
+    <string name="processing_speaker_unknown">화자 모름</string>
+    <string name="processing_speaker_count">화자 %1$d명</string>
     <string name="processing_channel">전사 진행</string>
     <string name="processing_channel_result">전사 결과</string>
     <string name="processing_preparing">전사 준비 중</string>
@@ -22,6 +26,9 @@
     <string name="processing_failed">전사하지 못했어요</string>
     <plurals name="processing_done_count">
         <item quantity="other">녹음 %d개를 글로 옮겼어요.</item>
+    </plurals>
+    <plurals name="processing_done_without_speakers_count">
+        <item quantity="other">녹음 %d개는 글만 옮겼어요. 화자 나누기 모델이 없어 화자는 나누지 못했어요.</item>
     </plurals>
     <plurals name="processing_failed_count">
         <item quantity="other">녹음 %d개는 옮기지 못했어요. 앱을 열면 까닭을 볼 수 있어요.</item>

@@ -69,9 +69,13 @@ internal interface ProcessingDao {
     @Insert
     suspend fun insertRun(run: ProcessingRunEntity): Long
 
+    /** 화자 없이 다 만든 글이 있는데 화자만 나누던 것이면, 그 글이 끝난 것으로 남도록 하기 전으로 돌린다. */
     @Query(
         """
-        UPDATE processing_runs SET state = 'CANCELLED', pause_reason = NULL, updated_at = :now
+        UPDATE processing_runs SET pause_reason = NULL, updated_at = :now, state = CASE WHEN EXISTS (
+                SELECT 1 FROM utterances JOIN processing_runs AS heard ON heard.id = utterances.run_id
+                WHERE heard.recording_id = :recordingId
+            ) THEN 'SKIPPED' ELSE 'CANCELLED' END
         WHERE recording_id = :recordingId AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
         """,
     )
@@ -85,6 +89,16 @@ internal interface ProcessingDao {
         """,
     )
     suspend fun requeue(recordingId: String, now: Long)
+
+    /** 건너뛴 화자 나누기까지 줄에 세운다. */
+    @Query(
+        """
+        UPDATE processing_runs
+        SET state = 'QUEUED', pause_reason = NULL, error_code = NULL, error_detail = NULL, idle_starts = 0, updated_at = :now
+        WHERE recording_id = :recordingId AND stage = 'DIARIZE' AND state IN ('SKIPPED', 'PAUSED', 'FAILED', 'CANCELLED')
+        """,
+    )
+    suspend fun requeueDiarization(recordingId: String, now: Long)
 
     /** 헛돈 횟수가 [maxIdleStarts] 에 이른 것은 줄을 세우지 않고 멈춰 둔다. */
     @Query(
@@ -208,20 +222,29 @@ internal interface ProcessingDao {
         markDone(runId, device, acceleratorShare, now)
     }
 
+    /**
+     * 화자와 발화를 넣고 [finish] 로 [runId] 를 끝맺는다.
+     *
+     * 화자 없이 먼저 만들어 둔 발화가 있으면 거기에 고친 것과 함께 여기서야 지운다. 화자를 나누다 그만두거나 실패해도
+     * 읽고 고치던 글은 그대로 있다.
+     */
     @Transaction
-    suspend fun finishWithSpeakers(
+    suspend fun finishWithUtterances(
         runId: Long,
-        device: ComputeDevice?,
-        acceleratorShare: Double,
+        transcriptionId: Long,
         slots: List<Int>,
-        now: Long,
         rows: (speakerIds: Map<Int, Long>) -> Pair<List<WordSpeakerEntity>, List<UtteranceEntity>>,
+        finish: suspend () -> Unit,
     ) {
+        deleteEdits(transcriptionId)
+        deleteUtterances(transcriptionId)
+        deleteWordSpeakers(transcriptionId)
+        deleteSpeakers(runId)
         val ids = insertSpeakers(slots.map { SpeakerEntity(runId = runId, slot = it) })
         val (wordSpeakers, utterances) = rows(slots.zip(ids).toMap())
         insertWordSpeakers(wordSpeakers)
         insertUtterances(utterances)
-        finish(runId, device, acceleratorShare, now)
+        finish()
     }
 
     // ---- 이어서 하거나 다음 단계가 읽을 것 ----
@@ -245,6 +268,12 @@ internal interface ProcessingDao {
     /** 한 번에 하나만 읽는다. 한 시간이면 모두 합해 약 11.5MB 다. */
     @Query("SELECT * FROM speaker_activity WHERE run_id = :runId AND first_frame > :after ORDER BY first_frame LIMIT 1")
     suspend fun activityAfter(runId: Long, after: Long): SpeakerActivityEntity?
+
+    @Query("SELECT EXISTS (SELECT 1 FROM utterances WHERE run_id = :runId)")
+    suspend fun hasUtterances(runId: Long): Boolean
+
+    @Query("UPDATE processing_runs SET state = 'SKIPPED', pause_reason = NULL, updated_at = :now WHERE id = :runId")
+    suspend fun markSkipped(runId: Long, now: Long)
 
     // ---- 위의 묶음 안에서만 쓰는 조각 ----
 
@@ -289,6 +318,18 @@ internal interface ProcessingDao {
         """,
     )
     suspend fun markDone(runId: Long, device: ComputeDevice?, acceleratorShare: Double, now: Long)
+
+    @Query("DELETE FROM edits WHERE run_id = :runId")
+    suspend fun deleteEdits(runId: Long)
+
+    @Query("DELETE FROM utterances WHERE run_id = :runId")
+    suspend fun deleteUtterances(runId: Long)
+
+    @Query("DELETE FROM word_speakers WHERE run_id = :runId")
+    suspend fun deleteWordSpeakers(runId: Long)
+
+    @Query("DELETE FROM speakers WHERE run_id = :runId")
+    suspend fun deleteSpeakers(runId: Long)
 
     @Query("DELETE FROM transcript_pieces WHERE run_id = :runId")
     suspend fun deletePieces(runId: Long)

@@ -12,6 +12,7 @@ import app.malgyeol.core.database.entity.SpeakerLabel
 import app.malgyeol.core.database.entity.UtteranceEditEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
 import app.malgyeol.core.database.entity.WordEntity
+import app.malgyeol.core.database.entity.toText
 import app.malgyeol.core.database.model.EditKind
 import app.malgyeol.core.database.model.UndoResult
 
@@ -23,8 +24,6 @@ internal class EditHistory(
     val speakers: List<SpeakerEntity>,
     /** 고친 적이 있는 발화만. */
     val utterances: Map<Long, UtteranceEntity>,
-    /** 그 발화의 원문. */
-    val originals: Map<Long, String>,
 )
 
 /**
@@ -82,12 +81,13 @@ internal interface EditDao {
         insertUtteranceEdit(UtteranceEditEntity(editId = edit, utteranceId = row.id, previous = row.correction, new = row.correction))
         for ((range, text) in listOf(first until secondFrom to firstText, secondFrom..last to secondText)) {
             val words = words(row.runId, range.first, range.last)
-            val original = words.joinToString(" ") { it.text }
+            val original = words.toText()
             insertUtterance(
                 row.copy(
                     id = 0, firstWord = range.first, lastWord = range.last,
                     startMillis = words.first().startMillis, endMillis = words.last().endMillis,
                     correction = row.correction.copy(text = text.takeIf { it != original }), splitFrom = row.id,
+                    originalText = original,
                 ),
             )
         }
@@ -140,14 +140,9 @@ internal interface EditDao {
      * 되돌리면 다시 나타날 화자는 쓰지 않는다. 두 사람이 한 화자로 묶이게 된다.
      */
     suspend fun newSpeaker(transcriptionId: Long): Long {
-        val run = diarization(transcriptionId)
+        // 화자를 나누지 않기로 한 녹음에는 화자 분리 처리가 없다. 그때는 전사에 붙여 둔다.
+        val run = diarization(transcriptionId) ?: transcriptionId
         return unusedSpeaker(run) ?: insertSpeaker(SpeakerEntity(runId = run, slot = null))
-    }
-
-    suspend fun originalText(row: UtteranceEntity): String = when {
-        row.piece != null -> pieceText(row.runId, row.piece).trim()
-        row.firstWord != null && row.lastWord != null -> words(row.runId, row.firstWord, row.lastWord).joinToString(" ") { it.text }
-        else -> ""
     }
 
     @Transaction
@@ -156,7 +151,7 @@ internal interface EditDao {
         val utterances = utteranceEdits.map { it.utteranceId }.distinct().mapNotNull { utterance(it) }
         return EditHistory(
             editsOf(recordingId), utteranceEdits, speakerEditsOf(recordingId), speakersOf(recordingId),
-            utterances.associateBy { it.id }, utterances.associate { it.id to originalText(it) },
+            utterances.associateBy { it.id },
         )
     }
 
@@ -171,9 +166,6 @@ internal interface EditDao {
 
     @Query("SELECT * FROM words WHERE run_id = :runId AND ordinal BETWEEN :first AND :last ORDER BY ordinal")
     suspend fun words(runId: Long, first: Int, last: Int): List<WordEntity>
-
-    @Query("SELECT text FROM transcript_pieces WHERE run_id = :runId AND ordinal = :ordinal")
-    suspend fun pieceText(runId: Long, ordinal: Int): String
 
     @Query("SELECT * FROM speakers WHERE id = :id")
     suspend fun speaker(id: Long): SpeakerEntity?
@@ -224,10 +216,10 @@ internal interface EditDao {
     @Query(
         """
         SELECT said.id FROM processing_runs AS said JOIN processing_runs AS run ON run.recording_id = said.recording_id
-        WHERE run.id = :diarizationId AND said.stage = 'TRANSCRIBE'
+        WHERE run.id = :runId AND said.stage = 'TRANSCRIBE'
         """,
     )
-    suspend fun transcription(diarizationId: Long): Long
+    suspend fun transcription(runId: Long): Long
 
     @Query(
         """
@@ -235,7 +227,7 @@ internal interface EditDao {
         WHERE run.id = :transcriptionId AND heard.stage = 'DIARIZE'
         """,
     )
-    suspend fun diarization(transcriptionId: Long): Long
+    suspend fun diarization(transcriptionId: Long): Long?
 
     @Query(
         """

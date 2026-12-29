@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +54,7 @@ import app.malgyeol.core.common.clockText
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.Speaker
 import app.malgyeol.core.database.model.TranscriptLine
+import app.malgyeol.core.processing.label
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.durationText
@@ -289,17 +291,11 @@ internal fun Legend(page: TranscriptPage) {
     }
 }
 
-/** 화자를 나누기 전이면 null. 확실하지 않은 사람을 확정된 이름만으로 부르지 않는다. */
 @Composable
-internal fun LineSpeaker.label(): String? = when (this) {
-    LineSpeaker.Pending -> null
-    LineSpeaker.Unknown -> stringResource(R.string.transcript_speaker_unknown)
-    is LineSpeaker.Likely -> stringResource(R.string.transcript_speaker_likely, speaker.label())
-    is LineSpeaker.Known -> speaker.label()
-}
+internal fun LineSpeaker.label(): String? = label(LocalResources.current)
 
 @Composable
-internal fun Speaker.label(): String = name ?: stringResource(R.string.transcript_speaker, number)
+internal fun Speaker?.label(): String = label(LocalResources.current)
 
 /** 화자의 색은 확정일 때만 쓴다. */
 @Composable

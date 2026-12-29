@@ -56,6 +56,9 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     private val _position = MutableStateFlow(0L)
     val position: StateFlow<Long> = _position.asStateFlow()
 
+    /** 이 녹음을 불러올 때 시작할 자리. 정하지 않았으면 null. 불러오기 전까지는 재생 위치로 보인다. */
+    private var start: Long? = null
+
     private var controller: MediaController? = null
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java)),
@@ -76,6 +79,8 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
             {
                 if (connection.isCancelled) return@addListener
                 controller = connection.get().also { it.addListener(listener) }
+                // 이 녹음을 이미 듣고 있었으면 이어지기 전에 정한 자리로 이제 옮긴다.
+                if (isLoaded) start?.let(::startAt)
                 publish()
             },
             ContextCompat.getMainExecutor(context),
@@ -98,7 +103,7 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     fun playOrPause() {
         val player = controller ?: return
         if (isLoaded && player.isPlaying) return player.pause()
-        if (needsLoading) load(player, startMillis = 0) else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (needsLoading) load(player, start ?: 0) else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         player.play()
     }
 
@@ -107,6 +112,18 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
         val player = controller ?: return
         _state.update { if (it.repeat?.contains(positionMillis) == false) it.copy(repeat = null) else it }
         if (needsLoading) load(player, positionMillis) else player.seekTo(positionMillis)
+    }
+
+    /** 재생 위치를 옮겨 두기만 한다. 다른 녹음이 재생 중이면 건드리지 않고, 사용자가 재생을 누를 때 여기부터 듣는다. */
+    fun startAt(positionMillis: Long) {
+        start = positionMillis.takeUnless { isLoaded }
+        if (!isLoaded) {
+            _position.value = positionMillis
+            return
+        }
+        // 끝까지 들은 뒤에는 멈춘 것이 아니라서, 자리만 옮겨도 소리가 난다.
+        if (controller?.playbackState == Player.STATE_ENDED) controller?.pause()
+        seekTo(positionMillis)
     }
 
     fun playFrom(positionMillis: Long) {
@@ -146,6 +163,7 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     /** 시작할 자리를 함께 넘긴다. 불러오라고 한 뒤에 따로 옮기면 서비스가 파일을 여는 사이에 그 자리가 지워져 처음부터 나온다. */
     private fun load(player: MediaController, startMillis: Long) {
         _state.update { it.copy(hasFailed = false) }
+        start = null
         player.setMediaItem(
             MediaItem.Builder()
                 .setMediaId(recordingId)
@@ -160,7 +178,7 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
 
     private fun publish() {
         val player = controller ?: return
-        _position.value = if (isLoaded) player.currentPosition else 0
+        _position.value = if (isLoaded) player.currentPosition else start ?: 0
         _state.update {
             it.copy(
                 isReady = true,

@@ -31,13 +31,14 @@ sealed interface ProcessingStatus {
     data class Failed(override val stage: RunStage, override val progress: Float, val failure: EngineFailure) : Unfinished
     data class Cancelled(override val stage: RunStage, override val progress: Float) : Unfinished
 
-    data object Done : ProcessingStatus
+    /** @property isMissingSpeakers 화자를 나누기로 했지만 모델이 없었거나 도중에 그만두어 글만 있다. */
+    data class Done(val isMissingSpeakers: Boolean = false) : ProcessingStatus
 }
 
 /** 단계는 순서대로 하므로, 아직 끝나지 않은 첫 단계가 곧 지금의 상태다. */
 internal fun statusOf(runs: List<ProcessingRunEntity>): ProcessingStatus {
     if (runs.isEmpty()) return ProcessingStatus.None
-    val run = runs.sortedBy { it.id }.firstOrNull { it.state != RunState.DONE } ?: return ProcessingStatus.Done
+    val run = runs.sortedBy { it.id }.firstOrNull { it.state != RunState.DONE } ?: return ProcessingStatus.Done()
     val progress = if (run.totalSamples > 0) (run.processedSamples.toFloat() / run.totalSamples).coerceIn(0f, 1f) else 0f
     return when (run.state) {
         RunState.QUEUED -> ProcessingStatus.Queued(run.stage, progress)
@@ -45,6 +46,7 @@ internal fun statusOf(runs: List<ProcessingRunEntity>): ProcessingStatus {
         RunState.PAUSED -> ProcessingStatus.Paused(run.stage, progress, run.pauseReason ?: PauseReason.INTERRUPTED)
         RunState.FAILED -> ProcessingStatus.Failed(run.stage, progress, run.errorCode ?: EngineFailure.INTERNAL)
         RunState.CANCELLED -> ProcessingStatus.Cancelled(run.stage, progress)
-        RunState.DONE -> ProcessingStatus.Done
+        RunState.SKIPPED -> ProcessingStatus.Done(isMissingSpeakers = true)
+        RunState.DONE -> ProcessingStatus.Done()
     }
 }

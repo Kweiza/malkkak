@@ -2,9 +2,12 @@
 <resources>
     <string name="home_title">녹음</string>
     <string name="home_count">%1$d개</string>
-    <string name="home_search">제목 찾기</string>
+    <string name="home_search">제목과 내용에서 찾기</string>
     <string name="home_search_close">찾기 닫기</string>
     <string name="home_search_clear">지우기</string>
+    <string name="home_found_open">이 말이 나온 곳 열기</string>
+    <string name="home_found_more">%1$d줄 더 보기</string>
+    <string name="home_found_more_of">%1$s에서 %2$d줄 더 보기</string>
     <string name="home_sort_now">정렬, 지금은 %1$s</string>
     <string name="home_sort_newest">최신순</string>
     <string name="home_sort_oldest">오래된순</string>
@@ -36,6 +39,7 @@
     <string name="home_empty_title">아직 녹음이 없어요</string>
     <string name="home_empty_body">아래 마이크 단추를 누르면 바로 녹음을 시작해요. 녹음은 이 기기 안에만 저장돼요.</string>
     <string name="home_empty_filtered">여기에 맞는 녹음이 없어요</string>
+    <string name="home_empty_found">제목에도 내용에도 없는 말이에요</string>
 
     <string name="home_empty_import">가지고 있는 녹음 파일 가져오기</string>
 

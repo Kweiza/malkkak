@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
  * Room 은 마이그레이션이 끝난 뒤에 외래 키를 켜므로 옛 표를 지워도 딸린 행은 지워지지 않는다.
  */
 internal val MIGRATION_1_2 = object : Migration(1, 2) {
-    override suspend fun migrate(connection: SQLiteConnection) = STATEMENTS.forEach { connection.execSQL(it.trimIndent()) }
+    override suspend fun migrate(connection: SQLiteConnection) = connection.execAll(STATEMENTS)
 
     private val STATEMENTS = listOf(
         // 사람이 나눠 만든 화자는 모델의 칸 번호가 없다. SQLite 는 NOT NULL 을 그 자리에서 풀지 못한다.
@@ -81,3 +81,24 @@ internal val MIGRATION_1_2 = object : Migration(1, 2) {
         """,
     )
 }
+
+/** 2 → 3: 발화마다 원문을 함께 적는다. 단어와 구간은 그대로 두고 거기서 옮겨 적기만 한다. */
+internal val MIGRATION_2_3 = object : Migration(2, 3) {
+    override suspend fun migrate(connection: SQLiteConnection) = connection.execAll(STATEMENTS)
+
+    private val STATEMENTS = listOf(
+        "ALTER TABLE `utterances` ADD COLUMN `original_text` TEXT NOT NULL DEFAULT ''",
+        """
+        UPDATE `utterances` SET `original_text` = COALESCE(
+            CASE WHEN `piece` IS NULL THEN (
+                SELECT group_concat(word.`text`, ' ' ORDER BY word.`ordinal`) FROM `words` AS word
+                WHERE word.`run_id` = `utterances`.`run_id` AND word.`ordinal` BETWEEN `utterances`.`first_word` AND `utterances`.`last_word`
+            ) ELSE (
+                SELECT trim(heard.`text`, char(9, 10, 13, 32)) FROM `transcript_pieces` AS heard
+                WHERE heard.`run_id` = `utterances`.`run_id` AND heard.`ordinal` = `utterances`.`piece`
+            ) END, '')
+        """,
+    )
+}
+
+private fun SQLiteConnection.execAll(statements: List<String>) = statements.forEach { execSQL(it.trimIndent()) }

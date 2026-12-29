@@ -13,7 +13,7 @@ import org.junit.Test
 class RowStatusTest {
     @Test
     fun `모델이 없어도 이미 전사한 녹음은 전사됨이다`() {
-        assertThat(status(ProcessingStatus.Done, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_done, StatusTone.DONE))
+        assertThat(status(ProcessingStatus.Done(), hasModel = false)).isEqualTo(RowStatus(R.string.home_status_done, StatusTone.DONE))
         assertThat(status(null, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_model_missing))
         assertThat(status(null, hasModel = true)).isEqualTo(RowStatus(R.string.home_status_waiting))
     }

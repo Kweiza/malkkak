@@ -30,12 +30,16 @@ import app.malgyeol.feature.settings.licenses.LicensesRoute
 import app.malgyeol.feature.settings.models.ModelGuideHost
 import app.malgyeol.feature.settings.models.ModelsRoute
 import app.malgyeol.feature.settings.storage.StorageRoute
+import app.malgyeol.feature.transcript.FoundPlace
 import app.malgyeol.feature.transcript.TranscriptRoute
 import kotlinx.serialization.Serializable
 
 @Serializable private data object Home
 @Serializable private data object Record
-@Serializable private data class Transcript(val recordingId: String)
+
+/** 홈에서 찾은 줄로 바로 갈 때만 [lineId] 와 [query] 가 있다. */
+@Serializable private data class Transcript(val recordingId: String, val lineId: Long? = null, val query: String? = null)
+
 @Serializable private data class Export(val recordingId: String)
 @Serializable private data object Settings
 @Serializable private data object Models
@@ -67,14 +71,16 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
                     navigation.navigate(Record) { launchSingleTop = true }
                 },
                 onOpen = { navigation.navigate(Transcript(it)) { launchSingleTop = true } },
+                onOpenFound = { id, lineId, query -> navigation.navigate(Transcript(id, lineId, query)) { launchSingleTop = true } },
                 onExport = openExport,
                 onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
             )
         }
         composable<Record> { RecordingRoute(onClose = close) }
         composable<Transcript> { entry ->
-            val id = entry.toRoute<Transcript>().recordingId
-            TranscriptRoute(id, onClose = close, onExport = { openExport(id) }, onOpenModels = openModels)
+            val (id, lineId, query) = entry.toRoute<Transcript>()
+            val found = if (lineId != null && query != null) FoundPlace(lineId, query) else null
+            TranscriptRoute(id, found, onClose = close, onExport = { openExport(id) }, onOpenModels = openModels)
         }
         composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
         val back: () -> Unit = { navigation.popBackStack() }

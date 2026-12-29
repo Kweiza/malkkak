@@ -63,6 +63,19 @@ class TranscriptPageTest {
     }
 
     @Test
+    fun `다른 화면에서 찾은 줄이면 그 줄의 그 말로 간다`() {
+        val long = List(60) { if (it == 39) "여기." else if (it == 45) "예산안을" else "말" }.joinToString(" ")
+        val rows = page(line(1, 0, "예산 하나"), line(2, 90_000, long), line(3, 200_000, "예산 셋")).rows
+        val place = rows.placeOf(FoundPlace(lineId = 2, "예산"))!!
+        assertThat(rows[place.row].line.id to rows[place.row].part).isEqualTo(2L to 1)
+        assertThat(rows[place.row].text.substring(place.start, place.end)).isEqualTo("예산")
+        // 재생 위치도 줄의 처음이 아니라 그 말이다.
+        assertThat(rows[place.row].startOf(place.start)).isEqualTo(90_000L + 45 * 1_000)
+        assertThat(rows.placeOf(FoundPlace(lineId = 9, "예산"))).isNull()
+        assertThat(rows.placeOf(FoundPlace(lineId = 1, "없는 말"))).isNull()
+    }
+
+    @Test
     fun `화자별 시간에서 추정과 모름을 따로 센다`() {
         val removed = line(5, 50_000, "환청").copy(text = "", originalText = "환청")
         val failed = TranscriptLine(6, 60_000, 90_000, LineSpeaker.Unknown, "", emptyList(), isFailed = true)

@@ -89,7 +89,7 @@ private val RecordingSort.label: Int
 
 /** 창의 가운데쯤에 놓되, 창이 낮거나 글자가 크면 글만큼 늘어나 목록처럼 밀어 볼 수 있다. */
 @Composable
-internal fun EmptyList(isNarrowed: Boolean, onImport: () -> Unit) {
+internal fun EmptyList(filter: HomeFilter, isSearching: Boolean, onImport: () -> Unit) {
     Column(
         Modifier
             .heightIn(min = LocalWindowInfo.current.containerDpSize.height * 0.6f)
@@ -99,11 +99,14 @@ internal fun EmptyList(isNarrowed: Boolean, onImport: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        if (isNarrowed) {
-            Text(
-                stringResource(R.string.home_empty_filtered),
-                color = muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
-            )
+        val reason = when {
+            // 폴더 안에서 찾았으면 다른 폴더에는 있을 수 있다.
+            filter != HomeFilter.All -> R.string.home_empty_filtered
+            isSearching -> R.string.home_empty_found
+            else -> null
+        }
+        if (reason != null) {
+            Text(stringResource(reason), color = muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         } else {
             Text(stringResource(R.string.home_empty_title), textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall)
             Text(

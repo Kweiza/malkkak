@@ -40,24 +40,26 @@ import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.core.ui.tabular
 
-/** 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 끝난 뒤에는 없다. */
+/** 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 빠짐없이 끝난 뒤에는 없다. */
 @Composable
 internal fun ProcessingPanel(
     status: ProcessingStatus,
     hasModel: Boolean,
+    hasSpeakerModel: Boolean,
     defaultStyle: TranscriptStyle,
     onStart: (TranscriptStyle) -> Unit,
     onStop: () -> Unit,
     onResume: () -> Unit,
+    onSeparateSpeakers: () -> Unit,
     onOpenModels: () -> Unit,
 ) {
-    if (status == ProcessingStatus.Done) return
+    if (status is ProcessingStatus.Done && !status.isMissingSpeakers) return
     Panel {
         Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
                 ProcessingStatus.None -> if (hasModel) StartForm(defaultStyle, onStart) else MissingModel(onOpenModels)
                 is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onOpenModels)
-                ProcessingStatus.Done -> Unit
+                is ProcessingStatus.Done -> MissingSpeakers(hasSpeakerModel, onSeparateSpeakers, onOpenModels)
             }
         }
     }
@@ -71,6 +73,17 @@ private fun MissingModel(onOpenModels: () -> Unit) {
         stringResource(R.string.transcript_model_missing_title), stringResource(R.string.transcript_model_missing_body),
     )
     Button(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
+}
+
+/** 글은 다 옮겼지만 화자를 나누지 못했다. */
+@Composable
+private fun MissingSpeakers(hasModel: Boolean, onSeparate: () -> Unit, onOpenModels: () -> Unit) {
+    TitleAndDescription(
+        stringResource(R.string.transcript_speakers_missing_title),
+        stringResource(if (hasModel) R.string.transcript_speakers_ready_body else R.string.transcript_speakers_missing_body),
+    )
+    if (hasModel) Button(onSeparate, WideButton) { Text(stringResource(R.string.transcript_separate)) }
+    else Button(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
 }
 
 @Composable
@@ -133,6 +146,14 @@ internal fun RestartDialog(defaultStyle: TranscriptStyle, onRestart: (Transcript
         Box(Modifier.padding(start = SheetPadding, top = 16.dp, end = SheetPadding)) { StylePicker(style) { style = it } }
     }
 }
+
+/** 화자를 나누기로 해 두었는데 그 모델이 없다. 몇십 분 걸려 전사한 뒤가 아니라 시작하기 전에 고르게 한다. */
+@Composable
+internal fun NoSpeakerModelDialog(onStart: () -> Unit, onOpenModels: () -> Unit, onDismiss: () -> Unit) = AppDialog(
+    stringResource(R.string.transcript_no_speaker_model_title), onDismiss,
+    confirm = DialogAction(stringResource(R.string.transcript_start_without_speakers)) { onDismiss(); onStart() },
+    dismiss = DialogAction(stringResource(R.string.transcript_install_model)) { onDismiss(); onOpenModels() },
+) { DialogText(stringResource(R.string.transcript_no_speaker_model_body)) }
 
 private val MODEL_FAILURES = setOf(EngineFailure.MODEL_MISSING, EngineFailure.MODEL_UNUSABLE)
 

@@ -1,26 +1,16 @@
 package app.malgyeol.core.database
 
 import androidx.room3.Room
-import app.malgyeol.core.common.ProcessSession
-import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.database.model.EditChange
 import app.malgyeol.core.database.model.LinePlace
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.LineSplit
-import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.SpeakerPick
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.Transcript
-import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.database.model.person
-import app.malgyeol.core.inference.Attribution
-import app.malgyeol.core.inference.ComputeDevice
-import app.malgyeol.core.inference.Placement
-import app.malgyeol.core.inference.RecognizedWord
-import app.malgyeol.core.inference.SpokenUtterance
-import app.malgyeol.core.inference.TranscriptPiece
 import app.malgyeol.core.inference.WordSpeaker
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -53,26 +43,10 @@ class TranscriptEditorTest {
             .build()
         transcripts = TranscriptRepository(database)
         editor = TranscriptEditor(database)
-        RecordingRepository(database, ProcessSession("시험"), RecordingFiles(folder.root), Dispatchers.IO)
-            .begin(NewRecording("a", "a", 0, null, 48_000, 1))
-        val lines = listOf(0 to "이번 피그마 연동 됐나요", 1 to "네 피그마 됐어요", 2 to "저도 봤어요", 0 to "좋아요")
-        val slots = lines.flatMap { (slot, text) -> text.split(' ').map { slot } }
-        val words = lines.flatMap { it.second.split(' ') }.mapIndexed { i, text -> RecognizedWord(text, i * 1_000L, i * 1_000L + 800) }
-        val processing = ProcessingRepository(database)
-        processing.enqueue("a", TranscriptOptions(), now = 0)
-        val transcribe = processing.next()!!
-        val piece = TranscriptPiece(0, 160_000, words.joinToString(" ") { it.text }, words)
-        processing.savePieces(transcribe.id, listOf(piece), 160_000, now = 1)
-        processing.finishTranscription(transcribe.id, CPU, now = 2)
-        var from = 0
-        val utterances = lines.map { (slot, text) ->
-            val count = text.split(' ').size
-            SpokenUtterance(slot, from, count, 0, 0, words[from].startMillis, words[from + count - 1].endMillis).also { from += count }
+        val lines = listOf(Said(0, "이번 피그마 연동 됐나요"), Said(1, "네 피그마 됐어요"), Said(2, "저도 봤어요"), Said(0, "좋아요"))
+        database.saveTranscript("a", lines) { word, slot ->
+            WordSpeaker(slot, 0.9f, isUncertain = slot == 2, isOverlapped = word == 7, otherSlot = if (word == 7) 0 else null)
         }
-        val by = slots.mapIndexed { i, slot ->
-            WordSpeaker(slot, 0.9f, isUncertain = slot == 2, isOverlapped = i == 7, otherSlot = if (i == 7) 0 else null)
-        }
-        processing.finishDiarization(processing.next()!!, CPU, Attribution(by, utterances), now = 3)
         original = read(TranscriptVersion.ORIGINAL)
         assertThat(read()).isEqualTo(original)
     }
@@ -245,9 +219,5 @@ class TranscriptEditorTest {
     fun `단어가 하나도 안 남는 자리에서는 나누지 않는다`() = runTest {
         for (at in listOf(0, 4, 9)) assertThat(editor.split(line(0), LineSplit(at, "가", "나"), now = 10)).isNull()
         assertThat(edits()).isEmpty()
-    }
-
-    private companion object {
-        val CPU = Placement(ComputeDevice.CPU, 0.0)
     }
 }

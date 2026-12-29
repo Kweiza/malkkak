@@ -164,9 +164,9 @@ private fun Transcription(
         PanelDivider()
         WideRow {
             val body = when (missing) {
-                null -> auto.body
                 ModelRole.TRANSCRIPTION -> R.string.settings_auto_no_model
-                ModelRole.DIARIZATION -> R.string.settings_auto_no_speaker_model
+                // 화자 나누기 모델만 없으면 글은 저절로 옮긴다. 없다는 말은 바로 위 줄에 있다.
+                ModelRole.DIARIZATION, null -> auto.body
             }
             TitleAndDescription(stringResource(R.string.settings_auto_title), stringResource(body))
             ChoiceRow(AutoTranscription.entries, auto, { stringResource(it.label) }, onAuto)

@@ -126,7 +126,7 @@ class RecordingFlowTest {
         app.tapText("즐겨찾기")
         app.seeText("주간 회의")
 
-        app.tapDescription("제목 찾기")
+        app.tapDescription("제목과 내용에서 찾기")
         app.typeText("없는 제목")
         app.seeText("여기에 맞는 녹음이 없어요")
         app.typeText("회의")

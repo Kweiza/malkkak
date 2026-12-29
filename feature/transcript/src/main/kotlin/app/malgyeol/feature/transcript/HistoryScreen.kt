@@ -95,13 +95,13 @@ private fun EditChange.title(): String = when (this) {
     is EditChange.Text -> stringResource(R.string.transcript_history_text, clockText(change.line.startMillis))
     is EditChange.Terms -> stringResource(R.string.transcript_history_terms, changes.size)
     is EditChange.Speakers -> {
-        val speaker = to?.label() ?: stringResource(R.string.transcript_speaker_unknown)
+        val speaker = to.label()
         lines.singleOrNull()?.let { stringResource(R.string.transcript_history_speaker, clockText(it.startMillis), speaker) }
             ?: stringResource(R.string.transcript_history_speakers, lines.size, speaker)
     }
     is EditChange.Split -> stringResource(R.string.transcript_history_split, clockText(line.startMillis))
     is EditChange.Rename -> {
-        val numbered = stringResource(R.string.transcript_speaker, speaker.number)
+        val numbered = speaker.copy(name = null).label()
         stringResource(R.string.transcript_history_rename, from ?: numbered, to ?: numbered)
     }
     is EditChange.Merge -> stringResource(R.string.transcript_history_merge, from.label(), into.label())

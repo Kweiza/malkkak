@@ -24,9 +24,14 @@ class Unheard(val startMillis: Int, val endMillis: Int) : SeedLine
 /**
  * 엔진을 돌리지 않고, 전사와 화자 분리가 끝난 것과 같은 행을 녹음 [recording] 에 넣는 SQL.
  *
- * 줄의 번호는 1 부터 차례대로, 화자의 번호는 칸([Spoken.slot]) 더하기 1 이다. 버전 1 과 2 의 DB 에 모두 맞는 열만 쓴다.
+ * 줄의 번호는 1 부터 차례대로, 화자의 번호는 칸([Spoken.slot]) 더하기 1 이다. 버전 3 부터는 줄마다 원문도 적는다.
  */
-fun transcriptStatements(recording: String, lines: List<SeedLine>, names: Map<Int, String> = emptyMap()): List<String> = buildList {
+fun transcriptStatements(
+    recording: String,
+    lines: List<SeedLine>,
+    version: Int = LATEST,
+    names: Map<Int, String> = emptyMap(),
+): List<String> = buildList {
     add(
         "INSERT INTO processing_runs (id, recording_id, stage, state, processed_samples, total_samples, idle_starts, created_at, updated_at) " +
             "VALUES (1, '$recording', 'TRANSCRIBE', 'DONE', 1, 1, 0, 0, 0), (2, '$recording', 'DIARIZE', 'DONE', 1, 1, 0, 0, 0)",
@@ -36,11 +41,13 @@ fun transcriptStatements(recording: String, lines: List<SeedLine>, names: Map<In
     }
     var word = 0
     lines.forEachIndexed { piece, line ->
-        val columns = "INSERT INTO utterances (id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id) VALUES (${piece + 1}, 1"
+        val hasOriginal = version >= 3
+        val columns = "INSERT INTO utterances (id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id" +
+            (if (hasOriginal) ", original_text" else "") + ") VALUES (${piece + 1}, 1"
         when (line) {
             is Unheard -> {
                 add(pieceOf(piece, line.startMillis, line.endMillis, "", isFailed = true))
-                add("$columns, NULL, NULL, $piece, ${line.startMillis}, ${line.endMillis}, NULL)")
+                add("$columns, NULL, NULL, $piece, ${line.startMillis}, ${line.endMillis}, NULL${if (hasOriginal) ", ''" else ""})")
             }
             is Spoken -> {
                 add(pieceOf(piece, line.startMillis, line.endMillis, line.text, isFailed = false))
@@ -50,7 +57,7 @@ fun transcriptStatements(recording: String, lines: List<SeedLine>, names: Map<In
                     add("INSERT INTO word_speakers VALUES (1, $word, ${line.slot + 1}, 0.9, ${if (line.isUncertain) 1 else 0}, 0, NULL)")
                     word++
                 }
-                add("$columns, $first, ${word - 1}, NULL, ${line.startMillis}, ${line.endMillis}, ${line.slot + 1})")
+                add("$columns, $first, ${word - 1}, NULL, ${line.startMillis}, ${line.endMillis}, ${line.slot + 1}${if (hasOriginal) ", ${line.text.quoted()}" else ""})")
             }
         }
     }
@@ -67,7 +74,7 @@ fun String?.quoted(): String = if (this == null) "NULL" else "'${replace("'", "'
  *
  * [version] 버전의 앱이 만든 것과 같은 DB 를 새로 만들므로 앱을 열기 전에 부른다. [then] 은 전사를 넣은 뒤에 실행한다.
  */
-fun MalgyeolRobot.seedRecording(title: String, seconds: Int, lines: List<SeedLine>, version: Int = 2, then: List<String> = emptyList()) {
+fun MalgyeolRobot.seedRecording(title: String, seconds: Int, lines: List<SeedLine>, version: Int = LATEST, then: List<String> = emptyList()) {
     val bytes = seconds * 1000 * SAMPLES_PER_MILLI * 2
     val audio = "files/recordings/$RECORDING/audio.wav"
     writeAppFile(audio, wavHeader(bytes))
@@ -75,7 +82,7 @@ fun MalgyeolRobot.seedRecording(title: String, seconds: Int, lines: List<SeedLin
     shell("run-as $packageName truncate -s ${WAV_HEADER_BYTES + bytes} $audio")
     val recording = "INSERT INTO recordings VALUES ('$RECORDING', ${title.quoted()}, 1766970000000, ${seconds * 1000}, " +
         "${WAV_HEADER_BYTES + bytes}, 'SAVED', NULL, 0, 0, NULL, 16000, 1, NULL, NULL)"
-    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines) + then)
+    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines, version) + then)
 }
 
 private fun wavHeader(dataBytes: Int): ByteArray =
@@ -84,6 +91,9 @@ private fun wavHeader(dataBytes: Int): ByteArray =
         .putShort(1).putShort(1).putInt(16_000).putInt(32_000).putShort(2).putShort(16)
         .put("data".toByteArray()).putInt(dataBytes)
         .array()
+
+/** 지금 앱의 DB 버전. */
+const val LATEST = 3
 
 private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
 private const val RECORDING = "seeded"

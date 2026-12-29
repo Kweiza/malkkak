@@ -38,7 +38,6 @@ class RecordingRepository @Inject constructor(
     // ---- 보기 ----
 
     fun observe(query: RecordingQuery): Flow<List<Recording>> = recordings.observe(
-        titlePattern = "%${query.titleContains.trim().escapeLike()}%",
         folderId = query.folderId,
         favoritesOnly = query.favoritesOnly,
         oldestFirst = query.sort == RecordingSort.OLDEST,
@@ -130,8 +129,6 @@ class RecordingRepository @Inject constructor(
     /** 폴더만 없어지고 녹음은 「폴더 없음」으로 남는다. */
     suspend fun deleteFolder(id: Long) = folders.delete(id)
 }
-
-private fun String.escapeLike() = replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 private fun NewRecording.toEntity(captureSession: String) = RecordingEntity(
     id = id,
