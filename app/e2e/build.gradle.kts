@@ -18,6 +18,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // 커밋해 둔 스키마로 어느 버전의 DB 든 만들어 심는다. 시험 앱에만 들어간다.
+    val database = rootDir.resolve("core/database")
+    sourceSets.getByName("main") {
+        kotlin.directories += "$database/src/sharedTest/kotlin"
+        assets.directories += "$database/schemas"
+    }
     experimentalProperties["android.experimental.self-instrumenting"] = true
 }
 

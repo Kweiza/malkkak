@@ -21,10 +21,7 @@ class ImportFlowTest {
 
     @Before
     fun setUp() {
-        app.clearTestData()
-        app.device.wakeUp()
-        app.shell("wm dismiss-keyguard")
-        app.grantPermissions()
+        app.prepare()
     }
 
     @After

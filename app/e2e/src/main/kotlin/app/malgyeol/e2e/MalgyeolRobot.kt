@@ -1,8 +1,11 @@
 package app.malgyeol.e2e
 
 import android.content.Intent
+import android.graphics.RectF
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -74,15 +77,46 @@ class MalgyeolRobot {
         writeAppFile("files/datastore/models.preferences_pb", GUIDE_SEEN)
     }
 
+    /** 아무것도 없는 앱을 열 수 있게 기기를 갖춘다. 앱은 열지 않는다. */
+    fun prepare() {
+        clearTestData()
+        device.wakeUp()
+        shell("wm dismiss-keyguard")
+        // 앞 시험이 알림창을 연 채 실패했을 수 있다.
+        shell("cmd statusbar collapse")
+        // 새 에뮬레이터의 키보드는 펜으로 써 보라는 창을 띄워 입력창을 가린다.
+        if (isEmulator) shell("settings put secure stylus_handwriting_enabled 0")
+        grantPermissions()
+    }
+
     /** 시험용 앱의 자료에 파일을 쓴다. 셸을 거치지 않아 내용이 그대로 들어간다. */
-    fun writeAppFile(path: String, text: String) {
+    fun writeAppFile(path: String, text: String) = writeAppFile(path, text.toByteArray())
+
+    fun writeAppFile(path: String, bytes: ByteArray) {
         shell("run-as $packageName mkdir -p ${path.substringBeforeLast('/')}")
         val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("run-as $packageName tee $path")
-        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(text.toByteArray()) }
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(bytes) }
         ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
     }
 
+    fun readAppFile(path: String): String = shell("run-as $packageName cat $path")
+
     fun appFiles(path: String): String = shell("run-as $packageName find $path")
+
+    /** 시험 앱에 넣어 둔 파일. */
+    fun testAsset(path: String): String = instrumentation.context.assets.open(path).use { it.readBytes().decodeToString() }
+
+    /** 앱의 DB 에 [statements] 를 한 묶음으로 실행하고 나온 것을 돌려준다. 앱이 꺼져 있을 때만 부른다. sqlite3 는 에뮬레이터에만 있다. */
+    fun sql(statements: List<String>): String {
+        val script = listOf("BEGIN") + statements + listOf("COMMIT", "SELECT '$SQL_DONE'")
+        shell("run-as $packageName mkdir -p databases")
+        writeAppFile(SQL_FILE, script.joinToString(";\n", postfix = ";\n"))
+        val said = shell("run-as $packageName sqlite3 -bail -init $SQL_FILE databases/malgyeol.db .exit")
+        shell("run-as $packageName rm $SQL_FILE")
+        // 틀린 SQL 의 까닭은 표준 오류로 나가 여기서 볼 수 없다. 끝까지 갔는지로 안다.
+        check(said.endsWith(SQL_DONE)) { "SQL 이 끝까지 가지 않았다: $said" }
+        return said.removeSuffix(SQL_DONE).trim()
+    }
 
     /** 메모리가 모자라 시스템이 끈 것처럼 프로세스만 죽인다. 「강제 종료」와 달리 맡겨 둔 작업은 남는다. */
     fun killProcess() {
@@ -173,21 +207,89 @@ class MalgyeolRobot {
         device.findObjects(By.text(text)).last().click()
     }
 
+    fun scrollToText(text: String) = scrollTo(By.text(text))
+
     /** 화면 가운데쯤에 보일 때까지 올린다. 단추가 아래에서 잘리지 않게 한다. */
-    fun scrollToText(text: String) {
+    fun scrollTo(selector: BySelector) = scroll(selector, from = 2, to = 1) { it.visibleBounds.bottom < device.displayHeight * 3 / 4 }
+
+    /** 지나온 위쪽으로 되돌아간다. */
+    fun scrollBackTo(selector: BySelector) = scroll(selector, from = 1, to = 2) { true }
+
+    /** 화면 높이의 3분의 [from] 에서 3분의 [to] 로 민다. */
+    private fun scroll(selector: BySelector, from: Int, to: Int, isPlaced: (UiObject2) -> Boolean) {
         repeat(8) {
             instrumentation.uiAutomation.clearCache()
-            val found = device.findObject(By.text(text))
-            if (found != null && found.visibleBounds.bottom < device.displayHeight * 3 / 4) return
-            device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 30)
+            val found = device.findObject(selector)
+            if (found != null && isPlaced(found)) return
+            device.swipe(device.displayWidth / 2, device.displayHeight * from / 3, device.displayWidth / 2, device.displayHeight * to / 3, 30)
             Thread.sleep(400)
         }
-        see(By.text(text))
+        see(selector)
     }
 
-    fun typeText(text: String) {
-        on(By.clazz("android.widget.EditText")) { it.text = text }
-        see(By.clazz("android.widget.EditText").text(text))
+    fun gone(selector: BySelector) {
+        if (!device.wait(Until.gone(selector), TIMEOUT_MILLIS)) throw AssertionError("사라지지 않았다: $selector")
+    }
+
+    /** 입력창에 [text] 를 넣는다. 여럿이면 위에서 [field] 번째(0 부터)에 넣는다. */
+    fun typeText(text: String, field: Int = 0) {
+        val input = By.clazz("android.widget.EditText")
+        on(input) { device.findObjects(input).sortedBy { it.visibleBounds.top }[field].text = text }
+        if (text.isNotEmpty()) see(By.clazz("android.widget.EditText").text(text))
+    }
+
+    // ---- 글자 자리 ----
+    // 글 안의 낱말 하나를 다루는 길은 UiObject2 에 없다. 화면 읽기 프로그램이 쓰는 길을 그대로 쓴다.
+
+    /**
+     * 화면에 있는 [text] 가운데 [word] 를 누른다.
+     *
+     * 재생하는 동안에는 글이 그대로 있어도 글자의 자리를 빼고 답할 때가 있다(40번에 5번). 답할 때까지 묻는다.
+     */
+    fun tapWord(text: String, word: String) {
+        val request = Bundle().apply {
+            putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, text.indexOf(word))
+            putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, word.length)
+        }
+        val key = AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
+        val place = await("「$text」 가운데 「$word」 의 자리") {
+            findNode { it.text?.toString() == text }?.takeIf { it.refreshWithExtraData(key, request) }
+                ?.extras?.getParcelableArray(key, RectF::class.java)?.getOrNull(word.length / 2)
+        }
+        device.click(place.centerX().toInt(), place.centerY().toInt())
+    }
+
+    /** 고치는 중인 글에서 [word] 바로 앞에 커서를 둔다. */
+    fun placeCursorBefore(word: String) {
+        val input = node("입력창") { it.isEditable }
+        val at = input.text.indexOf(word)
+        val selection = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, at)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, at)
+        }
+        check(at >= 0 && input.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection)) { "커서를 「$word」 앞에 두지 못했다" }
+    }
+
+    /** 재생 위치(초). 막대가 화면 읽기 프로그램에 말하는 「1:30 가운데 0:50」 에서 읽는다. */
+    fun playbackSeconds(): Int =
+        seconds(node("재생 위치") { it.contentDescription == "재생 위치" }.stateDescription.toString().substringAfterLast(' '))
+
+    private fun node(name: String, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo = await(name) { findNode(matches) }
+
+    private fun findNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        fun AccessibilityNodeInfo.find(): AccessibilityNodeInfo? =
+            if (matches(this)) this else (0 until childCount).firstNotNullOfOrNull { getChild(it)?.find() }
+        instrumentation.uiAutomation.clearCache()
+        return instrumentation.uiAutomation.rootInActiveWindow?.find()
+    }
+
+    private fun <T : Any> await(name: String, find: () -> T?): T {
+        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
+        while (System.currentTimeMillis() < deadline) {
+            find()?.let { return it }
+            Thread.sleep(200)
+        }
+        throw AssertionError("화면에서 찾지 못했다: $name\n보이는 것: ${visibleTexts()}")
     }
 
     /** 뒤로 가기로 창을 닫는다. 키보드나 닫히는 중인 창이 첫 번째를 먹을 수 있어 사라질 때까지 한다. */
@@ -236,6 +338,8 @@ class MalgyeolRobot {
         /** `ModelSettings` 의 guide_seen = true 를 DataStore 가 저장하는 꼴(protobuf) 그대로 적은 것. */
         const val GUIDE_SEEN = "\n\u0010\n\nguide_seen\u0012\u0002\b\u0001"
 
+        const val SQL_FILE = "files/statements.sql"
+        const val SQL_DONE = "끝까지 실행함"
         const val FILLER = "/data/local/tmp/malgyeol_filler"
         const val TIMEOUT_MILLIS = 40_000L
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L

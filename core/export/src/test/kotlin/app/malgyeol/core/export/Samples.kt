@@ -21,24 +21,48 @@ internal fun spoken(
     text: String,
     speaker: ExportSpeaker = ExportSpeaker.NotSeparated,
     step: Long = 400,
-    edited: String? = null,
-    change: (Int, ExportWord) -> ExportWord = { _, word -> word },
+    change: (Int, ExportSpan) -> ExportSpan = { _, word -> word },
 ): ExportUtterance {
     val words = text.split(" ").mapIndexed { index, word ->
-        change(index, ExportWord(word, startMillis + index * step, startMillis + (index + 1) * step))
+        change(index, ExportSpan(word, ExportTime(startMillis + index * step, startMillis + (index + 1) * step)))
     }
-    return ExportUtterance(startMillis, words.last().endMillis, speaker, text, edited, words)
+    return ExportUtterance(startMillis, words.last().time!!.endMillis, speaker, words)
 }
 
-internal fun documentOf(vararg utterances: ExportUtterance, durationMillis: Long = 4_000_000) = ExportDocument(
+/** [from]..[to] 번째 낱말을 [text] 로 바꿔 쓴 발화. 바꾼 말은 그 낱말들이 있던 시간을 통째로 쓴다. */
+internal fun ExportUtterance.rewritten(from: Int, to: Int, text: String): ExportUtterance {
+    val old = spans.subList(from, to + 1)
+    val new = ExportSpan(
+        text, ExportTime(old.first().time!!.startMillis, old.last().time!!.endMillis), isEdited = true,
+        isSpeakerUncertain = old.any { it.isSpeakerUncertain }, isOverlapped = old.any { it.isOverlapped },
+    )
+    return copy(spans = spans.take(from) + new + spans.drop(to + 1), isEdited = true)
+}
+
+/** 원래 없던 [text] 를 [at] 번째 앞에 끼워 넣은 발화. 언제 한 말인지 모른다. */
+internal fun ExportUtterance.inserted(at: Int, text: String) =
+    copy(spans = spans.take(at) + ExportSpan(text, time = null, isEdited = true) + spans.drop(at), isEdited = true)
+
+/** 단어마다의 시각을 맞추지 못한 발화. */
+internal fun untimed(startMillis: Long, endMillis: Long, speaker: ExportSpeaker, text: String) =
+    ExportUtterance(startMillis, endMillis, speaker, listOf(ExportSpan(text, time = null)))
+
+internal fun documentOf(
+    vararg utterances: ExportUtterance,
+    durationMillis: Long = 4_000_000,
+    version: TextVersion = TextVersion.EDITED,
+) = ExportDocument(
     title = "3분기 *매출* 회의 <초안>",
     startedAt = OffsetDateTime.parse("2026-12-29T15:04:05+09:00"),
     durationMillis = durationMillis,
+    version = version,
     utterances = utterances.toList(),
 )
 
+private val numbers = spoken(12_000, "저희 팀은 삼사분기 매출이 목표를 넘었습니다.", person(3))
+
 /** 기준 출력이 보는 녹음. 형식마다 까다로운 것을 한 번씩 담는다. */
-internal val meeting = documentOf(
+private fun meetingWith(version: TextVersion, numbers: ExportUtterance) = documentOf(
     spoken(1_200, "안녕하세요. 회의 시작하겠습니다.", person(1, "김 팀장")),
     spoken(4_000, "네.", person(2), step = 180),
     // 두 사람이 함께 말하고, 뒤의 두 단어는 누구 말인지 확실하지 않다.
@@ -47,11 +71,10 @@ internal val meeting = documentOf(
     },
     spoken(5_900, "아, 잠깐만요", person(2, isUncertain = true)),
     spoken(9_000, "- 그건 # 제가 1. 확인 [해] 볼게요_", ExportSpeaker.Unknown),
-    // 사람이 가운데를 고쳤다.
-    spoken(12_000, "저희 팀은 삼사분기 매출이 목표를 넘었습니다.", person(3), edited = "저희 팀은 3/4분기 총 매출이 목표를 넘었습니다."),
+    numbers,
     // 글은 있지만 단어마다의 시각을 맞추지 못했다.
-    ExportUtterance(20_000, 24_000, person(2), "시각을 맞추지 못한 말입니다"),
-    ExportUtterance(30_000, 55_000, ExportSpeaker.Unknown, originalText = "", isFailed = true),
+    untimed(20_000, 24_000, person(2), "시각을 맞추지 못한 말입니다"),
+    ExportUtterance(30_000, 55_000, ExportSpeaker.Unknown, spans = emptyList(), isFailed = true),
     // 한 시간을 넘긴 자리에서 쉬지 않고 길게 말한다.
     spoken(
         3_605_040,
@@ -60,4 +83,9 @@ internal val meeting = documentOf(
         person(1, "김 팀장"),
         step = 350,
     ),
+    version = version,
 )
+
+/** 사람이 한 곳을 바꿔 쓰고 한 곳에 끼워 넣었다. */
+internal val meeting = meetingWith(TextVersion.EDITED, numbers.rewritten(2, 2, "3/4분기 총").inserted(5, "크게"))
+internal val untouchedMeeting = meetingWith(TextVersion.ORIGINAL, numbers)

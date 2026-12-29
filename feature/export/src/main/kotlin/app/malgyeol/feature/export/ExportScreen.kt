@@ -65,6 +65,7 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
     val viewModel = hiltViewModel<ExportViewModel, ExportViewModel.Factory>(key = recordingId) { it.create(recordingId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val choice by viewModel.choice.collectAsStateWithLifecycle()
+    val version by viewModel.version.collectAsStateWithLifecycle()
     val options by viewModel.options.collectAsStateWithLifecycle()
     val isWorking by viewModel.isWorking.collectAsStateWithLifecycle()
     val hasShareFailed by viewModel.hasShareFailed.collectAsStateWithLifecycle()
@@ -99,7 +100,7 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
         ) {
             Choices(shown, choice, viewModel::choose)
             if (!shown.hasText) Note(stringResource(R.string.export_no_text))
-            (choice as? ExportChoice.Text)?.let { Options(shown, it.format, options, viewModel::change) }
+            (choice as? ExportChoice.Text)?.let { Options(shown, it.format, version, viewModel::choose, options, viewModel::change) }
         }
     }
 
@@ -156,6 +157,8 @@ private fun ExportFormat.texts(): Pair<Int, Int> = when (this) {
 private fun Options(
     state: ExportState,
     format: ExportFormat,
+    version: TextVersion,
+    onVersion: (TextVersion) -> Unit,
     options: ExportOptions,
     onChange: ((ExportOptions) -> ExportOptions) -> Unit,
 ) {
@@ -182,9 +185,10 @@ private fun Options(
             }
         }
         if (state.hasEdits) {
-            row(R.string.export_option_edited, R.string.export_option_edited_body, options.version == TextVersion.EDITED) { old, isOn ->
-                old.copy(version = if (isOn) TextVersion.EDITED else TextVersion.ORIGINAL)
-            }
+            SwitchRow(
+                stringResource(R.string.export_option_edited), stringResource(R.string.export_option_edited_body),
+                version == TextVersion.EDITED,
+            ) { isOn -> onVersion(if (isOn) TextVersion.EDITED else TextVersion.ORIGINAL) }
         }
     }
 }

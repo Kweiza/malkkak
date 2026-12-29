@@ -14,6 +14,7 @@ import app.malgyeol.core.database.model.RecordingState
 import app.malgyeol.core.export.ExportDocument
 import app.malgyeol.core.export.ExportOptions
 import app.malgyeol.core.export.ExportSpeaker
+import app.malgyeol.core.export.TextVersion
 import app.malgyeol.core.export.exportFileName
 import app.malgyeol.core.export.render
 import dagger.assisted.Assisted
@@ -35,20 +36,31 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** 같은 전사의 두 판. 어느 쪽을 고르든 글, 화자, 줄이 한 판에서만 나온다. */
+data class ExportVersions(val original: ExportDocument, val edited: ExportDocument) {
+    /** 고친 것이 하나라도 있어 두 판이 다르다. */
+    val differ: Boolean = original.utterances != edited.utterances
+
+    operator fun get(version: TextVersion): ExportDocument = when (version) {
+        TextVersion.ORIGINAL -> original
+        TextVersion.EDITED -> edited
+    }
+}
+
 /** 녹음의 전사 결과를 내보낼 꼴로 준다. 결과가 없으면 null 이고, 그러면 화면은 소리만 내보낸다. */
 fun interface TranscriptsForExport {
-    fun observe(recordingId: String): Flow<ExportDocument?>
+    fun observe(recordingId: String): Flow<ExportVersions?>
 }
 
 internal data class ExportState(
     val title: String,
     /** 파일이 없거나 아직 마무리하지 못한 녹음이면 null. */
     val audio: AudioToExport?,
-    val document: ExportDocument?,
+    val transcript: ExportVersions?,
 ) {
-    val hasText: Boolean get() = document != null && document.utterances.isNotEmpty()
-    val hasSpeakers: Boolean get() = document != null && document.utterances.any { it.speaker != ExportSpeaker.NotSeparated }
-    val hasEdits: Boolean get() = document != null && document.utterances.any { it.editedText != null }
+    val hasText: Boolean get() = transcript != null && transcript.original.utterances.isNotEmpty()
+    val hasSpeakers: Boolean get() = transcript != null && transcript.original.utterances.any { it.speaker != ExportSpeaker.NotSeparated }
+    val hasEdits: Boolean get() = transcript?.differ == true
 }
 
 @HiltViewModel(assistedFactory = ExportViewModel.Factory::class)
@@ -68,12 +80,15 @@ internal class ExportViewModel @AssistedInject constructor(
             recording to recording?.takeIf { it.state == RecordingState.SAVED }?.let { files.audioToExport(recordingId) }
         }.flowOn(io),
         transcripts.observe(recordingId),
-    ) { (recording, audio), document ->
-        recording?.let { ExportState(it.title, audio, document) }
+    ) { (recording, audio), transcript ->
+        recording?.let { ExportState(it.title, audio, transcript) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _choice = MutableStateFlow<ExportChoice>(ExportChoice.Audio)
     val choice: StateFlow<ExportChoice> = _choice.asStateFlow()
+
+    private val _version = MutableStateFlow(TextVersion.EDITED)
+    val version: StateFlow<TextVersion> = _version.asStateFlow()
 
     private val _options = MutableStateFlow(ExportOptions())
     val options: StateFlow<ExportOptions> = _options.asStateFlow()
@@ -91,6 +106,10 @@ internal class ExportViewModel @AssistedInject constructor(
         _choice.value = choice
     }
 
+    fun choose(version: TextVersion) {
+        _version.value = version
+    }
+
     fun change(edit: (ExportOptions) -> ExportOptions) = _options.update(edit)
 
     fun acknowledgeShareFailure() {
@@ -105,7 +124,7 @@ internal class ExportViewModel @AssistedInject constructor(
             ExportChoice.Audio -> state.audio?.let {
                 ExportPayload.Stored(exportFileName(state.title, it.extension, fallback), it.mimeType, it.file)
             }
-            is ExportChoice.Text -> state.document?.takeIf { state.hasText }?.let {
+            is ExportChoice.Text -> state.transcript?.takeIf { state.hasText }?.get(version.value)?.let {
                 val (options, labels) = options.value to context.resources.exportLabels()
                 ExportPayload.Written(exportFileName(state.title, choice.format.extension, fallback), choice.format.mimeType) {
                     it.render(choice.format, options, labels)

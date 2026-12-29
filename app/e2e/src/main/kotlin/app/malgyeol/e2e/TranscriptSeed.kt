@@ -1,0 +1,91 @@
+package app.malgyeol.e2e
+
+import app.malgyeol.core.database.schemaStatements
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** 심을 전사의 한 줄. */
+sealed interface SeedLine
+
+/** 말한 줄. 낱말마다 시작한 때(ms)를 적고, 모두 [WORD_MILLIS] 동안 말한 것으로 친다. */
+class Spoken(val slot: Int, vararg val words: Pair<Int, String>, val isUncertain: Boolean = false) : SeedLine {
+    val startMillis = words.first().first
+    val endMillis = words.last().first + WORD_MILLIS
+    val text = words.joinToString(" ") { it.second }
+
+    companion object {
+        const val WORD_MILLIS = 400
+    }
+}
+
+/** 전사하지 못한 구간. */
+class Unheard(val startMillis: Int, val endMillis: Int) : SeedLine
+
+/**
+ * 엔진을 돌리지 않고, 전사와 화자 분리가 끝난 것과 같은 행을 녹음 [recording] 에 넣는 SQL.
+ *
+ * 줄의 번호는 1 부터 차례대로, 화자의 번호는 칸([Spoken.slot]) 더하기 1 이다. 버전 1 과 2 의 DB 에 모두 맞는 열만 쓴다.
+ */
+fun transcriptStatements(recording: String, lines: List<SeedLine>, names: Map<Int, String> = emptyMap()): List<String> = buildList {
+    add(
+        "INSERT INTO processing_runs (id, recording_id, stage, state, processed_samples, total_samples, idle_starts, created_at, updated_at) " +
+            "VALUES (1, '$recording', 'TRANSCRIBE', 'DONE', 1, 1, 0, 0, 0), (2, '$recording', 'DIARIZE', 'DONE', 1, 1, 0, 0, 0)",
+    )
+    for (slot in lines.filterIsInstance<Spoken>().map { it.slot }.distinct().sorted()) {
+        add("INSERT INTO speakers (id, run_id, slot, name) VALUES (${slot + 1}, 2, $slot, ${names[slot].quoted()})")
+    }
+    var word = 0
+    lines.forEachIndexed { piece, line ->
+        val columns = "INSERT INTO utterances (id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id) VALUES (${piece + 1}, 1"
+        when (line) {
+            is Unheard -> {
+                add(pieceOf(piece, line.startMillis, line.endMillis, "", isFailed = true))
+                add("$columns, NULL, NULL, $piece, ${line.startMillis}, ${line.endMillis}, NULL)")
+            }
+            is Spoken -> {
+                add(pieceOf(piece, line.startMillis, line.endMillis, line.text, isFailed = false))
+                val first = word
+                for ((start, text) in line.words) {
+                    add("INSERT INTO words VALUES (1, $word, $piece, $start, ${start + Spoken.WORD_MILLIS}, ${text.quoted()}, 'ALIGNER')")
+                    add("INSERT INTO word_speakers VALUES (1, $word, ${line.slot + 1}, 0.9, ${if (line.isUncertain) 1 else 0}, 0, NULL)")
+                    word++
+                }
+                add("$columns, $first, ${word - 1}, NULL, ${line.startMillis}, ${line.endMillis}, ${line.slot + 1})")
+            }
+        }
+    }
+}
+
+private fun pieceOf(ordinal: Int, startMillis: Int, endMillis: Int, text: String, isFailed: Boolean) =
+    "INSERT INTO transcript_pieces VALUES (1, $ordinal, ${startMillis * SAMPLES_PER_MILLI}, ${endMillis * SAMPLES_PER_MILLI}, " +
+        "${text.quoted()}, ${if (isFailed) 1 else 0})"
+
+fun String?.quoted(): String = if (this == null) "NULL" else "'${replace("'", "''")}'"
+
+/**
+ * 전사가 끝난 녹음 하나만 든 앱의 자료를 만든다. 소리는 [seconds] 초짜리 무음이다.
+ *
+ * [version] 버전의 앱이 만든 것과 같은 DB 를 새로 만들므로 앱을 열기 전에 부른다. [then] 은 전사를 넣은 뒤에 실행한다.
+ */
+fun MalgyeolRobot.seedRecording(title: String, seconds: Int, lines: List<SeedLine>, version: Int = 2, then: List<String> = emptyList()) {
+    val bytes = seconds * 1000 * SAMPLES_PER_MILLI * 2
+    val audio = "files/recordings/$RECORDING/audio.wav"
+    writeAppFile(audio, wavHeader(bytes))
+    // 늘어난 자리는 0, 곧 무음이다.
+    shell("run-as $packageName truncate -s ${WAV_HEADER_BYTES + bytes} $audio")
+    val recording = "INSERT INTO recordings VALUES ('$RECORDING', ${title.quoted()}, 1766970000000, ${seconds * 1000}, " +
+        "${WAV_HEADER_BYTES + bytes}, 'SAVED', NULL, 0, 0, NULL, 16000, 1, NULL, NULL)"
+    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines) + then)
+}
+
+private fun wavHeader(dataBytes: Int): ByteArray =
+    ByteBuffer.allocate(WAV_HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".toByteArray()).putInt(WAV_HEADER_BYTES - 8 + dataBytes).put("WAVEfmt ".toByteArray()).putInt(16)
+        .putShort(1).putShort(1).putInt(16_000).putInt(32_000).putShort(2).putShort(16)
+        .put("data".toByteArray()).putInt(dataBytes)
+        .array()
+
+private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
+private const val RECORDING = "seeded"
+private const val SAMPLES_PER_MILLI = 16
+private const val WAV_HEADER_BYTES = 44

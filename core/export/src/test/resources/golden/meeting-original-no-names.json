@@ -1,5 +1,5 @@
 {
-  "format_version": 1,
+  "format_version": 2,
   "title": "3분기 *매출* 회의 <초안>",
   "started_at": "2026-12-29T15:04:05+09:00",
   "duration_ms": 4000000,
@@ -14,7 +14,7 @@
       },
       "text": "안녕하세요. 회의 시작하겠습니다.",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "안녕하세요.",
           "start_ms": 1200,
@@ -41,7 +41,7 @@
       },
       "text": "네.",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "네.",
           "start_ms": 4000,
@@ -58,7 +58,7 @@
       },
       "text": "R&D 예산은 <b>전년</b> 대비 1.5배로 --> 늘었습니다.",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "R&D",
           "start_ms": 5000,
@@ -109,7 +109,7 @@
       },
       "text": "아, 잠깐만요",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "아,",
           "start_ms": 5900,
@@ -130,7 +130,7 @@
       },
       "text": "- 그건 # 제가 1. 확인 [해] 볼게요_",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "-",
           "start_ms": 9000,
@@ -182,7 +182,7 @@
       },
       "text": "저희 팀은 삼사분기 매출이 목표를 넘었습니다.",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "저희",
           "start_ms": 12000,
@@ -244,7 +244,7 @@
       },
       "text": "다음 분기에는 신규 고객을 늘리는 일보다 기존 고객이 떠나지 않게 하는 일에 힘을 쏟으려고 합니다. 그래서 상담 인력을 두 배로 늘리고 응답 시간을 하루에서 두 시간으로 줄이는 계획을 세웠습니다. 이상입니다.",
       "is_edited": false,
-      "words": [
+      "spans": [
         {
           "text": "다음",
           "start_ms": 3605040,

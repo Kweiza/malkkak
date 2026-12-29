@@ -20,9 +20,9 @@ class GoldenTest {
 
     @Test
     fun `이름은 빼고 원문으로`() {
-        val options = ExportOptions(includeSpeakerNames = false, version = TextVersion.ORIGINAL)
-        check("meeting-original-no-names.txt", ExportFormat.TXT, options)
-        check("meeting-original-no-names.json", ExportFormat.JSON, options)
+        val options = ExportOptions(includeSpeakerNames = false)
+        check("meeting-original-no-names.txt", ExportFormat.TXT, options, untouchedMeeting)
+        check("meeting-original-no-names.json", ExportFormat.JSON, options, untouchedMeeting)
     }
 
     @Test
@@ -33,8 +33,8 @@ class GoldenTest {
         check("meeting-text-only.json", ExportFormat.JSON, options)
     }
 
-    private fun check(name: String, format: ExportFormat, options: ExportOptions) {
-        val actual = meeting.render(format, options, labels)
+    private fun check(name: String, format: ExportFormat, options: ExportOptions, document: ExportDocument = meeting) {
+        val actual = document.render(format, options, labels)
         val golden = File("src/test/resources/golden", name)
         if (System.getenv("UPDATE_GOLDEN") == "1") golden.writeText(actual)
         assertWithMessage(name).that(actual).isEqualTo(golden.readText())

@@ -2,12 +2,20 @@ package app.malgyeol.core.export
 
 import java.time.OffsetDateTime
 
-/** 내보낼 녹음 하나. DB 의 모양을 모른다. 부르는 쪽이 자기 자료를 여기로 옮겨 담는다. */
+/** 원문은 모델이 낸 그대로이고, 고친 글은 사람과 용어 사전이 고친 것까지다. */
+enum class TextVersion { ORIGINAL, EDITED }
+
+/**
+ * 내보낼 녹음 하나. DB 의 모양을 모른다. 부르는 쪽이 자기 자료를 여기로 옮겨 담는다.
+ *
+ * 글, 화자, 줄이 모두 [version] 한 판의 것이다. 두 판을 한 문서에 섞어 담지 않는다.
+ */
 data class ExportDocument(
     val title: String,
     /** 녹음을 시작한 때. 어느 시간대의 시각인지까지 담는다. */
     val startedAt: OffsetDateTime,
     val durationMillis: Long,
+    val version: TextVersion,
     val utterances: List<ExportUtterance>,
 )
 
@@ -15,25 +23,30 @@ data class ExportUtterance(
     val startMillis: Long,
     val endMillis: Long,
     val speaker: ExportSpeaker,
-    /** 모델이 낸 그대로의 글. */
-    val originalText: String,
-    /** 고친 글. 고친 적이 없으면 null. */
-    val editedText: String? = null,
-    /** 원문의 단어. 시각을 맞추지 못한 발화면 비어 있다. */
-    val words: List<ExportWord> = emptyList(),
-    /** 모델이 전사하지 못한 구간이라 원문이 비어 있다. 빠뜨리지 않고 그렇다고 적는다. */
+    /** 사이에 빈칸을 하나씩 두고 이어 붙이면 발화의 글이 된다. */
+    val spans: List<ExportSpan>,
+    /** 글이 원문과 다르다. */
+    val isEdited: Boolean = false,
+    /** 모델이 전사하지 못했고 사람이 채우지도 않아 글이 없다. 빠뜨리지 않고 그렇다고 적는다. */
     val isFailed: Boolean = false,
-)
+) {
+    val text: String get() = spans.joinToString(" ") { it.text }
+}
 
-data class ExportWord(
+/** 글의 한 토막. 모델이 낸 단어 하나이거나, 사람이 고친 말 한 덩어리다. */
+data class ExportSpan(
     val text: String,
-    val startMillis: Long,
-    val endMillis: Long,
+    /** 언제 말했는지 모르면 null. 토막보다 잘게 나누거나 앞뒤로 어림한 시각은 어느 형식에도 적지 않는다. */
+    val time: ExportTime?,
+    /** 원문과 다른 글이다. */
+    val isEdited: Boolean = false,
     /** 이 발화의 화자가 한 말인지 확실하지 않다. */
     val isSpeakerUncertain: Boolean = false,
     /** 둘 이상이 함께 말하는 자리다. */
     val isOverlapped: Boolean = false,
 )
+
+data class ExportTime(val startMillis: Long, val endMillis: Long)
 
 sealed interface ExportSpeaker {
     /** 화자를 나누지 않았다. 화자 자리를 아예 쓰지 않는다. */

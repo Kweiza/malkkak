@@ -15,12 +15,7 @@ class RecordingFlowTest {
 
     @Before
     fun setUp() {
-        app.clearTestData()
-        app.device.wakeUp()
-        app.shell("wm dismiss-keyguard")
-        // 앞 시험이 알림창을 연 채 실패했을 수 있다.
-        app.shell("cmd statusbar collapse")
-        app.grantPermissions()
+        app.prepare()
         app.launch()
     }
 

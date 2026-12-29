@@ -23,7 +23,7 @@ class MarkdownTest {
 
     @Test
     fun `고친 글의 줄바꿈은 문단을 끊지 않는다`() {
-        val text = documentOf(spoken(0, "원문", edited = "첫 줄\n\n- 둘째 줄")).render(ExportFormat.MARKDOWN, ExportOptions(), labels)
+        val text = documentOf(spoken(0, "원문").rewritten(0, 0, "첫 줄\n\n- 둘째 줄")).render(ExportFormat.MARKDOWN, ExportOptions(), labels)
         assertThat(text).endsWith("첫 줄\\\n\\- 둘째 줄\n")
     }
 }

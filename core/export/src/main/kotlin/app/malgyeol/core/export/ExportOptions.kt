@@ -2,15 +2,12 @@ package app.malgyeol.core.export
 
 import java.time.OffsetDateTime
 
-enum class TextVersion { ORIGINAL, EDITED }
-
 data class ExportOptions(
     val includeSpeakers: Boolean = true,
     /** 끄면 이름을 붙인 화자도 번호로만 적는다. */
     val includeSpeakerNames: Boolean = true,
     /** 자막은 시각이 있어야 자막이라 이 값을 보지 않는다. */
     val includeTimestamps: Boolean = true,
-    val version: TextVersion = TextVersion.EDITED,
 )
 
 /** 파일에 들어가는 사람 말. 언어는 부르는 쪽이 정한다. */

@@ -54,16 +54,11 @@ class SpeakerTest {
     }
 
     @Test
-    fun `전사하지 못한 구간은 빠뜨리지 않고 사람이 채운 글은 원문을 고를 때만 감춘다`() {
-        val lost = ExportUtterance(2_000, 30_000, ExportSpeaker.Unknown, originalText = "", isFailed = true)
-        val filled = documentOf(lost.copy(editedText = "들어 보니 이 말이다"))
-        val original = ExportOptions(version = TextVersion.ORIGINAL)
-
-        assertThat(documentOf(lost).render(ExportFormat.TXT, ExportOptions(), labels)).contains("[00:00:02] (전사하지 못한 부분)\n")
-        assertThat(documentOf(lost).render(ExportFormat.SRT, ExportOptions(), labels))
+    fun `전사하지 못한 구간은 빠뜨리지 않는다`() {
+        val lost = documentOf(ExportUtterance(2_000, 30_000, ExportSpeaker.Unknown, spans = emptyList(), isFailed = true))
+        assertThat(lost.render(ExportFormat.TXT, ExportOptions(), labels)).contains("[00:00:02] (전사하지 못한 부분)\n")
+        assertThat(lost.render(ExportFormat.SRT, ExportOptions(), labels))
             .contains("00:00:02,000 --> 00:00:09,000\r\n(전사하지 못한 부분)")
-        assertThat(filled.render(ExportFormat.TXT, ExportOptions(), labels)).contains("화자 모름: 들어 보니 이 말이다")
-        assertThat(filled.render(ExportFormat.TXT, original, labels)).contains("(전사하지 못한 부분)")
-        assertThat(filled.render(ExportFormat.JSON, original, labels)).contains("\"is_failed\": true")
+        assertThat(lost.render(ExportFormat.JSON, ExportOptions(), labels)).contains("\"is_failed\": true")
     }
 }

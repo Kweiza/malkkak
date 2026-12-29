@@ -18,10 +18,7 @@ class ExportFlowTest {
 
     @Before
     fun setUp() {
-        app.clearTestData()
-        app.device.wakeUp()
-        app.shell("wm dismiss-keyguard")
-        app.grantPermissions()
+        app.prepare()
         app.shell("rm -f $SAVED.m4a $SAVED.srt")
         app.shell("run-as ${app.packageName} rm -rf cache/exports")
         shared.share(listOf(shared.add(SharedFiles.SHORT, "$TITLE.m4a")))
@@ -51,8 +48,7 @@ class ExportFlowTest {
     private fun putTranscript() {
         app.forceStop()
         val recording = app.appFiles("files/recordings -name audio.wav").substringBeforeLast('/').substringAfterLast('/')
-        app.writeAppFile("files/seed.sql", SEED.replace("RECORDING", recording))
-        app.shell("run-as ${app.packageName} sqlite3 -init files/seed.sql databases/malgyeol.db .exit")
+        app.sql(transcriptStatements(recording, LINES, names = mapOf(0 to "김 팀장")))
         app.launch()
     }
 
@@ -84,7 +80,7 @@ class ExportFlowTest {
         assertThat(app.shell("cat $SAVED.srt").replace("\r", "")).isEqualTo(
             """
             1
-            00:00:01,000 --> 00:00:02,600
+            00:00:01,000 --> 00:00:02,400
             화자 1: 시험으로 넣은 문장입니다
 
             2
@@ -115,17 +111,10 @@ class ExportFlowTest {
         const val TITLE = "내보낼회의"
         const val SAVED = "/sdcard/Download/$TITLE"
 
-        val SEED = """
-            INSERT INTO processing_runs (id, recording_id, stage, state, processed_samples, total_samples, idle_starts, created_at, updated_at)
-              VALUES (1, 'RECORDING', 'TRANSCRIBE', 'DONE', 1, 1, 0, 0, 0), (2, 'RECORDING', 'DIARIZE', 'DONE', 1, 1, 0, 0, 0);
-            INSERT INTO transcript_pieces VALUES (1, 0, 0, 160000, '시험으로 넣은 문장입니다 네', 0), (1, 1, 320000, 640000, '', 1);
-            INSERT INTO words VALUES (1, 0, 0, 1000, 1500, '시험으로', 'ALIGNER'), (1, 1, 0, 1500, 1900, '넣은', 'ALIGNER'),
-              (1, 2, 0, 1900, 2600, '문장입니다', 'ALIGNER'), (1, 3, 0, 4000, 4300, '네', 'ALIGNER');
-            INSERT INTO speakers (id, run_id, slot, name) VALUES (1, 2, 0, '김 팀장'), (2, 2, 1, NULL);
-            INSERT INTO word_speakers VALUES (1, 0, 1, 0.9, 0, 0, NULL), (1, 1, 1, 0.9, 0, 0, NULL),
-              (1, 2, 1, 0.9, 0, 0, NULL), (1, 3, 2, 0.4, 1, 0, NULL);
-            INSERT INTO utterances (id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id)
-              VALUES (1, 2, 0, 2, NULL, 1000, 2600, 1), (2, 2, 3, 3, NULL, 4000, 4300, 2), (3, 2, NULL, NULL, 1, 20000, 40000, NULL);
-        """.trimIndent()
+        val LINES = listOf(
+            Spoken(0, 1000 to "시험으로", 1500 to "넣은", 2000 to "문장입니다"),
+            Spoken(1, 4000 to "네", isUncertain = true),
+            Unheard(20_000, 40_000),
+        )
     }
 }

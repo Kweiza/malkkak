@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "app.malgyeol.core.database"
     testOptions.unitTests.isIncludeAndroidResources = true // Robolectric
+    // app/e2e 도 옛 버전의 DB 를 만들 때 쓴다.
+    sourceSets.getByName("test").kotlin.directories += "src/sharedTest/kotlin"
 }
 
 room3 {

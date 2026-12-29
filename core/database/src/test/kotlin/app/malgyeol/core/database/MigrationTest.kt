@@ -16,8 +16,6 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -42,19 +40,10 @@ class MigrationTest {
     }
 
     private suspend fun create(file: File, version: Int, fill: suspend (SQLiteConnection) -> Unit) = sql(file) { connection ->
-        val schema = JSONObject(File("schemas/${MalgyeolDatabase::class.java.name}/$version.json").readText()).getJSONObject("database")
-        for (table in schema.getJSONArray("entities").objects()) {
-            val name = table.getString("tableName")
-            val statements = listOf(table) + (table.optJSONArray("indices") ?: JSONArray()).objects()
-            for (it in statements) connection.execSQL(it.getString("createSql").replace("\${TABLE_NAME}", name))
-        }
-        val setup = schema.getJSONArray("setupQueries")
-        for (i in 0 until setup.length()) connection.execSQL(setup.getString(i))
-        connection.execSQL("PRAGMA user_version = $version")
+        val schema = File("schemas/${MalgyeolDatabase::class.java.name}/$version.json").readText()
+        for (it in schemaStatements(schema)) connection.execSQL(it)
         fill(connection)
     }
-
-    private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
     private suspend fun SQLiteConnection.rows(query: String): List<List<String?>> {
         val statement = prepare(query)

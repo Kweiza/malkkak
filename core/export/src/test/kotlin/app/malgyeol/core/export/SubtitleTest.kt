@@ -82,7 +82,7 @@ class SubtitleTest {
     @Test
     fun `글 안의 빈 줄과 표시가 자막을 끊지 않는다`() {
         val text = "첫 줄\r\n\r\n2\r\n00:00:01,000 --> 00:00:02,000\u0000 <i>끝</i> {\\an8}위 a < b & c"
-        val tricky = documentOf(ExportUtterance(0, 8_000, ExportSpeaker.NotSeparated, text))
+        val tricky = documentOf(untimed(0, 8_000, ExportSpeaker.NotSeparated, text))
         assertThat(readSrt(tricky.srt()).flatMap { it.lines }.joinToString(" "))
             .isEqualTo("첫 줄 2 00:00:01,000 --＞ 00:00:02,000 ＜i>끝＜/i> ｛\\an8}위 a < b & c")
         assertThat(readVtt(tricky.vtt()).flatMap { it.lines }.joinToString(" "))
@@ -90,18 +90,37 @@ class SubtitleTest {
     }
 
     @Test
-    fun `고친 글도 그대로인 단어는 모델이 낸 시각을 쓴다`() {
-        val fixed = spoken(0, "가 나 다 라", step = 1_000, edited = "가 새로운말 다 라")
-        val tokens = fixed.timedTokens(fixed.editedText!!)
-        assertThat(tokens.map { it.text to it.startMillis })
-            .containsExactly("가" to 0L, "새로운말" to 1_000L, "다" to 2_000L, "라" to 3_000L).inOrder()
+    fun `고친 말은 그 자리에 있던 시간을 통째로 쓰고 안을 나누지 않는다`() {
+        val eight = spoken(10_000, "하나 둘 셋 넷 다섯 여섯 일곱 여덟", step = 1_000)
+        val words = (1..12).joinToString(" ") { "새로쓴말$it" }
+        val cues = readVtt(documentOf(eight.rewritten(1, 6, words)).vtt())
+        assertThat(cues.map { it.start to it.end })
+            .containsExactly(10_000L to 11_000L, 11_000L to 17_000L, 17_000L to 18_000L).inOrder()
+        assertThat(cues[1].lines.joinToString(" ")).isEqualTo(words) // 두 줄을 넘어도 한 자막이다.
+        assertThat(cues[1].lines.size).isGreaterThan(2)
     }
 
     @Test
-    fun `시각을 모르는 말은 앞뒤 단어 사이를 글자 수대로 나눈다`() {
-        val fixed = spoken(0, "가 나 다", step = 1_000, edited = "가 하나 하나둘셋넷오 다")
-        assertThat(fixed.timedTokens(fixed.editedText!!).map { it.startMillis to it.endMillis })
-            .containsExactly(0L to 1_000L, 1_000L to 1_250L, 1_250L to 2_000L, 2_000L to 3_000L).inOrder()
+    fun `언제 한 말인지 모르는 글은 앞말의 자막에 붙고 시각을 늘리지 않는다`() {
+        val line = spoken(5_000, "가 나", step = 1_000)
+        fun only(utterance: ExportUtterance) = readVtt(documentOf(utterance).vtt()).single()
+        assertThat(only(line.inserted(2, "끼운 말"))).isEqualTo(Shown(5_000, 7_000, listOf("가 나 끼운 말")))
+        assertThat(only(line.inserted(0, "끼운 말"))).isEqualTo(Shown(5_000, 7_000, listOf("끼운 말 가 나")))
+
+        // 앞 낱말의 자막이 이미 찼으면 그 낱말과 함께 다음 자막으로 간다.
+        val long = spoken(0, List(9) { "여덟칸은$it" }.joinToString(" "), step = 500)
+        val cues = readVtt(documentOf(long.inserted(8, "이만큼이나 되는 말을 통째로 끼워 넣었다")).vtt())
+        val withInserted = cues.single { cue -> cue.lines.any { "끼워" in it } }
+        assertThat(withInserted.lines.first()).startsWith("여덟칸은7 이만큼이나")
+        assertThat(withInserted.start).isEqualTo(3_500)
+    }
+
+    @Test
+    fun `시각을 맞추지 못한 발화는 발화의 처음과 끝만 쓴다`() {
+        val text = (1..30).joinToString(" ") { "낱말$it" }
+        val cue = readVtt(documentOf(untimed(20_000, 50_000, person(1), text)).vtt()).single()
+        assertThat(cue.start to cue.end).isEqualTo(20_000L to 50_000L)
+        assertThat(cue.lines.joinToString(" ")).isEqualTo("화자 1: $text")
     }
 
     @Test
@@ -112,23 +131,21 @@ class SubtitleTest {
         assertThat(shown.first()).startsWith("화자 1: ")
         assertThat(shown.last()).startsWith("화자 1 (일부 불확실):")
 
-        // 그 단어를 고쳤으면 어느 것이었는지 알 수 없으므로 고친 말이 든 자막이 밝힌다.
-        val fixed = documentOf(half.copy(editedText = words.replace("열여섯", "십육")))
-        assertThat(readSrt(fixed.srt()).last().lines.first()).startsWith("화자 1 (일부 불확실):")
+        // 그 단어를 고쳤으면 고친 말이 든 자막이 밝힌다.
+        assertThat(readSrt(documentOf(half.rewritten(15, 15, "십육")).srt()).last().lines.first()).startsWith("화자 1 (일부 불확실):")
     }
 
     @Test
     fun `쉬지 않고 한 시간을 말한 것을 통째로 고쳐도 끝난다`() {
-        val words = (1..9_000).joinToString(" ") { "말$it" }
-        val edited = (1..9_000).joinToString(" ") { "글$it" }
-        val cues = readSrt(documentOf(spoken(0, words, edited = edited)).srt())
+        val hour = spoken(0, (1..9_000).joinToString(" ") { "말$it" })
+        val cues = readSrt(documentOf(hour.rewritten(0, 8_999, (1..9_000).joinToString(" ") { "글$it" })).srt())
         assertThat(cues.flatMap { it.lines }.joinToString(" ").split(" ")).hasSize(9_000)
     }
 
     @Test
     fun `띄어쓰기 없는 긴 글은 줄 길이에서 나누되 글자를 잃지 않는다`() {
         val address = "https://example.com/" + "가👨‍👩‍👧나".repeat(30)
-        val cues = readVtt(documentOf(ExportUtterance(0, 5_000, person(1), address)).vtt())
+        val cues = readVtt(documentOf(untimed(0, 5_000, person(1), address)).vtt())
         assertThat(cues.flatMap { it.lines }.joinToString("").replace("화자 1:", "").trim()).isEqualTo(address)
         cues.flatMap { it.lines }.forEach { assertThat(it).doesNotContain("\uFFFD") }
     }
@@ -136,9 +153,9 @@ class SubtitleTest {
     @Test
     fun `길이가 0 이거나 거꾸로 된 발화도 규격에 맞는다`() {
         val odd = documentOf(
-            ExportUtterance(5_000, 5_000, person(1), "네"),
-            ExportUtterance(6_000, 5_500, person(2), "아니요"),
-            ExportUtterance(7_000, 9_000, person(2), "   \n "),
+            untimed(5_000, 5_000, person(1), "네"),
+            untimed(6_000, 5_500, person(2), "아니요"),
+            untimed(7_000, 9_000, person(2), "   \n "),
         )
         assertThat(readSrt(odd.srt())).hasSize(2)
         assertThat(readVtt(odd.vtt())).hasSize(2)

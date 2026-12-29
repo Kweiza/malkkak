@@ -13,8 +13,10 @@ import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.export.ExportDocument
 import app.malgyeol.core.export.ExportFormat
 import app.malgyeol.core.export.ExportOptions
+import app.malgyeol.core.export.ExportSpan
 import app.malgyeol.core.export.ExportSpeaker
 import app.malgyeol.core.export.ExportUtterance
+import app.malgyeol.core.export.TextVersion
 import app.malgyeol.core.export.render
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -143,8 +145,8 @@ class ExportWriterTest {
     @Test
     fun `앱의 말로 채운 글이 나온다`() {
         val document = ExportDocument(
-            "회의", OffsetDateTime.parse("2026-12-29T15:04:05+09:00"), 3_720_000,
-            listOf(ExportUtterance(0, 1_000, ExportSpeaker.Person(2, null, isUncertain = true), "네")),
+            "회의", OffsetDateTime.parse("2026-12-29T15:04:05+09:00"), 3_720_000, TextVersion.EDITED,
+            listOf(ExportUtterance(0, 1_000, ExportSpeaker.Person(2, null, isUncertain = true), listOf(ExportSpan("네", time = null)))),
         )
         val text = document.render(ExportFormat.TXT, ExportOptions(), context.resources.exportLabels())
         assertThat(text).isEqualTo("회의\n2026년 12월 29일 화요일 오후 3:04 · 1시간 2분\n\n[00:00:00] 화자 2 (추정): 네\n")

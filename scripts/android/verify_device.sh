@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # 빌드, 설치, 실행 확인을 한 번에 한다. 앱을 지우지 않으므로 기기에 있던 녹음은 그대로 남는다.
 #
-#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition offline|online] [--record | --models]
+#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition offline|online] [--record | --transcript | --models]
 #
 #   기본    설치하고 열어 홈 화면이 그려졌는지, 튕기지 않았는지 본다. 마이크를 켜지 않는다.
 #   --record  실제로 녹음하는 시험(강제 종료와 복구 포함)까지 한다. debug 앱에서만 되고, 그 앱의 자료를 비운다.
 #             진짜 폰에서는 ALLOW_DEVICE_MICROPHONE=1 을 함께 주어야 한다.
+#   --transcript  전사가 끝난 녹음을 심어 두고 결과 화면을 눌러 본다(고치기, 화자, 용어 사전, 찾기, 내보낸 내용, 옛 DB).
+#             debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
 #   --models  이 컴퓨터의 시험 서버에서 화자 분리 모델을 받아 본다(끊김, 깨짐, 공간 부족, 앱이 죽음).
 #             online debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
 set -euo pipefail
@@ -22,8 +24,9 @@ while [ $# -gt 0 ]; do
     --build) build="$2"; shift 2 ;;
     --edition) edition="$2"; shift 2 ;;
     --record) suite="RecordingFlowTest"; build="debug"; shift ;;
+    --transcript) suite="TranscriptFlowTest"; build="debug"; shift ;;
     --models) suite="ModelInstallTest"; build="debug"; edition="online"; shift ;;
-    *) sed -n '2,12p' "$0"; exit 2 ;;
+    *) sed -n '2,13p' "$0"; exit 2 ;;
   esac
 done
 # 여러 기기가 붙어 있을 때 엉뚱한 기기를 건드리지 않도록 늘 이름을 받는다.
@@ -53,6 +56,8 @@ condition
 if [ "$suite" = RecordingFlowTest ] && [ "$is_emulator" != 1 ] && [ "${ALLOW_DEVICE_MICROPHONE:-}" != 1 ]; then
   fail "진짜 폰에서 마이크를 켜려면 ALLOW_DEVICE_MICROPHONE=1 을 주세요."
 fi
+# DB 를 심는 sqlite3 는 에뮬레이터에만 있다.
+if [ "$suite" = TranscriptFlowTest ] && [ "$is_emulator" != 1 ]; then fail "결과 화면 시험은 에뮬레이터에서만 합니다."; fi
 # 저장공간을 일부러 채우는 시험이 들어 있다.
 if [ "$suite" = ModelInstallTest ] && [ "$is_emulator" != 1 ]; then fail "모델 시험은 에뮬레이터에서만 합니다."; fi
 

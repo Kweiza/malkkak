@@ -9,8 +9,10 @@ import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.Speaker
 import app.malgyeol.core.database.model.Transcript
 import app.malgyeol.core.database.model.TranscriptLine
+import app.malgyeol.core.export.ExportSpan
 import app.malgyeol.core.export.ExportSpeaker
-import app.malgyeol.core.export.ExportWord
+import app.malgyeol.core.export.ExportTime
+import app.malgyeol.core.export.TextVersion
 import com.google.common.truth.Truth.assertThat
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -27,7 +29,7 @@ class StoredTranscriptsTest {
     private val second = Speaker(id = 9, number = 2, name = null)
 
     private fun exported(vararg lines: TranscriptLine) =
-        Transcript(lines.toList(), listOf(kim, second)).toExport(recording, ZoneId.of("Asia/Seoul"))
+        Transcript(lines.toList(), listOf(kim, second)).toExport(recording, ZoneId.of("Asia/Seoul"), TextVersion.EDITED)
 
     private fun line(speaker: LineSpeaker, text: String = "네", original: String = text, words: List<LineWord> = emptyList()) =
         TranscriptLine(1, 1_000, 2_000, speaker, text, words, isFailed = text.isEmpty(), originalText = original)
@@ -45,25 +47,39 @@ class StoredTranscriptsTest {
         ).inOrder()
     }
 
+    private fun word(text: String, start: Long, isUncertain: Boolean = false) =
+        LineWord(text, start, start + 400, isSpeakerUncertain = isUncertain, isOverlapped = false)
+
     @Test
-    fun `고친 글과 원문을 따로 담고 단어의 표시를 지킨다`() {
-        val word = LineWord("내", 1_000, 1_400, isSpeakerUncertain = true, isOverlapped = true)
-        val (edited, untouched) = exported(
-            line(LineSpeaker.Unknown, text = "네", original = "내", words = listOf(word)), line(LineSpeaker.Unknown),
-        ).utterances
-        assertThat(edited.originalText).isEqualTo("내")
-        assertThat(edited.editedText).isEqualTo("네")
-        assertThat(edited.words).containsExactly(ExportWord("내", 1_000, 1_400, isSpeakerUncertain = true, isOverlapped = true))
-        assertThat(untouched.editedText).isNull()
+    fun `고친 말은 화면과 같은 토막으로 옮기고 끼워 넣은 말에는 시각이 없다`() {
+        val words = listOf(word("가", 1_000), word("나", 1_400, isUncertain = true), word("다", 1_800))
+        val utterance = exported(line(LineSpeaker.Unknown, text = "가 새 말 다 끝", original = "가 나 다", words = words)).utterances.single()
+        assertThat(utterance.isEdited).isTrue()
+        assertThat(utterance.text).isEqualTo("가 새 말 다 끝")
+        assertThat(utterance.spans).containsExactly(
+            ExportSpan("가", ExportTime(1_000, 1_400)),
+            ExportSpan("새 말", ExportTime(1_400, 1_800), isEdited = true, isSpeakerUncertain = true),
+            ExportSpan("다", ExportTime(1_800, 2_200)),
+            ExportSpan("끝", time = null, isEdited = true),
+        ).inOrder()
     }
 
     @Test
-    fun `전사하지 못한 구간은 사람이 글을 채운 뒤에도 원문이 없다는 것을 안다`() {
-        val (lost, filled) = exported(line(LineSpeaker.Unknown, text = ""), line(LineSpeaker.Unknown, "들어 보니 이 말", original = "")).utterances
-        assertThat(lost.isFailed).isTrue()
-        assertThat(lost.editedText).isNull()
-        assertThat(filled.isFailed).isTrue()
-        assertThat(filled.editedText).isEqualTo("들어 보니 이 말")
+    fun `지운 줄은 싣지 않고 전사하지 못한 구간은 싣는다`() {
+        val kept = exported(
+            line(LineSpeaker.Unknown, text = "", original = "지운 말").copy(isFailed = false),
+            line(LineSpeaker.Unknown, text = ""),
+            line(LineSpeaker.Unknown, "들어 보니 이 말", original = ""),
+        ).utterances
+        assertThat(kept.map { it.text to it.isFailed }).containsExactly("" to true, "들어 보니 이 말" to false).inOrder()
+    }
+
+    @Test
+    fun `글을 고치지 않고 화자나 줄만 바꿔도 두 판이 다르다`() {
+        val original = exported(line(LineSpeaker.Likely(second)))
+        assertThat(ExportVersions(original, original.copy(version = TextVersion.EDITED)).differ).isFalse()
+        assertThat(ExportVersions(original, exported(line(LineSpeaker.Known(kim)))).differ).isTrue()
+        assertThat(ExportVersions(original, exported(line(LineSpeaker.Likely(second)), line(LineSpeaker.Likely(second)))).differ).isTrue()
     }
 
     @Test
