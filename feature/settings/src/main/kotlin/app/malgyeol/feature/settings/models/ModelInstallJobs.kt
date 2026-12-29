@@ -35,8 +35,10 @@ class ModelInstallJobs internal constructor(
         // 예상 크기는 적지 않는다. 느린 연결에서 시스템이 「너무 오래 걸린다」고 보고 아예 시작하지 않을 수 있다.
         is InstallRequest.Download -> edition.canUseNetwork && schedule(request) {
             setUserInitiated(true)
-            setRequiredNetworkType(if (request.wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
+            if (request.wifiOnly) setRequiredNetwork(WIFI_NETWORK) else setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             setPersisted(true)
+            // 기본값은 끊길 때마다 두 배씩 쉬어, 몇 번 끊기면 연결이 돌아와도 몇 시간을 기다린다.
+            setBackoffCriteria(RETRY_MILLIS, JobInfo.BACKOFF_POLICY_LINEAR)
         }
         // 빠른 작업의 몫을 다 썼으면 보통 작업으로 맡긴다.
         is InstallRequest.LocalFile -> schedule(request) { setExpedited(true) } || schedule(request) {}
@@ -74,6 +76,13 @@ private val ModelId.jobId: Int
         ModelId.ASR_Q8 -> 2
         ModelId.DIARIZATION -> 3
     }
+
+/**
+ * 시스템이 받아 주는 가장 짧은 값.
+ *
+ * 쉬는 동안 휴대폰을 껐다 켜면 시스템이 작업을 잃어버린다(Android 17 에서 봄). 쉬는 시간이 짧을수록 그럴 일이 적다.
+ */
+private const val RETRY_MILLIS = 10_000L
 
 private const val MODEL = "model"
 private const val WIFI_ONLY = "wifi_only"

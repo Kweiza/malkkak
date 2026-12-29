@@ -17,23 +17,31 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
+import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okio.Buffer
+import okio.BufferedSink
 
 internal const val BLOCK = 64 * 1024
 
@@ -88,7 +96,32 @@ internal class ModelServer(var content: ByteArray) : AutoCloseable {
         origin = ModelOrigin(server.url("/").toString())
     }
 
-    override fun close() = server.close()
+    private val rest = CountDownLatch(1)
+
+    /**
+     * 첫 응답은 반만 보내고 [sendRest] 를 기다린다. 다른 것을 누르기 전에 다 받아지는 일이 없다.
+     * 가만히 두지 않고 마저 보내는 것은, PC 의 `HttpURLConnection` 은 Android 와 달리 막힌 읽기를 다른 스레드가 끊지 못해서다.
+     */
+    fun holdHalfway() {
+        fault = { index, start ->
+            if (index == 0) body(object : MockResponseBody {
+                val half = content.size / 2
+                override val contentLength = content.size - start
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write(content, start.toInt(), half - start.toInt()).flush()
+                    rest.await(20, TimeUnit.SECONDS)
+                    sink.write(content, half, content.size - half)
+                }
+            })
+        }
+    }
+
+    fun sendRest() = rest.countDown()
+
+    override fun close() {
+        sendRest()
+        server.close()
+    }
 }
 
 internal class FakeSpace(@Volatile var free: Long = Long.MAX_VALUE / 2) : ModelSpace {
@@ -110,12 +143,15 @@ internal class FakeFiles : LocalFiles {
 /** 시스템의 작업 목록을 흉내 낸다. [die] 는 프로세스가 죽은 것이고, 맡긴 일은 목록에 남는다. */
 internal class FakeJobs : InstallJobs {
     val scheduled = ConcurrentHashMap<ModelId, InstallRequest>()
+    /** 맡기고(부탁) 거둔(null) 차례. */
+    val calls = CopyOnWriteArrayList<InstallRequest?>()
     val results = Channel<InstallResult>(Channel.UNLIMITED)
     private val running = ConcurrentHashMap<ModelId, Job>()
     private var process = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var manager: ModelManager
 
     override fun start(request: InstallRequest): Boolean {
+        calls += request
         scheduled[request.id] = request
         execute(request)
         return true
@@ -131,11 +167,14 @@ internal class FakeJobs : InstallJobs {
     }
 
     override fun cancel(id: ModelId) {
+        calls += null
         scheduled -= id
         running.remove(id)?.cancel()
     }
 
     override fun scheduled(id: ModelId) = scheduled[id]
+
+    suspend fun awaitCalls(count: Int) = withTimeout(20_000) { while (calls.size < count) delay(5) }
 
     fun die() {
         process.cancel()
@@ -150,6 +189,9 @@ internal class TestApp(val root: File, vararg specs: ModelSpec, origin: ModelOri
     val jobs = FakeJobs()
     var catalog = ModelCatalog(specs.toList())
     var origin = origin
+
+    /** 진행률은 0.2초에 한 번만 온다. 시계를 빨리 돌리면 받을 때마다 온다. */
+    @Volatile var nanoTime: () -> Long = System::nanoTime
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var manager: ModelManager
         private set
@@ -160,7 +202,7 @@ internal class TestApp(val root: File, vararg specs: ModelSpec, origin: ModelOri
 
     private fun boot() {
         val store = ModelStore(root)
-        val installer = ModelInstaller(store, space, retryDelaysMillis = listOf(1, 1, 1))
+        val installer = ModelInstaller(store, space, retryDelaysMillis = listOf(1, 1, 1), nanoTime = { nanoTime() })
         manager = ModelManager(catalog, store, installer, space, files, jobs, origin, scope, Dispatchers.IO)
         jobs.manager = manager
     }
@@ -192,4 +234,15 @@ internal class TestApp(val root: File, vararg specs: ModelSpec, origin: ModelOri
         jobs.die()
         scope.cancel()
     }
+}
+
+/** 맡은 일을 시험이 돌리라고 할 때만 돌린다. */
+internal class HandDispatcher : CoroutineDispatcher() {
+    private val tasks = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) { tasks += block }
+
+    fun runAll() { while (tasks.isNotEmpty()) tasks.removeFirst().run() }
+
+    fun runAllButFirst() { while (tasks.size > 1) tasks.removeAt(1).run() }
 }

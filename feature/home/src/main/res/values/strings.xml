@@ -44,7 +44,9 @@
 
     <string name="home_empty_import">가지고 있는 녹음 파일 가져오기</string>
 
-    <string name="home_import">파일 가져오기</string>
+    <string name="home_dock_import">가져오기</string>
+    <string name="home_dock_search">찾기</string>
+    <string name="home_import">휴대폰의 소리와 영상 파일 가져오기</string>
     <string name="home_import_title">가져오는 파일</string>
     <string name="home_import_close">닫기</string>
     <string name="home_import_cancel_all">모두 취소</string>

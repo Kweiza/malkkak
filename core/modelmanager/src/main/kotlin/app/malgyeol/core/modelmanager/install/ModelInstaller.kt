@@ -1,6 +1,5 @@
 package app.malgyeol.core.modelmanager.install
 
-import app.malgyeol.core.common.ROOM_FOR_RECORDING_BYTES
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
@@ -51,7 +50,7 @@ internal class ModelInstaller(
             try {
                 if (source.size != spec.file.size) fail(if (source.isRemote) Kind.SERVER_MISMATCH else Kind.WRONG_FILE)
                 // 자리가 없으면 빈 파일도 만들지 않는다. 꽉 찬 저장소에는 그것조차 쓰지 못한다.
-                requireSpace(spec.file.size - store.partialLength(spec))
+                requireSpace(spec.file.size - store.takenLength(spec))
                 onStorage { store.openPartial(spec) }.use { fill(it, spec, source, Throttle(report, nanoTime)) }
                 onStorage { store.commit(spec) }
             } finally {
@@ -106,8 +105,7 @@ internal class ModelInstaller(
     }
 
     private fun requireSpace(needed: Long) {
-        if (needed <= 0) return
-        val short = needed + ROOM_FOR_RECORDING_BYTES - space.available()
+        val short = space.shortageFor(needed)
         if (short > 0) fail(Kind.NO_SPACE, short)
     }
 

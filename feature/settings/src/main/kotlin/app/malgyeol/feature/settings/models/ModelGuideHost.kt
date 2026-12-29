@@ -25,8 +25,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * 첫 실행 안내를 보일 때인가. 쓸 수 있는 전사 모델이 없고, 아직 안내를 닫지 않았을 때만이다.
- * 이미 받고 있거나 받다 멈췄으면 사용자가 아는 일이라 묻지 않는다.
+ * 파일로만 설치하는 판의 첫 실행 안내를 보일 때인가. 쓸 수 있는 전사 모델이 없고, 아직 안내를 닫지 않았을 때만이다.
+ * 이미 설치하고 있거나 하다 멈췄으면 사용자가 아는 일이라 묻지 않는다. 내려받는 판은 [ModelDownloadViewModel] 이 안내한다.
  */
 internal fun needsGuide(isSeen: Boolean, models: List<ModelStatus>?): Boolean =
     !isSeen && models != null &&
@@ -37,9 +37,11 @@ internal fun needsGuide(isSeen: Boolean, models: List<ModelStatus>?): Boolean =
 class ModelGuideViewModel @Inject constructor(
     manager: ModelManager,
     private val settings: ModelSettings,
-    val edition: AppEdition,
+    edition: AppEdition,
 ) : ViewModel() {
-    val isNeeded: StateFlow<Boolean> = combine(settings.isGuideSeen, manager.statuses, ::needsGuide)
+    val isNeeded: StateFlow<Boolean> = combine(settings.isGuideSeen, manager.statuses) { isSeen, models ->
+        !edition.canUseNetwork && needsGuide(isSeen, models)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun close() {
@@ -47,7 +49,7 @@ class ModelGuideViewModel @Inject constructor(
     }
 }
 
-/** 처음 열었을 때 한 번, 녹음은 바로 되고 전사에는 모델이 필요하다고 알린다. */
+/** 처음 열었을 때 한 번, 녹음은 바로 되고 전사에는 모델 파일이 필요하다고 알린다. */
 @Composable
 fun ModelGuideHost(onOpenModels: () -> Unit, viewModel: ModelGuideViewModel = hiltViewModel()) {
     val isNeeded by viewModel.isNeeded.collectAsStateWithLifecycle()
@@ -57,6 +59,6 @@ fun ModelGuideHost(onOpenModels: () -> Unit, viewModel: ModelGuideViewModel = hi
         confirm = DialogAction(stringResource(R.string.models_guide_open)) { viewModel.close(); onOpenModels() },
         dismiss = DialogAction(stringResource(R.string.models_guide_later), onClick = viewModel::close),
     ) {
-        DialogText(stringResource(if (viewModel.edition.canUseNetwork) R.string.models_guide_online else R.string.models_guide_offline))
+        DialogText(stringResource(R.string.models_guide_offline))
     }
 }

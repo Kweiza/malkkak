@@ -24,7 +24,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, processing, ui |
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 자주 쓰는 단어 화면 | common, audio, database, inference, processing, ui |
 | `:feature:export` | 내보내기 화면, 고른 자리에 저장하기(화면을 떠나도 끝까지)와 공유하기 | common, database, export, importer, ui |
-| `:feature:settings` | 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |
+| `:feature:settings` | 설정, 모델 관리 화면과 모델을 받자는 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
 빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
@@ -349,7 +349,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 ## 개인정보
 
 - `offline` 판의 합쳐진 manifest 에 `INTERNET` 이 없음을 `MergedManifestTest` 가 확인합니다. 이 시험은 허용한 권한 목록과 통째로 견주므로, 라이브러리가 새 권한을 끼워 넣어도 걸립니다.
-- `online` 판이 스스로 나가는 곳은 모델 저장소(Hugging Face) 하나이고, 사용자가 내려받기를 눌렀을 때만입니다. 파일 주소와 받을 자리만 보내고, 기기 이름이 든 기본 User-Agent 는 보내지 않습니다.
+- `online` 판이 스스로 나가는 곳은 모델 저장소(Hugging Face) 하나이고, 사용자가 모델을 받겠다고 눌렀을 때만입니다. 파일 주소와 받을 자리만 보내고, 기기 이름이 든 기본 User-Agent 는 보내지 않습니다.
 - 에뮬레이터(API 37, 2026-12-29)에서 확인했습니다. offline 판의 uid 로 소켓을 열면 커널이 거절합니다(`Operation not permitted`). online 판은 녹음, 가져오기, 전사, 벤치마크, 설정을 쓰는 동안 시스템의 앱별 통신량이 0바이트였습니다. 같은 uid 로 일부러 보낸 몇백 바이트는 그 표에 잡혔습니다.
 - 자동 백업과 기기 옮기기에서 앱 자료를 모두 뺍니다.
 - 앱 잠금(`AppLock`, `LockHost`)은 시스템의 본인 확인 창(강한 생체 인증이나 화면 잠금)을 씁니다. 잠긴 동안 앱의 화면을 그리지 않습니다. 가리기만 하면 그 위에 뜨는 대화상자나 화면 읽기로 내용이 샙니다. 앱을 새로 띄우거나 떠난 지 1분이 지나면 잠기고, 켜 두면 최근 앱 목록의 미리 보기도 끕니다. 켜고 끌 때도 본인을 확인합니다. 화면 잠금이 없는 폰에서는 켤 수 없고, 켠 뒤에 화면 잠금을 없앴으면 물을 길이 없어 엽니다(없애는 데 이미 본인 확인이 듭니다).

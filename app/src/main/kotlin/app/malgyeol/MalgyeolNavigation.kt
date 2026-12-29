@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -29,7 +31,10 @@ import app.malgyeol.feature.settings.SettingsRoute
 import app.malgyeol.feature.settings.advanced.BenchmarkRoute
 import app.malgyeol.feature.settings.advanced.DiagnosticsRoute
 import app.malgyeol.feature.settings.licenses.LicensesRoute
+import app.malgyeol.feature.settings.models.ModelDownloadHost
+import app.malgyeol.feature.settings.models.ModelDownloadViewModel
 import app.malgyeol.feature.settings.models.ModelGuideHost
+import app.malgyeol.feature.settings.models.ModelProgressPanel
 import app.malgyeol.feature.settings.models.ModelsRoute
 import app.malgyeol.feature.settings.storage.StorageRoute
 import app.malgyeol.feature.transcript.FoundPlace
@@ -55,8 +60,15 @@ import kotlinx.serialization.Serializable
 
 private const val TRANSITION_MILLIS = 260
 
+/** @param work 켜자마자 하던 일. 그 위로는 먼저 말을 걸지 않는다. */
 @Composable
-fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostController = rememberNavController()) {
+fun MalgyeolNavigation(
+    requests: RecordingRequests,
+    work: OngoingWork,
+    navigation: NavHostController = rememberNavController(),
+    download: ModelDownloadViewModel = hiltViewModel(),
+) {
+    LaunchedEffect(download) { download.onLaunch(work::isAny) }
     val close: () -> Unit = { navigation.popBackStack(Home, inclusive = false) }
     val openModels: () -> Unit = { navigation.navigate(Models) { launchSingleTop = true } }
     val openTrash: () -> Unit = { navigation.navigate(Trash) { launchSingleTop = true } }
@@ -81,13 +93,17 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
                 onExport = openExport,
                 onTrash = openTrash,
                 onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
+                notice = { ModelProgressPanel(download, it) },
             )
         }
         composable<Record> { RecordingRoute(onClose = close) }
         composable<Transcript> { entry ->
             val (id, lineId, query) = entry.toRoute<Transcript>()
             val found = if (lineId != null && query != null) FoundPlace(lineId, query) else null
-            TranscriptRoute(id, found, onClose = close, onExport = { openExport(id) }, onOpenModels = openModels)
+            TranscriptRoute(
+                id, found, onClose = close, onExport = { openExport(id) },
+                onOpenModels = { if (!download.askMissing()) openModels() },
+            )
         }
         composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
         val back: () -> Unit = { navigation.popBackStack() }
@@ -104,7 +120,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
                 navigation.navigate(route) { launchSingleTop = true }
             })
         }
-        composable<Models> { ModelsRoute(onClose = back) }
+        composable<Models> { ModelsRoute(onClose = back, onDownload = download::ask) }
         composable<Words> { DictionaryRoute(onClose = back) }
         composable<Storage> { StorageRoute(onClose = back, onOpenModels = openModels, onOpenTrash = openTrash) }
         composable<Licenses> { LicensesRoute(onClose = back) }
@@ -121,9 +137,15 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
         onOpenTrash = openTrash,
     )
     ModelGuideHost(onOpenModels = openModels)
+    ModelDownloadHost(download)
     RecoveryNoticeHost()
     ExportNoticeHost()
     EditFailureHost()
     // 녹음하는 중에 파일이 들어오면 녹음 화면을 치우지 않는다. 진행 상황은 알림에도 있다.
-    ImportNoticeHost(onArrived = { if (navigation.currentDestination?.hasRoute<Record>() != true) close() })
+    ImportNoticeHost(
+        onArrived = {
+            download.close()
+            if (navigation.currentDestination?.hasRoute<Record>() != true) close()
+        },
+    )
 }

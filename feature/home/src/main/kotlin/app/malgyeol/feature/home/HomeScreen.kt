@@ -7,6 +7,7 @@ import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -27,14 +28,18 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.malgyeol.core.audio.recorder.RecorderState
@@ -59,6 +64,7 @@ private val IMPORTABLE_TYPES = arrayOf("audio/*", "video/*", "application/ogg")
 /**
  * @param onRecord 녹음 화면을 연다. 이미 녹음 중이면 그 녹음이 보인다.
  * @param onOpenFound 녹음을 열고, 찾은 말이 있는 줄로 바로 간다.
+ * @param notice 목록 위에 놓을 앱의 소식. 알릴 것이 없으면 아무것도 그리지 않는다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +75,7 @@ fun HomeRoute(
     onExport: (recordingId: String) -> Unit,
     onTrash: () -> Unit,
     onSettings: () -> Unit,
+    notice: @Composable (Modifier) -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -150,6 +157,7 @@ fun HomeRoute(
                 .map { (section, items) -> section to items.toRows(state.findings) }
         }
         val folders = remember(state.folders) { state.folders.map { FolderChoice(it.id, it.name) } }
+        var panelsHeight by remember { mutableIntStateOf(0) }
         // 아래쪽 여백은 목록 안에 둔다. 글이 막대와 시스템 단추 밑으로 끝까지 지나간다.
         LazyColumn(
             Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).imePadding(),
@@ -164,11 +172,18 @@ fun HomeRoute(
                     )
                 }
             }
-            if (imports.isNotEmpty()) {
-                item(key = "imports") { ImportPanel(imports, viewModel.importer.queue, onOpen) }
+            item(key = "panels") {
+                Column(Modifier.onSizeChanged { panelsHeight = it.height }) {
+                    // 찾는 동안에는 결과만 보인다.
+                    if (!isSearching) notice(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
+                    ImportPanel(imports, viewModel.importer.queue, onOpen)
+                }
             }
             if (recordings?.isEmpty() == true) {
-                item(key = "empty") { EmptyList(state.filter, isSearching = state.findings != null, onImport = pickFiles) }
+                item(key = "empty") {
+                    val above = with(LocalDensity.current) { panelsHeight.toDp() }
+                    EmptyList(state.filter, isSearching = state.findings != null, above, onImport = pickFiles)
+                }
             }
             for ((section, rows) in sections) {
                 item(key = section.toString()) {

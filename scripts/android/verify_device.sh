@@ -8,7 +8,7 @@
 #             진짜 폰에서는 ALLOW_DEVICE_MICROPHONE=1 을 함께 주어야 한다.
 #   --transcript  전사가 끝난 녹음을 심어 두고 결과 화면, 홈의 찾기, 자주 쓰는 단어, 휴지통을 눌러 본다(고치기, 화자, 내보낸 내용, 옛 DB).
 #             debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
-#   --models  이 컴퓨터의 시험 서버에서 화자 분리 모델을 받아 본다(끊김, 깨짐, 공간 부족, 앱이 죽음).
+#   --models  이 컴퓨터의 시험 서버에서 모델을 받아 본다(켤 때의 안내, 연결 고르기, 끊김, 깨짐, 공간 부족, 앱이 죽음).
 #             online debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
 #
 # 다른 일이 adb 서버를 다시 띄워도 이어 간다. 진짜 폰의 화면은 켜거나 풀지 않는다. 화면이 꺼져 있으면 설치까지만 하고
@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     --edition) edition="$2"; shift 2 ;;
     --record) suite="RecordingFlowTest"; build="debug"; shift ;;
     --transcript) suite="TranscriptFlowTest FindFlowTest WordListFlowTest TrashFlowTest"; build="debug"; shift ;;
-    --models) suite="ModelInstallTest"; build="debug"; edition="online"; shift ;;
+    --models) suite="ModelInstallTest ModelOfferTest"; build="debug"; edition="online"; shift ;;
     *) sed -n '2,13p' "$0"; exit 2 ;;
   esac
 done
@@ -88,7 +88,7 @@ fi
 # DB 를 심는 sqlite3 는 에뮬레이터에만 있다.
 if [[ "$suite" = TranscriptFlowTest* ]] && [ "$is_emulator" != 1 ]; then fail "결과 화면 시험은 에뮬레이터에서만 합니다."; fi
 # 저장공간을 일부러 채우는 시험이 들어 있다.
-if [ "$suite" = ModelInstallTest ] && [ "$is_emulator" != 1 ]; then fail "모델 시험은 에뮬레이터에서만 합니다."; fi
+if [[ "$suite" = ModelInstallTest* ]] && [ "$is_emulator" != 1 ]; then fail "모델 시험은 에뮬레이터에서만 합니다."; fi
 
 say "빌드 ($edition $build)"
 variant="$(tr '[:lower:]' '[:upper:]' <<<"${edition:0:1}")${edition:1}$(tr '[:lower:]' '[:upper:]' <<<"${build:0:1}")${build:1}"
@@ -134,7 +134,7 @@ pid="$(on_device pidof "$package")"
 if on_device "logcat -d -b crash -T '$started_at'" | grep -q "Process: $package,"; then fail "튕긴 기록이 있습니다."; fi
 echo "5초 뒤에도 살아 있음 (pid $pid), 튕긴 기록 없음"
 
-if [ "$suite" = ModelInstallTest ]; then
+if [[ "$suite" = ModelInstallTest* ]]; then
   python3 "$ROOT/scripts/models/test_server.py" --port 8099 &
   server_pid=$!
   trap 'kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || true; "$ADB" -s "$serial" reverse --remove tcp:8099 2>/dev/null || true' EXIT
@@ -153,7 +153,7 @@ if [ -n "$suite" ]; then
   while [ -z "$ended" ]; do
     sleep 3
     # adb 서버가 다시 뜨면 시험 서버로 가는 길도 사라진다. 이미 있으면 그대로다.
-    [ "$suite" != ModelInstallTest ] || "$ADB" -s "$serial" reverse tcp:8099 tcp:8099 >/dev/null 2>&1 || true
+    [[ "$suite" != ModelInstallTest* ]] || "$ADB" -s "$serial" reverse tcp:8099 tcp:8099 >/dev/null 2>&1 || true
     while IFS= read -r line; do
       shown=$((shown + 1))
       [[ "$line" == "OK ("* ]] && passed=1

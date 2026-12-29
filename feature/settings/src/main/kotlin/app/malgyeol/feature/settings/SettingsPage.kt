@@ -3,6 +3,7 @@ package app.malgyeol.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -21,9 +22,14 @@ internal fun WideRow(content: @Composable ColumnScope.() -> Unit) =
 
 /** 위에서 아래로 늘어놓는 설정 화면. */
 @Composable
-internal fun SettingsPage(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsPage(
+    title: String,
+    onClose: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val scroll = rememberScrollState()
-    PageFrame(title, isScrolled = scroll.canScrollBackward, onClose) { insets ->
+    PageFrame(title, isScrolled = scroll.canScrollBackward, onClose, actions) { insets ->
         Column(
             Modifier
                 .fillMaxSize()

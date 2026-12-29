@@ -41,8 +41,21 @@ sealed interface InstallActivity {
     val doneBytes: Long
     val totalBytes: Long
 
-    /** 네트워크나 시스템을 기다린다. 때가 되면 저절로 이어진다. */
-    data class Waiting(override val doneBytes: Long, override val totalBytes: Long) : InstallActivity
+    /** 때가 되면 저절로 이어진다. */
+    data class Waiting(
+        override val doneBytes: Long,
+        override val totalBytes: Long,
+        val why: Why = Why.START,
+    ) : InstallActivity {
+        enum class Why {
+            /** 시스템이 시작해 주기를 기다린다. 맞는 연결이 없으면 연결될 때까지다. */
+            START,
+            /** 다른 모델을 받는 중이라 그다음 차례를 기다린다. */
+            TURN,
+            /** 받다가 끊겨 잠시 쉬는 중이다. */
+            RETRY,
+        }
+    }
 
     /** @property bytesPerSecond 아직 모르면 0 */
     data class Receiving(
@@ -66,9 +79,29 @@ sealed interface InstallActivity {
  *
  * @property installed 지금 쓸 수 있는 파일. 새 판을 받는 동안에는 전에 설치한 판이 남아 있다
  * @property activity 하는 일이 없으면 null
+ * @property request 시스템에 맡겨 둔 부탁. 기다리거나 돌고 있을 때만 있다
  */
-data class ModelStatus(val spec: ModelSpec, val installed: InstalledModel?, val activity: InstallActivity?) {
+data class ModelStatus(
+    val spec: ModelSpec,
+    val installed: InstalledModel?,
+    val activity: InstallActivity?,
+    val request: InstallRequest? = null,
+) {
     val hasUpdate: Boolean get() = installed != null && installed.sha256 != spec.file.sha256
+
+    /** 앱이 쓰는 모델인데 지금 쓸 수 있는 파일이 없다. */
+    val isMissing: Boolean get() = spec.id.isUsable && installed == null
+
+    /** 손대지 않아도 끝까지 간다. */
+    val isInProgress: Boolean get() = activity != null && activity !is InstallActivity.Stopped
+
+    /** 앞으로 더 받아야 하는 크기. 맞는 것으로 확인한 블록은 다시 받지 않는다. */
+    val remainingBytes: Long
+        get() = when (activity) {
+            null -> if (installed == null || hasUpdate) spec.file.size else 0
+            is InstallActivity.Verifying -> 0
+            is InstallActivity.Waiting, is InstallActivity.Receiving, is InstallActivity.Stopped -> spec.file.size - activity.doneBytes
+        }
 }
 
 /** 설치를 부탁하는 말. 앱이 죽어도 남도록 시스템의 작업에 담긴다. */

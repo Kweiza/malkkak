@@ -1,0 +1,29 @@
+<!-- 휴대폰의 소리와 영상 파일을 들여온다. 에셋 공장에서 후보를 견줘 고른 자체 제작 그림이고, 굵기와 칸은 Material Symbols 에 맞췄다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+>
+  <path
+      android:strokeColor="@android:color/white"
+      android:strokeWidth="80"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:pathData="M500,840H240Q200,840 200,800V160Q200,120 240,120H527L760,353V500"/>
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M520,120V320Q520,360 560,360H780Z"/>
+  <path
+      android:strokeColor="@android:color/white"
+      android:strokeWidth="80"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:pathData="M720,640V880M600,760H840"/>
+  <path
+      android:fillColor="@android:color/white"
+      android:strokeColor="@android:color/white"
+      android:strokeWidth="40"
+      android:strokeLineJoin="round"
+      android:pathData="M356,470V670L512,570Z"/>
+</vector>

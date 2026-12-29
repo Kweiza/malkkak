@@ -1,23 +1,30 @@
 package app.malgyeol.core.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
@@ -45,9 +52,27 @@ fun Dock(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit
     }
 }
 
+/**
+ * 막대의 양옆 단추. 그림 밑에 하는 일을 적는다.
+ *
+ * @param label 가운데 단추에 자리를 내주어야 하면 null 로 두어 그림만 남긴다
+ * @param description 화면 읽기가 읽는 말. 자리가 좁아 줄인 [label] 을 풀어 적는다
+ */
 @Composable
-fun DockButton(@DrawableRes icon: Int, description: String, onClick: () -> Unit) {
-    IconButton(onClick, Modifier.size(52.dp)) { Icon(painterResource(icon), description) }
+fun DockButton(@DrawableRes icon: Int, label: String?, description: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .sizeIn(minWidth = 64.dp, minHeight = 56.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(painterResource(icon), contentDescription = null)
+        if (label != null) Text(label, Modifier.clearAndSetSemantics {}, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+    }
 }
 
 private val DockHeight = 80.dp

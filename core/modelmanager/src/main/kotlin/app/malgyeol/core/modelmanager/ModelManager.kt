@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager
 
+import app.malgyeol.core.modelmanager.InstallActivity.Waiting.Why
 import app.malgyeol.core.modelmanager.catalog.DEFAULT_TRANSCRIPTION_MODEL
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
@@ -10,6 +11,7 @@ import app.malgyeol.core.modelmanager.install.ConnectionLostException
 import app.malgyeol.core.modelmanager.install.InstallFailure
 import app.malgyeol.core.modelmanager.install.ModelInstaller
 import app.malgyeol.core.modelmanager.install.ModelSpace
+import app.malgyeol.core.modelmanager.install.shortageFor
 import app.malgyeol.core.modelmanager.source.ByteSource
 import app.malgyeol.core.modelmanager.source.FileByteSource
 import app.malgyeol.core.modelmanager.source.HttpByteSource
@@ -22,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
@@ -69,16 +72,29 @@ class ModelManager internal constructor(
     private val origin: ModelOrigin,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
-) : InstalledModels {
+) : InstalledModels, ModelDownloads {
     private val state = MutableStateFlow<List<ModelStatus>?>(null)
 
-    /** 디스크를 다 읽기 전에는 null. */
-    val statuses: StateFlow<List<ModelStatus>?> = state.asStateFlow()
+    override val statuses: StateFlow<List<ModelStatus>?> = state.asStateFlow()
 
     /** 한 모델의 파일은 한 번에 한 곳에서만 만진다. */
     private val locks = ModelId.entries.associateWith { Mutex() }
 
+    /** 내려받기는 한 번에 하나씩 한다. 함께 받으면 연결을 나눠 써 둘 다 늦게 끝난다. */
+    private val turn = Mutex()
+
     private val loading = scope.launch(io) { state.value = catalog.models.map(::read) }
+
+    /** 맡기고 멈추라는 말을 누른 차례대로 듣는 줄. 뒤바뀌면 화면이 말하는 것과 시스템이 하는 일이 어긋난다. */
+    private val orders = Channel<() -> Unit>(Channel.UNLIMITED)
+
+    init {
+        // 목록을 읽기 전에 누른 것도 줄에 선다. 저마다 기다리게 하면, 다 읽는 순간에 누른 것이 먼저 누른 것을 앞지른다.
+        scope.launch(io) {
+            loading.join()
+            for (order in orders) order()
+        }
+    }
 
     // ---- 엔진이 보는 것 ----
 
@@ -92,11 +108,16 @@ class ModelManager internal constructor(
 
     // ---- 사용자가 하는 것 ----
 
-    fun download(id: ModelId, wifiOnly: Boolean) = enqueue(InstallRequest.Download(id, wifiOnly))
+    override fun download(id: ModelId, wifiOnly: Boolean) = inOrder {
+        val request = InstallRequest.Download(id, wifiOnly)
+        // 이미 그렇게 받고 있으면 끊었다 잇지 않는다. 기다리는 것은 다시 맡겨 바로 해 보게 한다.
+        val isUnderWay = state.value?.any { it.request == request && it.isInProgress && it.activity !is InstallActivity.Waiting }
+        if (isUnderWay != true) place(request)
+    }
 
-    /** 받고 있거나 기다리는 내려받기에 바뀐 네트워크 조건을 건다. 받은 것은 그대로 이어진다. */
-    fun useWifiOnly(wifiOnly: Boolean) = catalog.models.forEach {
-        if (jobs.scheduled(it.id) is InstallRequest.Download) download(it.id, wifiOnly)
+    override suspend fun shortageFor(ids: Collection<ModelId>): Long = withContext(io) {
+        val waiting = ids.map(catalog::find).filter { store.installed(it)?.sha256 != it.file.sha256 }
+        space.shortageFor(waiting.sumOf { it.file.size - store.takenLength(it) })
     }
 
     /**
@@ -113,29 +134,29 @@ class ModelManager internal constructor(
             }
             val spec = picked.size?.let(catalog::matching)?.takeIf { it.id.isUsable } ?: return@mapNotNull picked.name
             files.hold(uri)
-            enqueue(InstallRequest.LocalFile(spec.id, uri))
+            inOrder { place(InstallRequest.LocalFile(spec.id, uri)) }
             null
         }
     }
 
-    private fun enqueue(request: InstallRequest) {
-        val spec = catalog.find(request.id)
-        scope.launch(io) {
-            loading.join()
-            store.saveProblem(spec, null)
-            val done = store.partial(spec)?.goodBytes ?: 0
-            if (jobs.start(request)) {
-                // 작업이 벌써 돌기 시작했으면 그쪽이 알린 것을 덮지 않는다.
-                show(spec.id) { if (it == null || it is InstallActivity.Stopped) InstallActivity.Waiting(done, spec.file.size) else it }
-            } else {
-                show(spec.id) { stopped(spec, problem = null) }
-            }
-        }
+    private fun inOrder(action: () -> Unit) {
+        orders.trySend(action)
     }
 
-    fun pause(id: ModelId) {
+    /** [inOrder] 안에서 부른다. */
+    private fun place(request: InstallRequest) {
+        val spec = catalog.find(request.id)
+        store.saveProblem(spec, null)
+        // 맡기기 전에 적는다. 작업은 맡기자마자 돌 수 있어, 나중에 적으면 그쪽이 알린 것을 덮는다.
+        change(spec.id) { it.copy(activity = waiting(spec), request = request) }
+        if (!jobs.start(request)) change(spec.id) { it.copy(activity = stopped(spec, problem = null), request = null) }
+    }
+
+    override fun pause(id: ModelId) = inOrder {
         jobs.cancel(id)
-        show(id) { it?.let { now -> InstallActivity.Stopped(now.doneBytes, now.totalBytes, null) } }
+        change(id) { status ->
+            status.copy(activity = status.activity?.let { InstallActivity.Stopped(it.doneBytes, it.totalBytes, null) }, request = null)
+        }
     }
 
     override fun verify(id: ModelId) = exclusively(id) { spec ->
@@ -143,11 +164,11 @@ class ModelManager internal constructor(
         // 전에 설치한 판은 블록 해시가 없다. 새 판을 받는 것이 복구다.
         if (model.sha256 != spec.file.sha256) return@exclusively
         var checked = 0L
-        show(id) { InstallActivity.Verifying(0, spec.file.size) }
+        show(id, InstallActivity.Verifying(0, spec.file.size))
         val result = try {
             store.check(model, spec.file) { bytes ->
                 checked += bytes
-                show(id) { InstallActivity.Verifying(checked, spec.file.size) }
+                show(id, InstallActivity.Verifying(checked, spec.file.size))
             }
         } catch (_: IOException) {
             store.withdraw(spec, good = null)
@@ -162,18 +183,18 @@ class ModelManager internal constructor(
     }
 
     /** 설치한 것과 받다 만 것을 모두 지운다. */
-    fun remove(id: ModelId) {
+    fun remove(id: ModelId) = inOrder {
         jobs.cancel(id)
         exclusively(id) { store.remove(id) }
     }
 
     /** 받다 만 것만 지운다. 전에 설치한 판이 있으면 남는다. */
-    fun discardPartial(id: ModelId) {
+    fun discardPartial(id: ModelId) = inOrder {
         jobs.cancel(id)
         exclusively(id) { store.discardPartial(it) }
     }
 
-    suspend fun availableSpace(): Long = withContext(io) { space.available() }
+    override suspend fun availableSpace(): Long = withContext(io) { space.available() }
 
     /** 받다 만 것까지 모델이 차지한 자리. */
     suspend fun usedSpace(): Long = withContext(io) { store.usedBytes() }
@@ -202,15 +223,18 @@ class ModelManager internal constructor(
         locks.getValue(spec.id).withLock {
             try {
                 val context = currentCoroutineContext()
-                val model = installer.install(spec, open(request, spec, connect)) { activity ->
-                    // 멈추라고 한 뒤에 늦게 온 진행률이 「멈춤」을 덮지 않게 한다.
-                    if (context.isActive) show(spec.id) { activity }
+                val model = inTurn(request, spec) {
+                    installer.install(spec, open(request, spec, connect)) { activity ->
+                        // 멈추라고 한 뒤에 늦게 온 진행률이 「멈춤」을 덮지 않게 한다.
+                        if (context.isActive) show(spec.id, activity)
+                    }
                 }
                 finish(request)
                 publish(ModelStatus(spec, model, activity = null))
                 InstallResult.Installed
             } catch (_: ConnectionLostException) {
                 publish(read(spec))
+                change(spec.id) { if (it.activity is InstallActivity.Waiting) it.copy(activity = waiting(spec, Why.RETRY)) else it }
                 InstallResult.TryLater
             } catch (e: InstallFailure) {
                 store.saveProblem(spec, e.problem)
@@ -221,6 +245,20 @@ class ModelManager internal constructor(
                 withContext(NonCancellable) { publish(read(spec)) }
                 throw e
             }
+        }
+    }
+
+    /** 내려받기는 앞의 것이 끝날 때까지 기다린다. 파일에서 옮기는 것은 연결을 쓰지 않아 바로 한다. */
+    private suspend fun <T> inTurn(request: InstallRequest, spec: ModelSpec, action: suspend () -> T): T {
+        if (request !is InstallRequest.Download) return action()
+        if (!turn.tryLock()) {
+            show(spec.id, waiting(spec, Why.TURN))
+            turn.lock()
+        }
+        return try {
+            action()
+        } finally {
+            turn.unlock()
         }
     }
 
@@ -248,20 +286,24 @@ class ModelManager internal constructor(
     private fun stopped(spec: ModelSpec, problem: InstallProblem?) =
         InstallActivity.Stopped(store.partial(spec)?.goodBytes ?: 0, spec.file.size, problem)
 
+    private fun waiting(spec: ModelSpec, why: Why = Why.START) =
+        InstallActivity.Waiting(store.partial(spec)?.goodBytes ?: 0, spec.file.size, why)
+
     private fun read(spec: ModelSpec): ModelStatus {
         val partial = store.partial(spec)
-        val done = partial?.goodBytes ?: 0
+        val request = jobs.scheduled(spec.id)
         val activity = when {
-            jobs.scheduled(spec.id) != null -> InstallActivity.Waiting(done, spec.file.size)
-            partial != null -> InstallActivity.Stopped(done, spec.file.size, partial.problem)
+            request != null -> waiting(spec)
+            partial != null -> InstallActivity.Stopped(partial.goodBytes, spec.file.size, partial.problem)
             else -> null
         }
-        return ModelStatus(spec, store.installed(spec), activity)
+        return ModelStatus(spec, store.installed(spec), activity, request)
     }
 
-    private fun publish(status: ModelStatus) = state.update { all -> all?.map { if (it.spec.id == status.spec.id) status else it } }
+    private fun publish(status: ModelStatus) = change(status.spec.id) { status }
 
-    private fun show(id: ModelId, change: (InstallActivity?) -> InstallActivity?) = state.update { all ->
-        all?.map { if (it.spec.id == id) it.copy(activity = change(it.activity)) else it }
-    }
+    private fun show(id: ModelId, activity: InstallActivity) = change(id) { it.copy(activity = activity) }
+
+    private fun change(id: ModelId, change: (ModelStatus) -> ModelStatus) =
+        state.update { all -> all?.map { if (it.spec.id == id) change(it) else it } }
 }

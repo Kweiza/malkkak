@@ -11,4 +11,7 @@ import dagger.hilt.components.SingletonComponent
 internal interface ModelsModule {
     @Binds
     fun jobs(jobs: ModelInstallJobs): InstallJobs
+
+    @Binds
+    fun connection(connection: DeviceConnection): DownloadConnection
 }

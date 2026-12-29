@@ -21,14 +21,16 @@ class SharedFiles(packageName: String) {
     private val added = mutableListOf<Uri>()
 
     /** [source] 의 내용으로 [name] 이라는 파일을 만든다. */
-    fun add(source: String, name: String): Uri {
+    fun add(source: String, name: String): Uri = add(read(source), name, "audio/mp4")
+
+    fun add(content: ByteArray, name: String, type: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
+            put(MediaStore.MediaColumns.MIME_TYPE, type)
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
         added += uri
-        checkNotNull(resolver.openOutputStream(uri)).use { it.write(read(source)) }
+        checkNotNull(resolver.openOutputStream(uri)).use { it.write(content) }
         return uri
     }
 

@@ -17,11 +17,12 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var requests: RecordingRequests
     @Inject lateinit var processing: Processing
     @Inject lateinit var lock: AppLock
+    @Inject lateinit var work: OngoingWork
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { MalgyeolTheme { LockHost(lock) { MalgyeolNavigation(requests) } } }
+        setContent { MalgyeolTheme { LockHost(lock) { MalgyeolNavigation(requests, work) } } }
     }
 
     override fun onStart() {

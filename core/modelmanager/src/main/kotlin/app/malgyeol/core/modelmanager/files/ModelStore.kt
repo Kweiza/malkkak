@@ -81,11 +81,9 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
         withdraw(spec, good = null)
     }
 
-    /** 받는 중인 파일이 벌써 차지한 자리. */
-    fun partialLength(spec: ModelSpec): Long {
-        reclaim(spec)
-        return part(spec).length()
-    }
+    /** 이 판의 파일이 벌써 차지한 자리. 재기만 하고 아무것도 바꾸지 않아, 설치하는 중에 불러도 된다. */
+    fun takenLength(spec: ModelSpec): Long =
+        maxOf(part(spec).length(), File(folder(spec), spec.file.name).length())
 
     fun openPartial(spec: ModelSpec): PartialFile {
         reclaim(spec)

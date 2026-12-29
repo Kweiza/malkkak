@@ -3,9 +3,13 @@ package app.malgyeol.feature.settings.models
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import app.malgyeol.core.modelmanager.InstallActivity
+import app.malgyeol.core.modelmanager.InstallActivity.Waiting.Why
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
+import app.malgyeol.core.modelmanager.InstallRequest
+import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelId
+import app.malgyeol.core.modelmanager.catalog.ModelTask
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.sizeText
 import app.malgyeol.feature.settings.R
@@ -20,17 +24,48 @@ internal val ModelId.title: Int
         ModelId.DIARIZATION -> R.string.models_name_diarization
     }
 
+/** 하는 일. 모델의 이름을 모르는 사람에게 무엇을 받는지 알린다. */
+@get:StringRes
+internal val ModelTask.title: Int
+    get() = when (this) {
+        ModelTask.TRANSCRIPTION -> R.string.models_section_transcription
+        ModelTask.DIARIZATION -> R.string.models_section_diarization
+    }
+
 internal fun InstallActivity.progressIn(steps: Int): Int = (doneBytes * steps / totalBytes).toInt()
 
-internal fun Resources.activityText(activity: InstallActivity): String {
+/** @param reach 화면이 아는 지금 연결. 모르면 null 이고, 그때는 무엇을 기다리는지 말하지 않는다 */
+internal fun Resources.activityText(activity: InstallActivity, request: InstallRequest?, reach: Reach?): String {
     val amount = getString(R.string.models_amount, sizeText(activity.doneBytes), sizeText(activity.totalBytes))
     return when (activity) {
-        is InstallActivity.Waiting -> getString(R.string.models_waiting)
+        is InstallActivity.Waiting ->
+            listOfNotNull(amount.takeIf { activity.doneBytes > 0 }, getString(waitingText(activity, request, reach))).joinToString("\n")
         is InstallActivity.Receiving -> listOfNotNull(amount, remainingText(activity)).joinToString(" · ")
         is InstallActivity.Verifying -> getString(R.string.models_verifying, activity.progressIn(100))
         is InstallActivity.Stopped -> getString(R.string.models_stopped, amount)
     }
 }
+
+@StringRes
+private fun waitingText(activity: InstallActivity.Waiting, request: InstallRequest?, reach: Reach?): Int {
+    val isWifiOnly = (request as? InstallRequest.Download)?.wifiOnly
+    return when {
+        activity.why == Why.TURN -> R.string.models_waiting_next
+        isWifiOnly == true && reach == Reach.METERED_WIFI -> R.string.models_waiting_free_wifi
+        isWifiOnly == true && reach != null && reach != Reach.WIFI -> R.string.models_waiting_wifi
+        isWifiOnly == false && reach == Reach.NONE -> R.string.models_waiting_internet
+        activity.why == Why.RETRY -> R.string.models_waiting_retry
+        else -> R.string.models_waiting
+    }
+}
+
+/** 연결을 기다리느라 받지 못하고 있다. */
+internal fun ModelStatus.isHeldUp(reach: Reach?): Boolean =
+    (activity as? InstallActivity.Waiting)?.let { waitingText(it, request, reach) in WAITING_FOR_CONNECTION } == true
+
+private val WAITING_FOR_CONNECTION = setOf(
+    R.string.models_waiting_free_wifi, R.string.models_waiting_wifi, R.string.models_waiting_internet, R.string.models_waiting_retry,
+)
 
 /** 빠르기를 아직 모르면 null. */
 private fun Resources.remainingText(activity: InstallActivity.Receiving): String? {

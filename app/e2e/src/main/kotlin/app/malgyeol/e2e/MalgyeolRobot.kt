@@ -78,7 +78,13 @@ class MalgyeolRobot {
         if (!packageName.endsWith(".debug")) return
         forceStop()
         shell("run-as $packageName rm -rf files databases")
-        writeAppFile("files/datastore/models.preferences_pb", GUIDE_SEEN)
+        turnOn("models", "guide_seen")
+    }
+
+    /** 설정 파일 [store] 의 예 · 아니요 하나를 켠다. DataStore 가 저장하는 꼴(protobuf) 그대로 적는다. 앱을 열기 전에 부른다. */
+    fun turnOn(store: String, key: String) {
+        val entry = "\n${key.length.toChar()}$key\u0012\u0002\b\u0001"
+        writeAppFile("files/datastore/$store.preferences_pb", "\n${entry.length.toChar()}$entry")
     }
 
     /** 아무것도 없는 앱을 열 수 있게 기기를 갖춘다. 앱은 열지 않는다. */
@@ -142,7 +148,34 @@ class MalgyeolRobot {
     /** 메모리가 모자라 시스템이 끈 것처럼 프로세스만 죽인다. 「강제 종료」와 달리 맡겨 둔 작업은 남는다. */
     fun killProcess() {
         device.pressHome()
-        shell("run-as $packageName kill -9 ${shell("pidof $packageName")}")
+        val process = shell("pidof $packageName")
+        shell("run-as $packageName kill -9 $process")
+        // 시스템이 죽은 것을 알아채기 전에 다시 열면, 새로 연 화면까지 함께 치운다.
+        await("시스템이 죽은 것을 아는 것") {
+            Unit.takeIf { shell("dumpsys activity processes $packageName").lines().none { "pid=$process" in it || " $process:" in it } }
+        }
+    }
+
+    /** 최근 앱 목록에서 밀어 없앤다. 녹음처럼 알림을 띄우고 하던 일은 이어진다. */
+    fun swipeAway() {
+        device.pressHome()
+        val task = shell("am stack list").lines().single { packageName in it && "taskId=" in it }
+        shell("am stack remove ${task.substringAfter("taskId=").substringBefore(':')}")
+    }
+
+    /** Wi-Fi 를 끄고 모바일 데이터만 남긴 채 [body] 를 한다. */
+    fun withoutWifi(body: () -> Unit) {
+        setWifi(false)
+        try {
+            body()
+        } finally {
+            setWifi(true)
+        }
+    }
+
+    private fun setWifi(isOn: Boolean) {
+        shell("svc wifi ${if (isOn) "enable" else "disable"}")
+        await("연결이 바뀐 것") { shell("dumpsys connectivity").lines().filter { "NetworkAgentInfo{" in it }.any { "ni{WIFI CONNECTED" in it && "&VALIDATED" in it }.takeIf { it == isOn } }
     }
 
     fun isInForeground(): Boolean = device.currentPackageName == packageName
@@ -171,19 +204,22 @@ class MalgyeolRobot {
         shell("rm -f $FILLER $FILLER.rest")
     }
 
-    /** 휴대폰을 돌려 화면을 새로 만들게 한다. 앱이 가로로 다시 그려진 뒤에 [body] 를 한다. 그 전에 누르면 옛 화면의 자리를 누른다. */
+    /** 휴대폰을 돌려 화면을 새로 만들게 하고 [body] 를 한 뒤 되돌린다. */
     fun rotated(body: () -> Unit) {
         device.setOrientationLeft()
         try {
-            on(By.pkg(packageName).depth(0)) { window ->
-                val isWide = window.wait({ it.visibleBounds.run { width() > height() } }, TIMEOUT_MILLIS)
-                check(isWide) { "화면이 돌지 않았다" }
-            }
+            awaitShape { width() > height() }
             body()
         } finally {
             device.setOrientationNatural()
             device.unfreezeRotation()
         }
+        awaitShape { height() > width() }
+    }
+
+    /** 앱이 다시 그려진 뒤로 미룬다. 그 전에 누르면 옛 화면의 자리를 누른다. */
+    private fun awaitShape(isDone: Rect.() -> Boolean) = on(By.pkg(packageName).depth(0)) { window ->
+        check(window.wait({ it.visibleBounds.isDone() }, TIMEOUT_MILLIS)) { "화면이 돌지 않았다" }
     }
 
     fun grantPermissions() {
@@ -220,19 +256,21 @@ class MalgyeolRobot {
 
     fun textOf(selector: BySelector): String = on(selector) { it.text }
 
-    /** 자리가 멈춘 뒤에 누른다. 키보드가 올라오거나 알림이 새로 그려지는 동안 누르면 옛 자리를 누르게 된다. */
+    /** 자리가 멈춘 뒤에 누른다. 키보드가 올라오거나 알림이 새로 그려지거나 화면이 도는 동안 누르면 엉뚱한 자리를 누르게 된다. */
     fun tap(selector: BySelector) = on(selector) {
         var last = it.visibleBounds
         repeat(SETTLE_CHECKS) { _ ->
             Thread.sleep(SETTLE_MILLIS)
             instrumentation.uiAutomation.clearCache()
             val now = it.visibleBounds
-            if (now == last && !isUnderKeyboard(now)) return@on it.click()
+            if (now == last && isOnScreen(now) && !isUnderKeyboard(now)) return@on it.click()
             last = now
         }
         check(!isUnderKeyboard(last)) { "키보드에 가려 누를 수 없다: $selector" }
         it.click()
     }
+
+    private fun isOnScreen(target: Rect): Boolean = Rect(0, 0, device.displayWidth, device.displayHeight).contains(target.centerX(), target.centerY())
 
     fun tapText(text: String) = tap(By.text(text))
 
@@ -435,9 +473,6 @@ class MalgyeolRobot {
     }
 
     private companion object {
-        /** `ModelSettings` 의 guide_seen = true 를 DataStore 가 저장하는 꼴(protobuf) 그대로 적은 것. */
-        const val GUIDE_SEEN = "\n\u0010\n\nguide_seen\u0012\u0002\b\u0001"
-
         const val SEEDED_AT = 1_700_000_000
         const val SQL_FILE = "files/statements.sql"
         const val SQL_DONE = "끝까지 실행함"

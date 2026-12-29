@@ -29,15 +29,15 @@ export ANDROID_HOME=$HOME/Library/Android/sdk
 
 | 판 | 인터넷 권한 | 쓰임 |
 |---|---|---|
-| `offline` | manifest 에 아예 없음 | 평소에 쓰는 판. 모델은 파일로 설치합니다 |
-| `online` | 있음 | 모델을 앱에서 내려받는 판. 인터넷은 그때만 씁니다 |
+| `online` | 있음 | 평소에 쓰는 판. 켰을 때 모델이 없으면 크기를 보여 주고 Wi-Fi 와 모바일 데이터 가운데 골라 받게 합니다. 인터넷은 모델을 받을 때만 씁니다 |
+| `offline` | manifest 에 아예 없음 | 인터넷을 아예 쓸 수 없어야 할 때 쓰는 판. 모델은 컴퓨터에서 옮긴 파일로 설치합니다 |
 
 두 판은 applicationId(`app.malgyeol`)와 서명이 같아 서로 덮어 깔 수 있고, 녹음과 모델은 그대로 남습니다.
 debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 녹음을 건드리지 못하게 하려는 것입니다.
 
 ```sh
-./gradlew :app:assembleOfflineRelease    # app/build/outputs/apk/offline/release/
-./gradlew :app:assembleOnlineRelease
+./gradlew :app:assembleOnlineRelease     # app/build/outputs/apk/online/release/
+./gradlew :app:assembleOfflineRelease
 ```
 
 ### 서명
@@ -60,13 +60,13 @@ debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 �
 ./gradlew testDebugUnitTest testOfflineDebugUnitTest testOnlineDebugUnitTest test lint
 
 # 빌드, 설치, 실행 확인을 한 번에. 마이크를 켜지 않습니다.
-scripts/android/verify_device.sh -s <serial>
+scripts/android/verify_device.sh -s <serial> --edition online
 
 # 에뮬레이터를 새로 만들어 녹음, 강제 종료, 복구, 재생까지 확인하고 끕니다.
 scripts/android/verify_emulator.sh            # Android 17
 scripts/android/verify_emulator.sh 34         # Android 14
 
-# 같은 에뮬레이터에서 모델 설치를 확인합니다. 이 컴퓨터의 시험 서버에서 받습니다.
+# 같은 에뮬레이터에서 켤 때의 안내와 모델 설치를 확인합니다. 이 컴퓨터의 시험 서버에서 받습니다.
 scripts/android/verify_emulator.sh 37.0 --models
 ```
 

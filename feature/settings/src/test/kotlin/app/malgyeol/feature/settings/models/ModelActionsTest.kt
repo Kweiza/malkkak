@@ -3,18 +3,12 @@ package app.malgyeol.feature.settings.models
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
-import app.malgyeol.core.modelmanager.ModelStatus
-import app.malgyeol.core.modelmanager.catalog.ModelCatalog
+import app.malgyeol.core.modelmanager.InstallRequest
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class ModelActionsTest {
-    private val catalog = ModelCatalog.bundled()
-
-    private fun status(activity: InstallActivity?, id: ModelId = ModelId.ASR_Q8) =
-        ModelStatus(catalog.find(id), installed = null, activity)
-
     private fun stopped(kind: Kind?) = status(InstallActivity.Stopped(1, 2, kind?.let { InstallProblem(it) }))
 
     @Test
@@ -24,7 +18,9 @@ class ModelActionsTest {
         for (state in states) {
             assertThat(state.actions(canDownload = false).intersect(downloads)).isEmpty()
             assertThat(state.actions(canDownload = false).first()).isEqualTo(ModelAction.PICK_FILE)
+            // 내려받는 판에서는 파일로 넣으라고 하지 않는다. 그 길은 화면의 점 세 개 안에 있다.
             assertThat(state.actions(canDownload = true).first()).isIn(downloads)
+            assertThat(state.actions(canDownload = true)).doesNotContain(ModelAction.PICK_FILE)
         }
     }
 
@@ -37,14 +33,19 @@ class ModelActionsTest {
     }
 
     @Test
-    fun `받는 동안에는 멈추기만, 확인하는 동안에는 아무것도 없다`() {
+    fun `내려받는 동안에는 연결을 바꾸거나 멈추고, 확인하는 동안에는 아무것도 없다`() {
+        assertThat(receiving(ModelId.ASR_Q8, 1, wifiOnly = true).actions(true))
+            .containsExactly(ModelAction.CHANGE_NETWORK, ModelAction.PAUSE).inOrder()
+        // 파일에서 옮기는 데는 연결을 쓰지 않는다.
+        val fromFile = InstallRequest.LocalFile(ModelId.ASR_Q8, "content://1")
+        assertThat(status(InstallActivity.Receiving(1, 2, 0), request = fromFile).actions(true)).containsExactly(ModelAction.PAUSE)
         assertThat(status(InstallActivity.Receiving(1, 2, 0)).actions(true)).containsExactly(ModelAction.PAUSE)
         assertThat(status(InstallActivity.Waiting(1, 2)).actions(true)).containsExactly(ModelAction.PAUSE)
         assertThat(status(InstallActivity.Verifying(1, 2)).actions(true)).isEmpty()
     }
 
     @Test
-    fun `첫 안내는 전사 모델이 없을 때 한 번만 보인다`() {
+    fun `파일로 설치하는 판의 첫 안내는 전사 모델이 없을 때 한 번만 보인다`() {
         val none = ModelId.entries.map { status(null, it) }
         assertThat(needsGuide(isSeen = false, none)).isTrue()
         assertThat(needsGuide(isSeen = true, none)).isFalse()

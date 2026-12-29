@@ -78,7 +78,7 @@ class ImportFlowTest {
     fun 파일_앱에서_골라_가져온다() {
         shared.add(SharedFiles.SHORT, "고를 파일.m4a")
         app.launch()
-        app.tapDescription("파일 가져오기")
+        app.tapDescription("휴대폰의 소리와 영상 파일 가져오기")
         app.tap(By.desc(Pattern.compile("Show roots|루트 표시")))
         // 지난번에 본 자리에서 열리므로 뒤에 같은 이름의 제목이 있을 수 있다. 서랍의 것만 이 id 를 쓴다.
         val downloads = By.res("android", "title").text(Pattern.compile("Downloads|다운로드")).pkg(picker)

@@ -18,22 +18,14 @@ private val Context.modelStore: DataStore<Preferences> by preferencesDataStore("
 class ModelSettings internal constructor(private val store: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.modelStore)
 
-    /** 몇 GB 를 받으므로 Wi-Fi 만 쓰는 것이 기본이다. */
-    val isWifiOnly: Flow<Boolean> = store.data.map { it[WIFI_ONLY] ?: true }
-
-    /** 첫 실행 안내를 닫았는가. */
+    /** 파일로 설치하는 판의 첫 실행 안내를 닫았는가. 내려받는 판은 앱을 켤 때마다 안내하므로 남기지 않는다. */
     val isGuideSeen: Flow<Boolean> = store.data.map { it[GUIDE_SEEN] ?: false }
-
-    suspend fun setWifiOnly(isOn: Boolean) {
-        store.edit { it[WIFI_ONLY] = isOn }
-    }
 
     suspend fun markGuideSeen() {
         store.edit { it[GUIDE_SEEN] = true }
     }
 
     private companion object {
-        val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val GUIDE_SEEN = booleanPreferencesKey("guide_seen")
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.RecordingSort
@@ -87,12 +88,16 @@ private val RecordingSort.label: Int
         RecordingSort.OLDEST -> R.string.home_sort_oldest
     }
 
-/** 창의 가운데쯤에 놓되, 창이 낮거나 글자가 크면 글만큼 늘어나 목록처럼 밀어 볼 수 있다. */
+/**
+ * 창의 가운데쯤에 놓되, 창이 낮거나 글자가 크면 글만큼 늘어나 목록처럼 밀어 볼 수 있다.
+ *
+ * @param above 위에 놓인 묶음의 높이. 그만큼 덜 차지해야 아래 막대에 가리지 않는다
+ */
 @Composable
-internal fun EmptyList(filter: HomeFilter, isSearching: Boolean, onImport: () -> Unit) {
+internal fun EmptyList(filter: HomeFilter, isSearching: Boolean, above: Dp, onImport: () -> Unit) {
     Column(
         Modifier
-            .heightIn(min = LocalWindowInfo.current.containerDpSize.height * 0.6f)
+            .heightIn(min = (LocalWindowInfo.current.containerDpSize.height * 0.6f - above).coerceAtLeast(0.dp))
             .fillMaxWidth()
             .padding(horizontal = 40.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),

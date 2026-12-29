@@ -65,7 +65,7 @@ class ImportNotification @Inject constructor(@param:ApplicationContext private v
     }
 
     private fun base(title: Int) = NotificationCompat.Builder(context, CHANNEL)
-        .setSmallIcon(UiR.drawable.ic_download)
+        .setSmallIcon(UiR.drawable.ic_import)
         .setContentTitle(context.getString(title))
         .setContentIntent(context.openAppIntent())
 

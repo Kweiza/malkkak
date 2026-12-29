@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -102,12 +103,24 @@ internal fun HomeDock(
     onImport: () -> Unit,
     onSearch: () -> Unit,
 ) {
+    // 녹음 중에는 가운데 단추가 시계만큼 넓어진다. 글자가 크면 이름까지 둘 자리가 없고, 시계가 더 중요하다.
+    val hasLabels = !isRecording || LocalDensity.current.fontScale <= LABELED_FONT_SCALE
     Dock(Modifier.padding(horizontal = ScreenPadding)) {
-        if (!isSearching) DockButton(UiR.drawable.ic_download, stringResource(R.string.home_import), onImport)
+        if (!isSearching) {
+            DockButton(
+                UiR.drawable.ic_import, stringResource(R.string.home_dock_import).takeIf { hasLabels }, stringResource(R.string.home_import), onImport,
+            )
+        }
         RecordButton(isRecording, elapsed, onRecord, Modifier.weight(1f, fill = false))
-        if (!isSearching) DockButton(UiR.drawable.ic_search, stringResource(R.string.home_search), onSearch)
+        if (!isSearching) {
+            DockButton(
+                UiR.drawable.ic_search, stringResource(R.string.home_dock_search).takeIf { hasLabels }, stringResource(R.string.home_search), onSearch,
+            )
+        }
     }
 }
+
+private const val LABELED_FONT_SCALE = 1.3f
 
 /** 녹음 중에는 시간을 보여 주고 녹음 화면으로 돌아가게 한다. */
 @Composable

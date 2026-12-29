@@ -3,6 +3,7 @@ package app.malgyeol.feature.settings.models
 import androidx.annotation.StringRes
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
+import app.malgyeol.core.modelmanager.InstallRequest
 import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.feature.settings.R
 
@@ -12,6 +13,7 @@ internal enum class ModelAction(@param:StringRes val label: Int) {
     RETRY(R.string.models_retry),
     REPAIR(R.string.models_repair),
     UPDATE(R.string.models_update),
+    CHANGE_NETWORK(R.string.models_change_network),
     PAUSE(R.string.models_pause),
     PICK_FILE(R.string.models_pick_file),
     CHECK(R.string.models_check),
@@ -19,13 +21,14 @@ internal enum class ModelAction(@param:StringRes val label: Int) {
     DELETE(R.string.models_delete),
 }
 
-/** 지금 할 수 있는 것을 권하는 차례로. 인터넷 권한이 없는 판에서는 파일로 설치하는 길만 남는다. */
+/** 지금 할 수 있는 것을 권하는 차례로. 인터넷 권한이 없는 판에서는 내려받는 대신 파일로 설치한다. */
 internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
     fun receive(download: ModelAction, vararg others: ModelAction) = listOfNotNull(
-        download.takeIf { canDownload && spec.id.isUsable }, ModelAction.PICK_FILE.takeIf { spec.id.isUsable }, *others,
+        (if (canDownload) download else ModelAction.PICK_FILE).takeIf { spec.id.isUsable }, *others,
     )
     return when (val now = activity) {
-        is InstallActivity.Waiting, is InstallActivity.Receiving -> listOf(ModelAction.PAUSE)
+        is InstallActivity.Waiting, is InstallActivity.Receiving ->
+            listOfNotNull(ModelAction.CHANGE_NETWORK.takeIf { request is InstallRequest.Download }, ModelAction.PAUSE)
         is InstallActivity.Verifying -> emptyList()
         is InstallActivity.Stopped -> receive(
             when (now.problem?.kind) {

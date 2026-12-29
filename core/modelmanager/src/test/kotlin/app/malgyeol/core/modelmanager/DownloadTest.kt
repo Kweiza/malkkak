@@ -5,11 +5,16 @@ import app.malgyeol.core.modelmanager.InstallProblem.Kind
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelTask
+import app.malgyeol.core.modelmanager.files.ModelStore
+import app.malgyeol.core.modelmanager.install.ModelInstaller
 import app.malgyeol.core.modelmanager.install.ModelSpace
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.SocketEffect
@@ -337,5 +342,162 @@ class DownloadTest {
         app.await { it.activity == null }
         assertThat(app.manager.find(id)).isEqualTo(old)
         assertThat(app.find("model.gguf.part")).isNull()
+    }
+
+    private fun twoModels() = TestApp(folder.root, spec(bytes), spec(bytes, ModelId.DIARIZATION), origin = server.origin)
+
+    private fun slowDownFirst() {
+        server.fault = { index, _ -> if (index == 0) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) }
+    }
+
+    /** 첫 응답을 반에서 붙잡아 두고, 진행률은 받을 때마다 오게 한다. */
+    private fun holdHalfway() {
+        server.holdHalfway()
+        val ticks = AtomicLong()
+        app.nanoTime = { ticks.addAndGet(1_000_000_000) }
+    }
+
+    private suspend fun TestApp.awaitReceiving() = await { (it.activity as? InstallActivity.Receiving)?.let { now -> now.doneBytes > BLOCK * 3 } == true }
+
+    @Test
+    fun `두 모델을 함께 맡기면 하나를 다 받은 뒤에 다음 것을 받는다`() = runBlocking<Unit> {
+        twoModels().use { app ->
+            slowDownFirst()
+            app.manager.download(id, wifiOnly = false)
+            app.awaitReceiving()
+            app.manager.download(ModelId.DIARIZATION, wifiOnly = false)
+            app.await(ModelId.DIARIZATION) { (it.activity as? InstallActivity.Waiting)?.why == InstallActivity.Waiting.Why.TURN }
+            assertThat(server.rangeStarts).containsExactly(0L)
+            app.awaitInstalled(id)
+            app.awaitInstalled(ModelId.DIARIZATION)
+            assertThat(server.rangeStarts).containsExactly(0L, 0L)
+        }
+    }
+
+    @Test
+    fun `차례를 기다리다 멈추면 다른 모델은 그대로 받고, 이어받을 수 있다`() = runBlocking<Unit> {
+        twoModels().use { app ->
+            slowDownFirst()
+            app.manager.download(id, wifiOnly = false)
+            app.awaitReceiving()
+            app.manager.download(ModelId.DIARIZATION, wifiOnly = false)
+            app.await(ModelId.DIARIZATION) { (it.activity as? InstallActivity.Waiting)?.why == InstallActivity.Waiting.Why.TURN }
+            app.manager.pause(ModelId.DIARIZATION)
+            app.await(ModelId.DIARIZATION) { !it.isInProgress && it.request == null }
+            app.awaitInstalled(id)
+            assertThat(server.rangeStarts).hasSize(1)
+            app.manager.download(ModelId.DIARIZATION, wifiOnly = false)
+            app.awaitInstalled(ModelId.DIARIZATION)
+        }
+    }
+
+    @Test
+    fun `받는 중에 연결을 바꾸면 받은 데서 이어 가고, 같은 연결이면 끊지 않는다`() = runBlocking<Unit> {
+        holdHalfway()
+        download()
+        assertThat(app.awaitReceiving().request).isEqualTo(InstallRequest.Download(id, wifiOnly = true))
+        download()
+        app.manager.download(id, wifiOnly = false)
+        app.await { it.request == InstallRequest.Download(id, wifiOnly = false) }
+        assertThat(app.jobs.calls).containsExactly(InstallRequest.Download(id, true), InstallRequest.Download(id, false)).inOrder()
+        server.sendRest()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts).hasSize(2)
+        assertThat(server.rangeStarts.last()).isAtLeast(BLOCK * 3L)
+    }
+
+    @Test
+    fun `누른 차례대로 듣는다`() = runBlocking<Unit> {
+        repeat(20) {
+            download()
+            app.manager.pause(id)
+        }
+        app.manager.download(id, wifiOnly = false)
+        app.awaitInstalled()
+        val pressed = List(20) { listOf(InstallRequest.Download(id, wifiOnly = true), null) }.flatten() + InstallRequest.Download(id, wifiOnly = false)
+        assertThat(app.jobs.calls).containsExactlyElementsIn(pressed).inOrder()
+    }
+
+    @Test
+    fun `목록을 다 읽는 순간에 누른 것도 먼저 누른 것을 앞지르지 않는다`() {
+        val io = HandDispatcher()
+        val calls = mutableListOf<InstallRequest?>()
+        val jobs = object : InstallJobs {
+            override fun start(request: InstallRequest) = calls.add(request)
+            override fun cancel(id: ModelId) { calls += null }
+            override fun scheduled(id: ModelId) = null
+        }
+        val store = ModelStore(folder.root)
+        val manager = ModelManager(
+            ModelCatalog(listOf(spec(bytes))), store, ModelInstaller(store, FakeSpace()), FakeSpace(), FakeFiles(), jobs,
+            server.origin, CoroutineScope(Job()), io,
+        )
+        manager.download(id, wifiOnly = true)
+        io.runAllButFirst() // 목록을 읽는 일만 남긴다.
+        manager.pause(id)
+        io.runAll()
+        assertThat(calls).containsExactly(InstallRequest.Download(id, wifiOnly = true), null).inOrder()
+    }
+
+    @Test
+    fun `연결을 바꿨다가 바로 되돌리면 마지막에 누른 것을 따른다`() = runBlocking<Unit> {
+        holdHalfway()
+        download()
+        app.awaitReceiving()
+        app.manager.download(id, wifiOnly = false)
+        download()
+        app.manager.download(id, wifiOnly = false)
+        download()
+        app.jobs.awaitCalls(5)
+        server.sendRest()
+        app.awaitInstalled()
+        assertThat(app.jobs.calls.last()).isEqualTo(InstallRequest.Download(id, wifiOnly = true))
+    }
+
+    @Test
+    fun `공간을 재는 것은 자리를 옮기고 있는 파일을 건드리지 않는다`() = runBlocking<Unit> {
+        download()
+        val file = app.awaitInstalled().file
+        // 설치기가 이름을 바꾸고 증서를 쓰기 직전.
+        File(file.parentFile, "receipt.json").delete()
+        app.space.free = 0
+        assertThat(app.manager.shortageFor(listOf(id))).isEqualTo(0)
+        assertThat(file.exists()).isTrue()
+    }
+
+    @Test
+    fun `앱이 다시 떠도 어느 연결로 받기로 했는지 안다`() = runBlocking<Unit> {
+        loseConnectionHalfway()
+        app.manager.download(id, wifiOnly = false)
+        app.awaitResult()
+        // 연결이 없어 못 받는 것과 받다가 끊겨 쉬는 것을 화면이 가려 말한다.
+        app.await { (it.activity as? InstallActivity.Waiting)?.why == InstallActivity.Waiting.Why.RETRY }
+        app.restart()
+        val restored = app.await { it.activity is InstallActivity.Waiting }
+        assertThat(restored.request).isEqualTo(InstallRequest.Download(id, wifiOnly = false))
+        assertThat(restored.isInProgress).isTrue()
+        assertThat(restored.remainingBytes).isEqualTo(bytes.size - checkNotNull(restored.activity).doneBytes)
+    }
+
+    @Test
+    fun `모자란 공간은 함께 받을 모델을 모두 셈하고, 설치했거나 잡아 둔 자리는 뺀다`() = runBlocking<Unit> {
+        twoModels().use { app ->
+            val both = ModelId.entries.filter(ModelId::isUsable)
+            app.space.free = ROOM_FOR_RECORDING_BYTES + bytes.size
+            assertThat(app.manager.shortageFor(listOf(id))).isEqualTo(0)
+            assertThat(app.manager.shortageFor(both)).isEqualTo(bytes.size)
+
+            app.manager.download(id, wifiOnly = false)
+            assertThat(app.awaitInstalled(id).sizeBytes).isEqualTo(bytes.size)
+            assertThat(app.manager.shortageFor(both)).isEqualTo(0)
+
+            // 받기 시작할 때 파일의 자리를 모두 잡는다. 멈춰 둔 것을 이어받는 데는 자리가 더 들지 않는다.
+            loseConnectionHalfway()
+            server.rangeStarts.clear()
+            app.manager.download(ModelId.DIARIZATION, wifiOnly = false)
+            app.await(ModelId.DIARIZATION) { it.activity is InstallActivity.Waiting && it.activity.doneBytes > 0 }
+            app.space.free = 0
+            assertThat(app.manager.shortageFor(both)).isEqualTo(0)
+        }
     }
 }

@@ -40,4 +40,7 @@ internal object ModelManagerModule {
 
     @Provides
     fun installedModels(manager: ModelManager): InstalledModels = manager
+
+    @Provides
+    fun downloads(manager: ModelManager): ModelDownloads = manager
 }

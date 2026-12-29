@@ -38,7 +38,7 @@ class ModelNotification @Inject constructor(@param:ApplicationContext private va
             context, 0, Intent(context, ModelPauseReceiver::class.java).setAction(id.key), PendingIntent.FLAG_IMMUTABLE,
         )
         return base(id, UiR.drawable.ic_download)
-            .setContentText(activity?.let { context.resources.activityText(it) })
+            .setContentText(activity?.let { context.resources.activityText(it, request = null, reach = null) })
             .setProgress(PROGRESS_STEPS, activity?.progressIn(PROGRESS_STEPS) ?: 0, activity == null)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
