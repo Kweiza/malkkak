@@ -7,9 +7,12 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.malgyeol.core.audio.capture.StorageProbe
 import app.malgyeol.core.audio.wav.WavReader
 import app.malgyeol.core.common.ProcessSession
+import app.malgyeol.core.common.ROOM_FOR_RECORDING_BYTES
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.model.Gap
+import app.malgyeol.core.database.model.GapKind
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingQuery
 import app.malgyeol.core.database.model.RecordingState
@@ -25,6 +28,7 @@ import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
@@ -93,6 +97,8 @@ class ImportQueueTest {
 
     private suspend fun recordings(): List<Recording> = repository.observe(RecordingQuery()).first()
 
+    private suspend fun gaps(): List<Gap> = recordings().flatMap { repository.observeDetail(it.id).first()!!.gaps }
+
     /** 가져오는 자리에 남은 파일. */
     private fun leftovers(): List<String> = staged.walk().filter(File::isFile).map { it.name }.toList()
 
@@ -114,7 +120,7 @@ class ImportQueueTest {
         assertThat(recording.inputName).isEqualTo("가져온 M4A 파일")
         assertThat(recording.channels).isEqualTo(1)
 
-        val original = checkNotNull(files.importedOriginal(item.id))
+        val original = checkNotNull(files.storedOriginal(item.id))
         assertThat(original.name).isEqualTo("original.m4a")
         assertThat(original.readBytes()).isEqualTo(ByteArray(1_000) { it.toByte() })
         assertThat(recording.sizeBytes).isEqualTo(files.audio(item.id).length() + 1_000)
@@ -168,7 +174,7 @@ class ImportQueueTest {
         queue.add(listOf(source("영상.mp4", bytes = 150_000)), null)
         queue.drain()
         val recording = recordings().single()
-        assertThat(files.importedOriginal(recording.id)).isNull()
+        assertThat(files.storedOriginal(recording.id)).isNull()
         assertThat(recording.sizeBytes).isEqualTo(files.audio(recording.id).length())
     }
 
@@ -210,7 +216,7 @@ class ImportQueueTest {
         queue.add(listOf(source("깨짐.mp3")), null)
         queue.drain()
         assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Done(2_000, Shortfall.Broken))
-        assertThat(recordings()).hasSize(1)
+        assertThat(gaps()).containsExactly(Gap(2_000, 0, GapKind.SOURCE_CUT))
     }
 
     @Test
@@ -224,11 +230,27 @@ class ImportQueueTest {
         queue.drain()
         assertThat(queue.items.value.map { it.status })
             .containsExactly(ImportStatus.Done(2_000), ImportStatus.Done(2_000, Shortfall.Shorter(20_000))).inOrder()
+        assertThat(gaps()).containsExactly(Gap(2_000, 18_000, GapKind.SOURCE_CUT))
+    }
+
+    @Test
+    fun `적힌 길이가 0 이어도 진행률은 수다`() = runBlocking<Unit> {
+        decoder.declaredMillis = 0
+        decoder.pieces = 1
+        decoder.layout = PcmLayout(48_000, 1, 0, PcmEncoding.S16)
+        decoder.framesPerPiece = 10
+        val queue = queue()
+        val seen = CopyOnWriteArrayList<ImportStatus>()
+        val watcher = launch(Dispatchers.Unconfined) { queue.items.collect { items -> seen += items.map { it.status } } }
+        queue.add(listOf(source("아주 짧은 것.wav")), null)
+        queue.drain()
+        watcher.cancel()
+        assertThat(seen.filterIsInstance<ImportStatus.Working>().mapNotNull { it.fraction }.filter(Float::isNaN)).isEmpty()
     }
 
     @Test
     fun `공간이 모자라면 쓰던 것을 지우고 녹음할 자리를 남긴다`() = runBlocking<Unit> {
-        freeBytes = SpaceGuard.ROOM_FOR_RECORDING + 1_000
+        freeBytes = ROOM_FOR_RECORDING_BYTES + 1_000
         val queue = queue()
         queue.add(listOf(source("a.m4a")), null)
         queue.drain()
@@ -277,7 +299,7 @@ class ImportQueueTest {
     fun `앱이 죽으면 가져오던 것을 지우고 이름을 알린다`() = runBlocking<Unit> {
         val dead = ImportStaging(staged, ProcessSession("죽은 실행"))
         dead.create("1", "나 회의.m4a")
-        File(dead.directory("1"), "audio.wav").writeBytes(ByteArray(100))
+        File(dead.files.directory("1"), "audio.wav").writeBytes(ByteArray(100))
         dead.create("2", "가 회의.m4a")
         val alive = queue()
         alive.add(listOf(source("지금 것.m4a")), null)
@@ -301,6 +323,7 @@ class ImportQueueTest {
         var layout = PcmLayout(48_000, 1, 0, PcmEncoding.S16)
         var laterLayout: PcmLayout? = null
         var pieces = 2
+        var framesPerPiece: Int? = null
         var end = DecodeEnd.COMPLETE
         var declaredMillis: Long? = null
         var onPiece: (Int) -> Unit = {}
@@ -309,8 +332,9 @@ class ImportQueueTest {
         var failure: Pair<Long, ImportProblem>? = null
 
         private fun piece(layout: PcmLayout, second: Int): ByteBuffer {
-            val buffer = ByteBuffer.allocate(layout.sampleRateHz * layout.channels * 2).order(ByteOrder.LITTLE_ENDIAN)
-            for (frame in 0 until layout.sampleRateHz) repeat(layout.channels) {
+            val frames = framesPerPiece ?: layout.sampleRateHz
+            val buffer = ByteBuffer.allocate(frames * layout.channels * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (frame in 0 until frames) repeat(layout.channels) {
                 buffer.putShort(((second * 7 + frame * 13) % 65_536 - 32_768).toShort())
             }
             return buffer.apply { flip() }

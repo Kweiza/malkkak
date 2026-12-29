@@ -5,7 +5,6 @@ import android.webkit.MimeTypeMap
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.export.ExportFormat
 import app.malgyeol.core.export.ExportLabels
-import app.malgyeol.core.importer.importedOriginal
 import app.malgyeol.core.ui.dateText
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.textLocale
@@ -30,7 +29,7 @@ internal data class AudioToExport(val file: File, val bytes: Long, val isImporte
 
 /** 파일이 없으면 null. */
 internal fun RecordingFiles.audioToExport(recordingId: String): AudioToExport? {
-    val original = importedOriginal(recordingId)
+    val original = storedOriginal(recordingId)
     val file = original ?: audio(recordingId).takeIf(File::isFile) ?: return null
     return AudioToExport(file, file.length(), isImported = original != null)
 }

@@ -25,9 +25,15 @@ class ShareReceiverActivity : ComponentActivity() {
     }
 }
 
-private fun Intent.sharedUris(): List<Uri> = when (action) {
-    Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(this, Intent.EXTRA_STREAM, Uri::class.java))
-    Intent.ACTION_SEND_MULTIPLE ->
-        IntentCompat.getParcelableArrayListExtra(this, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
-    else -> emptyList()
+/** 밖에 열린 화면이라 누구든 아무것이나 담아 부를 수 있다. 풀 수 없는 것이 들어 있으면 받은 것이 없는 셈이다. */
+internal fun Intent.sharedUris(): List<Uri> = try {
+    when (action) {
+        Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(this, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE ->
+            IntentCompat.getParcelableArrayListExtra(this, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
+        else -> emptyList()
+    }
+} catch (_: RuntimeException) {
+    // BadParcelableException 말고도 담긴 것의 해독 코드가 무엇이든 던질 수 있다.
+    emptyList()
 }

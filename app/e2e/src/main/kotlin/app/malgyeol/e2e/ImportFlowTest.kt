@@ -88,6 +88,9 @@ class ImportFlowTest {
     fun 가져오다_앱이_죽으면_치우고_알린다() {
         shared.share(listOf(shared.add(SharedFiles.LONG, "긴 회의.m4a")))
         app.see(working)
+        // 화면이 먼저 바뀌고 조금 뒤에 소리 파일이 생긴다. 쓰는 도중에 죽여야 하는 시험이라 생기기를 기다린다.
+        val deadline = System.currentTimeMillis() + 30_000
+        while (leftovers().isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(100)
         app.forceStop()
         assertThat(leftovers()).isNotEmpty()
 
@@ -132,6 +135,18 @@ class ImportFlowTest {
         app.on(By.textContains("저장공간이 모자라요"), timeoutMillis = 120_000) {}
         assertThat(leftovers()).isEmpty()
         assertThat(recordings()).isEmpty()
+    }
+
+    @Test
+    fun 흘려_받다_끊긴_파일은_잘렸다고_말하고_녹음에도_남긴다() {
+        StreamingFiles.bytes = shared.read(SharedFiles.SHORT)
+        shared.share(listOf(StreamingFiles.uri(StreamingFiles.WHOLE), StreamingFiles.uri(StreamingFiles.CUT)))
+        app.see(By.textContains("파일이 깨졌거나 덜 받아져"))
+        app.see(imported)
+        assertThat(recordings()).hasSize(2)
+
+        app.tapText(StreamingFiles.CUT)
+        app.scrollToText("가져온 파일이 깨졌거나 덜 받아져 여기까지만 있어요")
     }
 
     @Test

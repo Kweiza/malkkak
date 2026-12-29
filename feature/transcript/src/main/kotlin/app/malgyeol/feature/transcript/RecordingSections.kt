@@ -46,7 +46,8 @@ internal fun Heading(recording: Recording) {
     val facts = listOfNotNull(
         durationText(recording.durationMillis),
         recording.inputName,
-        stringResource(R.string.transcript_format, recording.sampleRateHz / 1000),
+        // 가져온 파일은 원래 압축된 소리였을 수 있다. 어떤 형식이었는지는 inputName 에 있다.
+        if (recording.isImported) null else stringResource(R.string.transcript_format, recording.sampleRateHz / 1000),
     )
     Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(recording.title, style = MaterialTheme.typography.headlineSmall)
@@ -120,6 +121,7 @@ private fun GapRow(gap: Gap) {
         GapKind.SILENCED_BY_SYSTEM -> R.string.transcript_gap_silenced
         GapKind.DEVICE_LOST -> R.string.transcript_gap_device_lost
         GapKind.OVERRUN -> R.string.transcript_gap_overrun
+        GapKind.SOURCE_CUT -> if (gap.lostMillis > 0) R.string.transcript_gap_source_cut else R.string.transcript_gap_source_broken
     }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),

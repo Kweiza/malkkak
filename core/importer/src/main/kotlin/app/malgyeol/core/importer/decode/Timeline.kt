@@ -13,12 +13,14 @@ package app.malgyeol.core.importer.decode
 internal class Timeline {
     private var position = 0L
     private var previousEnd = 0L
+    private var filled = 0L
 
     /** 이 조각 앞에 넣을 무음의 길이(µs). [endMicros] 를 넘는 자리로 뛰는 것은 깨진 시각으로 보고 따르지 않는다. */
     fun gapBefore(presentationMicros: Long, lengthMicros: Long, endMicros: Long?): Long {
         val jump = minOf(presentationMicros - previousEnd, presentationMicros - position)
         val isBelievable = if (endMicros != null) presentationMicros <= endMicros else jump <= UNKNOWN_END_LIMIT
-        val gap = if (jump > TOLERANCE && isBelievable) jump else 0
+        val gap = if (jump > TOLERANCE && isBelievable && filled + jump <= FILL_LIMIT) jump else 0
+        filled += gap
         position += gap + lengthMicros
         previousEnd = presentationMicros + lengthMicros
         return gap
@@ -29,5 +31,12 @@ internal class Timeline {
         const val TOLERANCE = 100_000L
 
         const val UNKNOWN_END_LIMIT = 60_000_000L
+
+        /**
+         * 파일 하나에 넣는 무음의 합. 한 시간이고 48kHz 에서 346MB 다.
+         *
+         * 적힌 길이도 파일이 하는 말이라, 몇 KB 짜리 파일이 며칠이라고 적어 저장공간을 무음으로 다 채울 수 있다.
+         */
+        const val FILL_LIMIT = 3_600_000_000L
     }
 }

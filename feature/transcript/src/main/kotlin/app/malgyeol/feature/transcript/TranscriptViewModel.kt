@@ -8,6 +8,7 @@ import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.audio.waveform.WaveformStore
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
@@ -105,7 +106,7 @@ class TranscriptViewModel @AssistedInject constructor(
         try {
             emit(waveforms.load(recordingId))
         } catch (e: IOException) {
-            Log.w("Transcript", "파형을 만들지 못했다", e)
+            Log.w("Transcript", "파형을 만들지 못했다: ${e.withoutMessage()}")
             emit(FloatArray(0))
         }
     }.whileVisible(null)

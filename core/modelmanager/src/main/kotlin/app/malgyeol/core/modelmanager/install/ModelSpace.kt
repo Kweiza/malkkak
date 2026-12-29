@@ -11,9 +11,4 @@ interface ModelSpace {
     /** 파일의 자리를 실제로 잡는다. */
     @Throws(IOException::class)
     fun allocate(file: RandomAccessFile, size: Long)
-
-    companion object {
-        /** 모델을 받은 뒤에도 녹음할 자리로 남기는 양. 한 시간 반쯤 된다. */
-        const val ROOM_FOR_RECORDING = 512L * 1024 * 1024
-    }
 }

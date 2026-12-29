@@ -53,6 +53,11 @@ android {
     androidResources { localeFilters += listOf("ko", "en") }
 }
 
+// LogRulesTest 는 소스를 직접 읽는다. 네이티브 코드만 바뀌어도 다시 돌게 한다.
+tasks.withType<Test>().configureEach {
+    inputs.files(rootProject.fileTree("native") { include("**/*.c", "**/*.cpp", "**/*.h", "**/*.hpp"); exclude("**/build/**") })
+}
+
 dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:common"))

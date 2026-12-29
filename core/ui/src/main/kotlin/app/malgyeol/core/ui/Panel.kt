@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -20,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -93,6 +96,27 @@ fun SwitchRow(title: String, description: String, isOn: Boolean, onChange: (Bool
         Switch(checked = isOn, onCheckedChange = null)
     }
 }
+
+/** 여럿 가운데 하나를 고르는 목록의 한 줄. 줄 전체가 눌린다. 목록에는 `selectableGroup` 을 붙인다. */
+@Composable
+fun RadioRow(title: String, description: String?, isSelected: Boolean, isEnabled: Boolean = true, onSelect: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(isSelected, enabled = isEnabled, role = Role.RadioButton, onClick = onSelect)
+            .alpha(if (isEnabled) 1f else DISABLED_ALPHA)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        RadioButton(isSelected, onClick = null, enabled = isEnabled)
+        TitleAndDescription(title, description, Modifier.weight(1f))
+    }
+}
+
+/** Material 이 정한, 쓸 수 없는 것의 흐림. */
+private const val DISABLED_ALPHA = 0.38f
 
 /** 두셋 가운데 하나를 고른다. */
 @Composable

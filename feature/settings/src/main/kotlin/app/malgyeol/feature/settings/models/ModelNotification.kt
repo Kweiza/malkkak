@@ -1,19 +1,18 @@
 package app.malgyeol.feature.settings.models
 
-import android.Manifest
-import android.app.ActivityManager
-import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallResult
 import app.malgyeol.core.modelmanager.catalog.ModelId
+import app.malgyeol.core.ui.canNotify
+import app.malgyeol.core.ui.isAppVisible
+import app.malgyeol.core.ui.openAppIntent
 import app.malgyeol.feature.settings.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -49,8 +48,7 @@ class ModelNotification @Inject constructor(@param:ApplicationContext private va
 
     /** 앱을 보고 있으면 화면이 이미 알려 준다. */
     fun showResult(id: ModelId, result: InstallResult) {
-        val isAllowed = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!isAllowed || isAppVisible()) return
+        if (!context.canNotify() || isAppVisible()) return
         val problem = (result as? InstallResult.Failed)?.problem
         val text = problem?.let { context.resources.problemText(it) } ?: context.getString(R.string.models_notify_installed)
         manager.notify(
@@ -66,16 +64,7 @@ class ModelNotification @Inject constructor(@param:ApplicationContext private va
     private fun base(id: ModelId, icon: Int) = NotificationCompat.Builder(context, CHANNEL)
         .setSmallIcon(icon)
         .setContentTitle(context.getString(id.title))
-        .setContentIntent(
-            PendingIntent.getActivity(
-                context, 0,
-                checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)),
-                PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
-
-    private fun isAppVisible(): Boolean = RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
-        .importance <= RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        .setContentIntent(context.openAppIntent())
 
     private companion object {
         const val CHANNEL = "models"

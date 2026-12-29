@@ -28,13 +28,13 @@ class SharedFiles(packageName: String) {
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
         added += uri
-        checkNotNull(resolver.openOutputStream(uri)).use { output ->
-            ParcelFileDescriptor.AutoCloseInputStream(
-                instrumentation.uiAutomation.executeShellCommand("cat $SOURCE/$source"),
-            ).use { it.copyTo(output) }
-        }
+        checkNotNull(resolver.openOutputStream(uri)).use { it.write(read(source)) }
         return uri
     }
+
+    fun read(source: String): ByteArray = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand("cat $SOURCE/$source"),
+    ).use { it.readBytes() }
 
     fun remove() {
         added.forEach { resolver.delete(it, null, null) }

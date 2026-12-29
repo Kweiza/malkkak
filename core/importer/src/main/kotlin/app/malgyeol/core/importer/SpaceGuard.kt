@@ -1,6 +1,7 @@
 package app.malgyeol.core.importer
 
 import app.malgyeol.core.audio.capture.StorageProbe
+import app.malgyeol.core.common.ROOM_FOR_RECORDING_BYTES
 
 /**
  * 가져오다가 저장공간을 다 써 버리지 않게 한다.
@@ -19,11 +20,9 @@ internal class SpaceGuard(private val probe: StorageProbe) {
         unchecked = 0
     }
 
-    fun hasRoomFor(bytes: Long): Boolean = probe.availableBytes() - bytes >= ROOM_FOR_RECORDING
+    fun hasRoomFor(bytes: Long): Boolean = probe.availableBytes() - bytes >= ROOM_FOR_RECORDING_BYTES
 
-    companion object {
-        /** 가져온 뒤에도 녹음할 자리로 남기는 양. 한 시간 반쯤 된다. 모델을 받을 때 남기는 양과 같다. */
-        const val ROOM_FOR_RECORDING = 512L * 1024 * 1024
-        private const val CHECK_EVERY_BYTES = 8L * 1024 * 1024
+    private companion object {
+        const val CHECK_EVERY_BYTES = 8L * 1024 * 1024
     }
 }

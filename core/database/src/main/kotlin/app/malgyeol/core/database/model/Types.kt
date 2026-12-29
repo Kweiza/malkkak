@@ -6,7 +6,15 @@ enum class RecordingState { RECORDING, SAVED }
 
 enum class MarkerKind { BOOKMARK, MEMO }
 
-enum class GapKind { USER_PAUSE, SILENCED_BY_SYSTEM, DEVICE_LOST, OVERRUN }
+enum class GapKind {
+    USER_PAUSE,
+    SILENCED_BY_SYSTEM,
+    DEVICE_LOST,
+    OVERRUN,
+
+    /** 가져온 파일이 잘렸거나 깨져 있어 여기까지만 있다. 얼마나 모자란지 모르면 길이가 0 이다. */
+    SOURCE_CUT,
+}
 
 /** 하는 순서대로 적는다. */
 enum class RunStage { TRANSCRIBE, DIARIZE }

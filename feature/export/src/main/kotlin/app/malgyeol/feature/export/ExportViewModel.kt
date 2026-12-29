@@ -51,8 +51,6 @@ internal data class ExportState(
     val hasEdits: Boolean get() = document != null && document.utterances.any { it.editedText != null }
 }
 
-internal enum class ExportProgress { IDLE, WORKING, SAVED, FAILED }
-
 @HiltViewModel(assistedFactory = ExportViewModel.Factory::class)
 internal class ExportViewModel @AssistedInject constructor(
     @Assisted private val recordingId: String,
@@ -61,6 +59,7 @@ internal class ExportViewModel @AssistedInject constructor(
     transcripts: TranscriptsForExport,
     private val files: RecordingFiles,
     private val writer: ExportWriter,
+    private val saver: ExportSaver,
     @IoDispatcher io: CoroutineDispatcher,
 ) : ViewModel() {
     /** 녹음이 지워졌거나 아직 읽지 못했으면 null. */
@@ -79,8 +78,14 @@ internal class ExportViewModel @AssistedInject constructor(
     private val _options = MutableStateFlow(ExportOptions())
     val options: StateFlow<ExportOptions> = _options.asStateFlow()
 
-    private val _progress = MutableStateFlow(ExportProgress.IDLE)
-    val progress: StateFlow<ExportProgress> = _progress.asStateFlow()
+    private val isPreparingShare = MutableStateFlow(false)
+
+    /** 쓰거나 공유할 것을 만드는 중. */
+    val isWorking: StateFlow<Boolean> = combine(isPreparingShare, saver.state) { isSharing, save -> isSharing || save == SaveState.Working }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private val _hasShareFailed = MutableStateFlow(false)
+    val hasShareFailed: StateFlow<Boolean> = _hasShareFailed.asStateFlow()
 
     fun choose(choice: ExportChoice) {
         _choice.value = choice
@@ -88,8 +93,8 @@ internal class ExportViewModel @AssistedInject constructor(
 
     fun change(edit: (ExportOptions) -> ExportOptions) = _options.update(edit)
 
-    fun acknowledge() {
-        _progress.value = ExportProgress.IDLE
+    fun acknowledgeShareFailure() {
+        _hasShareFailed.value = false
     }
 
     /** 고른 것의 이름과 내용. 내보낼 수 없으면 null. */
@@ -109,23 +114,19 @@ internal class ExportViewModel @AssistedInject constructor(
         }
     }
 
-    /** @param payload 자리를 고르는 사이에 앱이 다시 떠서 무엇을 쓰려 했는지 잊었으면 null. 어림해서 쓰지 않는다. */
-    fun save(payload: ExportPayload?, target: Uri) = work(ExportProgress.SAVED) {
-        writer.save(payload ?: throw IOException("무엇을 쓸지 모른다"), target)
-    }
+    /** @param payload 자리를 고르는 사이에 앱이 다시 떠서 무엇을 쓰려 했는지 잊었으면 null. */
+    fun save(payload: ExportPayload?, target: Uri) = saver.save(payload, target)
 
-    fun share(payload: ExportPayload, open: (Intent) -> Unit) = work(ExportProgress.IDLE) { open(writer.share(payload)) }
-
-    private fun work(whenDone: ExportProgress, action: suspend () -> Unit) {
-        if (_progress.value == ExportProgress.WORKING) return
-        _progress.value = ExportProgress.WORKING
+    fun share(payload: ExportPayload, open: (Intent) -> Unit) {
+        if (!isPreparingShare.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
-            _progress.value = try {
-                action()
-                whenDone
+            try {
+                open(writer.share(payload))
             } catch (e: IOException) {
-                Log.w("Export", "내보내지 못했다: ${e.withoutMessage()}")
-                ExportProgress.FAILED
+                Log.w("Export", "공유할 것을 만들지 못했다: ${e.withoutMessage()}")
+                _hasShareFailed.value = true
+            } finally {
+                isPreparingShare.value = false
             }
         }
     }

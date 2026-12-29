@@ -51,6 +51,7 @@ class ImportRulesTest {
         )
         assertThat(shortfall(60_000, 60_040)).isNull()
         assertThat(shortfall(3_590_000, 3_600_000)).isNull()
+        assertThat(shortfall(10_780_000, 10_800_000)).isEqualTo(Shortfall.Shorter(10_800_000))
         assertThat(shortfall(90_000, 60_000)).isNull()
         assertThat(shortfall(60_000, null)).isNull()
         assertThat(shortfall(60_000, 90_000, isEstimated = true)).isNull()

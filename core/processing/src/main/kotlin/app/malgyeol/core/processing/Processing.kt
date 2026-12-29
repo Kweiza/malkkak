@@ -4,6 +4,7 @@ import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.util.Log
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.TranscriptOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -51,7 +52,7 @@ class Processing @Inject constructor(
             context.startForegroundService(ProcessingService.intent(context))
         } catch (e: ForegroundServiceStartNotAllowedException) {
             // 그 사이 앱이 뒤로 갔다. 줄은 DB 에 있으니 다음에 앱을 열 때 잇는다.
-            Log.i("Processing", "지금은 서비스를 시작할 수 없다", e)
+            Log.i("Processing", "지금은 서비스를 시작할 수 없다: ${e.withoutMessage()}")
         }
     }
 

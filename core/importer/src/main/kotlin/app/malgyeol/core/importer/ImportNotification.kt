@@ -1,7 +1,5 @@
 package app.malgyeol.core.importer
 
-import android.app.ActivityManager
-import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import app.malgyeol.core.ui.canNotify
+import app.malgyeol.core.ui.isAppVisible
 import app.malgyeol.core.ui.openAppIntent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -53,22 +52,22 @@ class ImportNotification @Inject constructor(@param:ApplicationContext private v
     fun showResult(items: List<ImportItem>) {
         if (items.isEmpty() || !context.canNotify() || isAppVisible()) return
         val done = items.count { it.status is ImportStatus.Done }
+        val cut = items.count { (it.status as? ImportStatus.Done)?.shortfall != null }
         val failed = items.count { it.status is ImportStatus.Failed }
         val resources = context.resources
         val text = listOfNotNull(
             resources.getQuantityString(R.plurals.import_result_done, done, done).takeIf { done > 0 },
+            resources.getQuantityString(R.plurals.import_result_cut, cut, cut).takeIf { cut > 0 },
             resources.getQuantityString(R.plurals.import_result_failed, failed, failed).takeIf { failed > 0 },
         ).joinToString(" ")
-        manager.notify(RESULT_ID, base(R.string.import_finished).setContentText(text).setAutoCancel(true).build())
+        manager.notify(RESULT_ID, base(R.string.import_finished).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).build())
     }
 
     private fun base(title: Int) = NotificationCompat.Builder(context, CHANNEL)
         .setSmallIcon(UiR.drawable.ic_download)
         .setContentTitle(context.getString(title))
         .setContentIntent(context.openAppIntent())
-
-    private fun isAppVisible(): Boolean = RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
-        .importance <= RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
     companion object {
         const val ID = 20

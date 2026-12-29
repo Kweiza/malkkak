@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager
 
+import app.malgyeol.core.common.ROOM_FOR_RECORDING_BYTES
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
@@ -158,7 +159,7 @@ class DownloadTest {
 
     @Test
     fun `저장공간이 모자라면 청하기 전에 얼마가 모자란지 알린다`() = runBlocking<Unit> {
-        app.space.free = ModelSpace.ROOM_FOR_RECORDING + bytes.size - 100
+        app.space.free = ROOM_FOR_RECORDING_BYTES + bytes.size - 100
         download()
         assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.NO_SPACE, 100))
         assertThat(server.rangeStarts).isEmpty()
@@ -182,7 +183,7 @@ class DownloadTest {
         app.space.free = 0
         withoutWriting(folder.root) {
             download()
-            runBlocking { assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.NO_SPACE, ModelSpace.ROOM_FOR_RECORDING + bytes.size)) }
+            runBlocking { assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.NO_SPACE, ROOM_FOR_RECORDING_BYTES + bytes.size)) }
         }
         assertThat(server.rangeStarts).isEmpty()
         app.space.free = Long.MAX_VALUE / 2

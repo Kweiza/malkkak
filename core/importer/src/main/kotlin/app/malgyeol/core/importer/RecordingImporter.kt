@@ -8,6 +8,9 @@ import app.malgyeol.core.audio.capture.StorageProbe
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.model.Gap
+import app.malgyeol.core.database.model.GapKind
+import app.malgyeol.core.database.model.IMPORT_PROFILE_PREFIX
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.importer.decode.AudioDecoder
 import app.malgyeol.core.importer.decode.DecodeEnd
@@ -52,22 +55,47 @@ internal class RecordingImporter @Inject constructor(
         withContext(io) {
             val checkActive = { ensureActive() }
             val space = SpaceGuard(storage)
-            val audio = files.audio(request.id).let { File(staging.directory(request.id), it.name) }
-            val original = originalIn(staging.directory(request.id), request.info.extension)
-            sources.open(request.uri).seekable(original, space, checkActive).use { source ->
+            val audio = staging.files.audio(request.id)
+            val original = staging.files.original(request.id, request.info.extension)
+            val (seekable, isWhole) = sources.open(request.uri).seekable(original, request.info.size, space, checkActive)
+            seekable.use { source ->
                 val (wav, end) = decode(source.fileDescriptor, audio, space, checkActive, onProgress)
                 keepOriginal(source, original, audio.length(), space, checkActive)
                 val createdAt = recordedAt(source.fileDescriptor, request.info, System.currentTimeMillis())
-                withContext(NonCancellable) { register(request, wav, createdAt, audio.length() + original.length()) }
-                ImportStatus.Done(wav.durationMillis, shortfallOf(wav, end))
+                val shortfall = shortfallOf(wav, if (isWhole) end else DecodeEnd.BROKEN)
+                checkActive() // 여기까지가 그만둘 수 있는 자리다.
+                withContext(NonCancellable) { register(request, wav, shortfall, createdAt, audio.length() + original.length()) }
+                ImportStatus.Done(wav.durationMillis, shortfall)
             }
         }
 
-    /** 자리를 옮겨 가며 읽을 수 없는 파일은 [copy] 에 먼저 받아 그것을 읽는다. */
-    private fun ParcelFileDescriptor.seekable(copy: File, space: SpaceGuard, checkActive: () -> Unit): ParcelFileDescriptor {
-        if (canSeek()) return this
-        use { copyBytes(it, copy, space, checkActive) }
-        return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+    /**
+     * 자리를 옮겨 가며 읽을 수 없는 파일은 [copy] 에 먼저 받아 그것을 읽는다.
+     *
+     * @return 읽을 파일과, 끝까지 받았는지.
+     */
+    private fun ParcelFileDescriptor.seekable(
+        copy: File,
+        declaredSize: Long?,
+        space: SpaceGuard,
+        checkActive: () -> Unit,
+    ): Pair<ParcelFileDescriptor, Boolean> {
+        if (canSeek()) return this to true
+        val isWhole = use {
+            copyBytes(it, copy, space, checkActive)
+            it.hasSentAll() && copy.length() >= (declaredSize ?: 0)
+        }
+        return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY) to isWhole
+    }
+
+    /** 흘려 주던 앱이 죽거나 도중에 그만두어도 읽는 쪽에는 파일이 끝난 것으로만 보인다. 까닭은 따로 물어야 나온다. */
+    private fun ParcelFileDescriptor.hasSentAll(): Boolean = try {
+        checkError()
+        true
+    } catch (_: ParcelFileDescriptor.FileDescriptorDetachedException) {
+        true // 다른 것이 이어받아 쓴 것이라 끝을 모를 뿐이다.
+    } catch (_: IOException) {
+        false
     }
 
     private fun decode(
@@ -82,10 +110,10 @@ internal class RecordingImporter @Inject constructor(
             val now = System.nanoTime()
             if (now - reportedAt >= REPORT_EVERY_NANOS) {
                 reportedAt = now
-                onProgress(ImportStatus.Working(decoded, declared?.takeIf { it >= decoded }?.let { decoded.toFloat() / it }))
+                onProgress(ImportStatus.Working(decoded, declared?.takeIf { it > 0 && it >= decoded }?.let { decoded.toFloat() / it }))
             }
         }
-        MonoWavSink(target, space, report).use { sink ->
+        MonoWavSink(target, space, checkActive, report).use { sink ->
             val end = decoder.decode(source, sink, checkActive)
             val wav = sink.finish()
                 ?: throw ImportException(if (end == DecodeEnd.BROKEN) ImportProblem.UNREADABLE else ImportProblem.NO_AUDIO)
@@ -132,7 +160,7 @@ internal class RecordingImporter @Inject constructor(
         }
     }
 
-    private suspend fun register(request: ImportRequest, wav: DecodedWav, createdAt: Long, sizeBytes: Long) {
+    private suspend fun register(request: ImportRequest, wav: DecodedWav, shortfall: Shortfall?, createdAt: Long, sizeBytes: Long) {
         val (id, _, info) = request
         repository.begin(
             NewRecording(
@@ -155,9 +183,17 @@ internal class RecordingImporter @Inject constructor(
         val source = wav.source
         repository.setInput(
             id, inputName,
-            "import=${info.extension} rate=${source.sampleRateHz} channels=${source.channels} encoding=${source.encoding}",
+            "$IMPORT_PROFILE_PREFIX${info.extension} rate=${source.sampleRateHz} channels=${source.channels} encoding=${source.encoding}",
         )
+        // 가져온 결과를 못 보고 지나가도 녹음 안에 남는다.
+        shortfall?.let { repository.addGap(id, Gap(wav.durationMillis, it.lostMillis(wav.durationMillis), GapKind.SOURCE_CUT)) }
         repository.finish(id, wav.durationMillis, sizeBytes)
+    }
+
+    /** 얼마나 모자란지 모르면 0. */
+    private fun Shortfall.lostMillis(durationMillis: Long): Long = when (this) {
+        Shortfall.Broken -> 0
+        is Shortfall.Shorter -> declaredMillis - durationMillis
     }
 
     private companion object {
@@ -186,7 +222,7 @@ private fun recordedAt(source: FileDescriptor, info: SourceInfo, now: Long): Lon
 internal fun shortfallOf(wav: DecodedWav, end: DecodeEnd): Shortfall? {
     if (end == DecodeEnd.BROKEN) return Shortfall.Broken
     val declared = wav.declared?.takeIf { !it.isEstimated } ?: return null
-    // 압축 형식은 끝을 조각 단위로 맞추므로 조금은 어긋난다.
-    val tolerance = maxOf(2_000, declared.millis / 100)
+    // 압축 형식은 끝을 조각 단위로 맞추고 시계가 조금 다른 기기도 있어 조금은 어긋난다.
+    val tolerance = (declared.millis / 100).coerceIn(2_000, 10_000)
     return Shortfall.Shorter(declared.millis).takeIf { declared.millis - wav.durationMillis > tolerance }
 }

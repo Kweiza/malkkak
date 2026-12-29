@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager.install
 
+import app.malgyeol.core.common.ROOM_FOR_RECORDING_BYTES
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
@@ -106,7 +107,7 @@ internal class ModelInstaller(
 
     private fun requireSpace(needed: Long) {
         if (needed <= 0) return
-        val short = needed + ModelSpace.ROOM_FOR_RECORDING - space.available()
+        val short = needed + ROOM_FOR_RECORDING_BYTES - space.available()
         if (short > 0) fail(Kind.NO_SPACE, short)
     }
 

@@ -9,5 +9,11 @@
         <package android:name="app.malgyeol.debug" />
     </queries>
 
-    <application android:usesCleartextTraffic="true" />
+    <application android:usesCleartextTraffic="true">
+        <provider
+            android:name=".StreamingFiles"
+            android:authorities="app.malgyeol.e2e.streams"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
 </manifest>

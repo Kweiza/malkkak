@@ -10,7 +10,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 |---|---|---|
 | `:app` | 두 판, 서명, 화면 길 잇기, 앱 시작 때 복구 | 전부 |
 | `:app:e2e` | 설치된 앱을 밖에서 눌러 보는 시험 | 없음(별도 프로세스) |
-| `:core:common` | 녹음 파일의 자리, 시계 글, 코루틴 이름표, 글 견주기·찾기·용어 바꾸기 규칙(`text`). 순수 JVM | 없음 |
+| `:core:common` | 녹음 파일의 자리와 녹음할 자리로 남길 공간, 서비스의 시작 요청 세기, 오류 메시지를 뺀 로그 글, 시계 글, 코루틴 이름표, 글 견주기·찾기·용어 바꾸기 규칙(`text`). 순수 JVM | 없음 |
 | `:core:audio` | WAV 읽기·쓰기·고치기, 녹음 엔진, 마이크 고르기, 파형, 표본율 변환, `Recorder` 인터페이스 | common |
 | `:core:inference` | 엔진, 화자 배정, 확인된 모델의 인터페이스와 실패 종류. 순수 JVM | 없음 |
 | `:core:engine` | 위 인터페이스의 네이티브 구현. 추론 프로세스, AIDL, JNI | inference |
@@ -19,11 +19,11 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
 | `:core:export` | 전사 결과를 TXT, SRT, VTT, JSON, Markdown 글로 만드는 순수 함수. 자기 입력 모델만 안다. 순수 JVM | 없음 |
-| `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘 | common |
+| `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘, 앱이 보이는지, 오래 걸리는 서비스의 종류와 하루 한도(`ForegroundWork`) | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
 | `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, ui |
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 용어 사전 화면 | common, audio, database, inference, processing, ui |
-| `:feature:export` | 내보내기 화면, 고른 자리에 저장하기와 공유하기 | common, database, export, importer, ui |
+| `:feature:export` | 내보내기 화면, 고른 자리에 저장하기(화면을 떠나도 끝까지)와 공유하기 | common, database, export, importer, ui |
 | `:feature:settings` | 소리 처리와 전사 장치 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 앱 정보 | common, audio, inference, modelmanager, processing, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
@@ -88,6 +88,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 - 몇만 표본씩 풀어 바로 파일에 씁니다. 한 시간짜리도 메모리에 다 올리지 않습니다.
 - 한 번에 하나씩 합니다. 줄은 메모리에만 있습니다. 다른 앱이 건넨 읽기 권한은 앱이 죽으면 사라져서 이어 할 수 없기 때문입니다. 대신 끝내지 못한 파일의 이름을 다음 실행 때 알립니다.
 - 읽기 권한은 받은 화면의 수명과 같습니다. 그 화면은 바로 닫히므로 `ClipData` 로 서비스에 다시 넘깁니다. 권한이 없는 주소를 넘기려 하면 시스템이 예외를 던지므로, 그 파일만 못 읽는 것으로 끝나게 하나씩 나눠 보냅니다.
+- 가져오기와 처리의 서비스는 `StartRequests` 로 끝낼 때를 정합니다. 받은 시작 요청을 모두 처리했을 때만 멈추고, 그 사이 새 요청이 오면 시스템이 멈추기를 거절하므로 그 요청이 `onStartCommand` 에 닿을 때까지 **기다렸다가** 다시 합니다. 처음에는 기다리지 않고 되물어서, 바쁜 기기에서 메인 스레드를 놓지 않아 앱이 응답 없음으로 죽었습니다.
 - 서비스 종류는 Android 15 부터 `mediaProcessing`, 14 에서는 `dataSync` 입니다(14 에는 앞의 것이 없습니다).
 
 ### 원본도 둘지
@@ -100,8 +101,8 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 전사 시각이 원본 파일의 시각과 같아야 그 영상의 자막으로 쓸 수 있습니다.
 
-- 영상에서 소리가 늦게 시작하거나 도중에 끊긴 곳은 무음으로 채웁니다(`Timeline`). 바로 앞 조각에서 뛰었고 처음부터 센 자리로도 모자랄 때만 빈 곳으로 봅니다. 한쪽만 보면 OGG 나 시계가 느린 기기의 파일에서 말 사이에 무음이 낍니다.
-- 파일에 적힌 길이는 믿지 않습니다. 소리가 끝날 때까지 풀고, 적힌 것보다 짧으면 화면에 알립니다. 길이가 틀리면 추출기가 셈한 끝 무음(`encoder-padding`)도 틀려 소리가 통째로 밀리므로(확인한 예에서 192ms) 있을 수 없는 값은 버립니다.
+- 영상에서 소리가 늦게 시작하거나 도중에 끊긴 곳은 무음으로 채웁니다(`Timeline`). 바로 앞 조각에서 뛰었고 처음부터 센 자리로도 모자랄 때만 빈 곳으로 봅니다. 한쪽만 보면 OGG 나 시계가 느린 기기의 파일에서 말 사이에 무음이 낍니다. 한 번에 채우는 무음은 한 시간까지입니다. 시각이 엉터리로 적힌 작은 파일이 저장공간을 다 채우지 못하게 합니다.
+- 파일에 적힌 길이는 믿지 않습니다. 소리가 끝날 때까지 풉니다. 적힌 것보다 길이의 1%(최소 2초, 최대 10초) 넘게 짧거나, 건네던 앱이 도중에 끊었으면(파이프가 오류로 닫히거나 알려 준 크기보다 적게 옴) 잘린 파일로 봅니다. 화면과 알림에 알리고, 못 보고 지나가도 남도록 녹음에 `SOURCE_CUT` 빈 곳을 적습니다. 길이가 틀리면 추출기가 셈한 끝 무음(`encoder-padding`)도 틀려 소리가 통째로 밀리므로(확인한 예에서 192ms) 있을 수 없는 값은 버립니다.
 - 해독기의 입력 버퍼보다 큰 조각은 G.711 에서 나옵니다. 나눠 넣습니다.
 
 ### 죽었을 때
@@ -117,6 +118,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 - 고친 글로 자막을 만들 때는 원문과 같은 단어의 시각을 쓰고, 새로 쓴 말은 그 사이를 나눕니다.
 - 소리는 받은 원본이 있으면 그것을, 없으면 WAV 를 내보냅니다.
 - 나가는 길은 사용자가 고른 자리(`CREATE_DOCUMENT`)와 공유 창 둘뿐입니다. 공유하는 소리는 복사하지 않고 읽기 권한만 줍니다. 공유하는 글은 `cache/exports/` 에 만들고, 받는 앱이 다 읽었는지 알 길이 없어 한 시간이 지난 것을 다음에 공유하거나 앱을 켤 때 지웁니다.
+- 저장은 화면이 아니라 앱의 수명에서 돕니다(`ExportSaver`). 쓰기 전에 파일 이름을 적어 두고 끝나면 지웁니다. 다음에 켰을 때 남아 있으면 그 파일은 잘렸을 수 있다고 알립니다.
 - 전사 결과는 `StoredTranscripts` 가 DB 의 것을 옮겨 담습니다. 전사가 끝까지 가지 않은 녹음은 소리만 고를 수 있습니다. 앞부분만 있는 글을 전체처럼 내보내지 않기 위해서입니다. 전사하지 못한 구간은 빠뜨리지 않고 그렇다고 적습니다.
 
 ## DB
@@ -266,7 +268,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 - 녹음은 이 앱의 녹음 단추를 눌러야만 시작됩니다. 단추가 만드는 한 번짜리 `RecordingRequests` 가 없으면 녹음 화면은 그냥 닫힙니다. 다른 앱이 화면 주소를 담아 여는 것은 Navigation 2.10.2 도 걸러 주지만, 마이크를 켜는 일을 라이브러리의 판정에 맡기지 않습니다.
 - 녹음하는 동안 다른 앱이 같은 소리를 함께 받지 못하게 `setPrivacySensitive(true)` 를 줍니다.
 - 재생 세션에는 이 앱과 시스템만 붙을 수 있고, 밖에서는 녹음 id 만 받습니다. 파일 자리는 서비스 안에서만 풉니다.
-- 녹음 내용, 제목, 메모를 로그에 적지 않습니다.
+- 녹음 내용, 제목, 메모, 파일 이름을 로그에 적지 않습니다. 예외의 메시지에는 경로와 파일 이름이 들어 있을 수 있어 `withoutMessage()`(종류와 자리만)로 적습니다. `Log` 에 예외를 그대로 넘기거나, `println`, `printStackTrace` 를 쓰거나, 네이티브 코드가 글을 로그로 보내면 `LogRulesTest` 가 빌드를 멈춥니다.
 
 ## 도구 버전
 
@@ -309,12 +311,15 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 끊김, 뒤집힌 비트, 다른 크기, 공간 부족, 쓰지 못하는 저장소, 앱이 죽음, 손상 복구, 업데이트, 파일 설치 | `core/modelmanager` `DownloadTest`, `LocalInstallTest` |
 | 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
 | 채널 섞기, 표본 형식, 빈 시간 채우기, 못 믿을 길이 | `core/importer` `DecodeRulesTest` |
+| 모르는 물건이 담긴 공유, 꼬리표를 뺀 소리의 크기, 잘렸는지의 판정 | `core/importer` `HostileInputTest` |
 | 원본 보관 규칙, 제목과 확장자, 시각. 줄의 차례, 취소, 실패, 죽은 뒤 치우기 | `core/importer` `ImportRulesTest`, `ImportQueueTest` |
 | 형식마다 기준 출력과 한 글자도 다르지 않음(`UPDATE_GOLDEN=1` 로 다시 만듦) | `core/export` `GoldenTest` |
 | 자막의 줄 길이, 겹침, 1시간 넘는 시각, 특수 문자, 불확실한 화자 | `core/export` `SubtitleTest`, `SpeakerTest`, `MarkdownTest` |
-| 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때 | `feature/export` `ExportWriterTest` |
+| 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때, 쓰다가 앱이 꺼졌을 때 | `feature/export` `ExportWriterTest`, `ExportSaverTest` |
 | 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
-| 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
+| 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 끊긴 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
+| 로그에 예외 메시지나 글을 넘기는 코드가 없음 | `app` `LogRulesTest` |
+| 서비스가 요청을 빠뜨리지 않고 헛돌지 않게 끝남 | `core/common` `StartRequestsTest` |
 | 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |

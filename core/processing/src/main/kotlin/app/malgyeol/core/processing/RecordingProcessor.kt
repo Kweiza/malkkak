@@ -3,6 +3,7 @@ package app.malgyeol.core.processing
 import android.util.Log
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.model.RunStage
@@ -87,7 +88,7 @@ class RecordingProcessor @Inject constructor(
             repository.fail(run.id, e, now())
         } catch (e: Exception) {
             // 처리 하나가 잘못돼도 앱과 남은 줄은 살아 있어야 한다. 지워진 녹음이면 적을 행이 없어 그냥 지나간다.
-            Log.w(TAG, "${run.stage} 가 실패했다", e)
+            Log.w(TAG, "${run.stage} 가 실패했다: ${e.withoutMessage()}")
             repository.fail(run.id, EngineException(EngineFailure.INTERNAL, e.javaClass.simpleName, e), now())
         }
     }

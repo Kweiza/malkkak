@@ -28,6 +28,7 @@ import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Gap
 import app.malgyeol.core.database.model.GapKind
@@ -192,7 +193,7 @@ class RecordingCoordinator @Inject constructor(
         try {
             repository.delete(opened.id)
         } catch (e: SQLException) {
-            Log.w(TAG, "빈 녹음을 지우지 못했다. 다음 실행의 복구가 지운다", e)
+            Log.w(TAG, "빈 녹음을 지우지 못했다. 다음 실행의 복구가 지운다: ${e.withoutMessage()}")
         }
     }
 
@@ -205,7 +206,7 @@ class RecordingCoordinator @Inject constructor(
     }
 
     private fun fail(failure: StartFailure, cause: Exception? = null) {
-        Log.w(TAG, "녹음을 시작하지 못했다: $failure", cause)
+        Log.w(TAG, "녹음을 시작하지 못했다: $failure ${cause?.withoutMessage().orEmpty()}")
         _state.value = RecorderState.Idle(Outcome.NotStarted(failure))
     }
 
@@ -235,7 +236,7 @@ class RecordingCoordinator @Inject constructor(
             try {
                 write()
             } catch (e: SQLException) {
-                Log.w(TAG, "녹음에 딸린 기록을 남기지 못했다", e)
+                Log.w(TAG, "녹음에 딸린 기록을 남기지 못했다: ${e.withoutMessage()}")
             }
         }
     }
@@ -273,7 +274,7 @@ class RecordingCoordinator @Inject constructor(
 
     /** 받은 표본은 디스크에 있다. 행이 「녹음 중」으로 남아 다음 실행의 복구가 마무리한다. */
     private fun leaveToRecovery(current: Session, cause: Exception): Outcome {
-        Log.w(TAG, "녹음을 마무리하지 못했다", cause)
+        Log.w(TAG, "녹음을 마무리하지 못했다: ${cause.withoutMessage()}")
         return Outcome.Saved(current.id, StopReason.WRITE_FAILED)
     }
 

@@ -15,7 +15,12 @@ data class Recording(
     val sampleRateHz: Int,
     val channels: Int,
     val inputName: String?,
+    /** 밖에서 가져온 파일이다. 원래 압축된 소리였을 수 있어 무손실이라고 말하지 않는다. */
+    val isImported: Boolean = false,
 )
+
+/** 가져온 녹음은 `capture_profile` 이 이것으로 시작한다. */
+const val IMPORT_PROFILE_PREFIX = "import="
 
 data class Marker(val id: Long, val positionMillis: Long, val kind: MarkerKind, val text: String?)
 

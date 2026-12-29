@@ -8,6 +8,7 @@ import app.malgyeol.core.audio.wav.RepairedWav
 import app.malgyeol.core.audio.wav.WavRepair
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.Recording
@@ -69,7 +70,7 @@ class RecordingRecovery @Inject constructor(
     }
 
     private fun keepForNextRun(id: String, cause: Exception): Long? {
-        Log.w(TAG, "녹음을 되살리지 못했다: $id", cause)
+        Log.w(TAG, "녹음을 되살리지 못했다: $id ${cause.withoutMessage()}")
         return null
     }
 

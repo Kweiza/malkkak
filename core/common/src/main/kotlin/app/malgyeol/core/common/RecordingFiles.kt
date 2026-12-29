@@ -15,6 +15,14 @@ class RecordingFiles(private val root: File) {
 
     fun waveform(recordingId: String): File = File(directory(recordingId), "waveform.bin")
 
+    /** 밖에서 가져온 파일을 그대로 두는 자리. */
+    fun original(recordingId: String, extension: String?): File =
+        File(directory(recordingId), "$ORIGINAL_NAME.${extension ?: "bin"}")
+
+    /** 밖에서 가져온 파일 그대로. 이 앱에서 녹음했거나 보관하지 않은 것이면 null. */
+    fun storedOriginal(recordingId: String): File? =
+        directory(recordingId).listFiles { file -> file.nameWithoutExtension == ORIGINAL_NAME }?.firstOrNull()
+
     /** 처리하는 동안만 있는 16kHz 소리. 녹음을 지우면 함께 지워진다. */
     fun speech(recordingId: String): File = File(directory(recordingId), "speech16k.wav")
 
@@ -38,6 +46,7 @@ class RecordingFiles(private val root: File) {
 
     private companion object {
         const val AUDIO_NAME = "audio.wav"
+        const val ORIGINAL_NAME = "original"
         const val DELETED = ".deleted"
     }
 }

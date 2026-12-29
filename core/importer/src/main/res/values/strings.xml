@@ -12,6 +12,9 @@
     <plurals name="import_result_done">
         <item quantity="other">%1$d개를 가져왔어요.</item>
     </plurals>
+    <plurals name="import_result_cut">
+        <item quantity="other">%1$d개는 파일이 끝까지 들어 있지 않아요.</item>
+    </plurals>
     <plurals name="import_result_failed">
         <item quantity="other">%1$d개는 가져오지 못했어요.</item>
     </plurals>

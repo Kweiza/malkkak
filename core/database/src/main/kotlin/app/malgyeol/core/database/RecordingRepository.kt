@@ -7,6 +7,7 @@ import app.malgyeol.core.database.entity.FolderEntity
 import app.malgyeol.core.database.entity.RecordingEntity
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.Gap
+import app.malgyeol.core.database.model.IMPORT_PROFILE_PREFIX
 import app.malgyeol.core.database.model.Marker
 import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.NewRecording
@@ -156,4 +157,5 @@ private fun RecordingEntity.toModel() = Recording(
     sampleRateHz = sampleRateHz,
     channels = channels,
     inputName = inputName,
+    isImported = captureProfile?.startsWith(IMPORT_PROFILE_PREFIX) == true,
 )

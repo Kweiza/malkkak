@@ -23,11 +23,11 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
             audio.begin(format.declaredLength())
             format.dropImpossiblePadding()
             // WAV 처럼 이미 풀려 있는 소리는 해독기를 거치지 않는다.
-            return if (format.mime == MediaFormat.MIMETYPE_AUDIO_RAW) {
-                copyRaw(extractor, format, audio, checkActive)
-            } else {
-                decodeWithCodec(extractor, format, audio, checkActive)
-            }
+            if (format.mime == MediaFormat.MIMETYPE_AUDIO_RAW) return copyRaw(extractor, format, audio, checkActive)
+            val fed = FedBytes(isAdts = format.getInteger(MediaFormat.KEY_IS_ADTS, 0) == 1)
+            val end = decodeWithCodec(extractor, format, audio, fed, checkActive)
+            // 추출기는 읽다 막혀도 파일이 끝났다고만 한다. 길이가 적혀 있지 않은 형식은 읽은 양으로 가린다.
+            return if (elementaryBytes(source)?.let(fed::isShortOf) == true) DecodeEnd.BROKEN else end
         } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeException) {
@@ -80,6 +80,7 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
         extractor: MediaExtractor,
         format: MediaFormat,
         audio: DecodedAudio,
+        fed: FedBytes,
         checkActive: () -> Unit,
     ): DecodeEnd {
         // 해독기가 적어 둔 비트율의 한도는 믿을 것이 못 된다. G.711 은 채널이 몇이든 64kbps 라고 적혀 있다.
@@ -100,7 +101,7 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
             } catch (e: IllegalStateException) {
                 throw ImportException(ImportProblem.UNSUPPORTED, e)
             }
-            return pump(CodecInput(extractor, codec, format), CodecOutput(codec, audio), checkActive)
+            return pump(CodecInput(extractor, codec, format, fed), CodecOutput(codec, audio), checkActive)
         } finally {
             codec.release()
         }
@@ -114,6 +115,8 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
                 val hasFed = input.feed()
                 // 넣은 것이 있으면 기다리지 않고 바로 다음 것을 넣는다.
                 output.take(if (hasFed) 0 else WAIT_MICROS) || hasFed
+            } catch (e: CancellationException) {
+                throw e // IllegalStateException 의 하위 클래스다. 그만둔 것을 깨진 파일로 여기지 않는다.
             } catch (_: IllegalStateException) {
                 return DecodeEnd.BROKEN // MediaCodec.CodecException 도 여기 든다.
             }
@@ -124,7 +127,12 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
     }
 
     /** 파일의 조각을 차례로 해독기에 넣는다. */
-    private class CodecInput(private val extractor: MediaExtractor, private val codec: MediaCodec, format: MediaFormat) {
+    private class CodecInput(
+        private val extractor: MediaExtractor,
+        private val codec: MediaCodec,
+        format: MediaFormat,
+        private val fed: FedBytes,
+    ) {
         /** 아무 데서나 끊어도 되는 형식이면 한 순간의 바이트 수. G.711 은 채널마다 한 바이트다. */
         private val frameBytes = if (format.mime in G711) format.positive(MediaFormat.KEY_CHANNEL_COUNT) else null
         private val sampleRate = format.positive(MediaFormat.KEY_SAMPLE_RATE)
@@ -145,6 +153,7 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
                 return true
             }
             val size = extractor.sampleSize
+            if (size >= 0) fed.add(size)
             when {
                 size < 0 -> {
                     codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)

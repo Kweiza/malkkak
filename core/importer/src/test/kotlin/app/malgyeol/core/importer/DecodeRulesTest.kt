@@ -1,6 +1,7 @@
 package app.malgyeol.core.importer
 
 import app.malgyeol.core.common.withoutMessage
+import app.malgyeol.core.importer.decode.DeclaredLength
 import app.malgyeol.core.importer.decode.MonoMixer
 import app.malgyeol.core.importer.decode.MonoWavSink
 import app.malgyeol.core.importer.decode.PcmEncoding
@@ -12,6 +13,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -101,13 +104,34 @@ class DecodeRulesTest {
     }
 
     @Test
+    fun `적힌 길이 안이어도 무음은 모두 합쳐 한 시간까지만 넣는다`() {
+        val hour = 3_600_000L
+        val end = 1_000 * hour
+        assertThat(gaps(0L to 20L, 900 * hour to 20L, end = end).sum()).isEqualTo(0)
+        // 40분씩 두 번이면 두 번째는 넣지 않는다.
+        assertThat(gaps(0L to 20L, 2_400_020L to 20L, 4_800_040L to 20L, end = end)).containsExactly(0L, 2_400_000L, 0L).inOrder()
+    }
+
+    @Test
+    fun `긴 무음을 쓰는 도중에도 그만둘 수 있다`() {
+        var seconds = 0
+        val target = File(folder.newFolder(), "audio.wav")
+        MonoWavSink(target, SpaceGuard { Long.MAX_VALUE }, { if (++seconds > 3) throw CancellationException() }, { _, _ -> }).use { sink ->
+            sink.begin(DeclaredLength(3_000_000_000, isEstimated = false))
+            sink.format(PcmLayout(48_000, 1, 0, PcmEncoding.S16))
+            assertThrows(CancellationException::class.java) { sink.pcm(ByteBuffer.allocate(960), 2_000_000_000) }
+        }
+        assertThat(target.length()).isLessThan(48_000L * 2 * 4)
+    }
+
+    @Test
     fun `시각이 거꾸로 가도 소리는 이어 붙인다`() {
         assertThat(gaps(0L to 1_000L, 200L to 1_000L, 1_200L to 1_000L).sum()).isEqualTo(0)
     }
 
     @Test
     fun `깨진 머리가 말하는 표본율과 채널 수로 메모리를 잡지 않는다`() {
-        fun problemOf(layout: PcmLayout) = MonoWavSink(File(folder.newFolder(), "audio.wav"), SpaceGuard { Long.MAX_VALUE }, { _, _ -> }).use { sink ->
+        fun problemOf(layout: PcmLayout) = MonoWavSink(File(folder.newFolder(), "audio.wav"), SpaceGuard { Long.MAX_VALUE }, {}, { _, _ -> }).use { sink ->
             sink.begin(null)
             runCatching { sink.format(layout) }.exceptionOrNull()?.let { (it as ImportException).problem }
         }
