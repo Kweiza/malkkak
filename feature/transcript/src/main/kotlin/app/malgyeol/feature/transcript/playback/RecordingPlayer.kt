@@ -23,15 +23,34 @@ import kotlinx.coroutines.launch
 data class PlaybackState(
     val isReady: Boolean = false,
     val isPlaying: Boolean = false,
-    val positionMillis: Long = 0,
     val speed: Float = 1f,
     val hasFailed: Boolean = false,
+    val repeat: RepeatRange? = null,
 )
+
+/** 되풀이해 들을 구간. [endMillis] 를 정하기 전에는 되풀이하지 않는다. */
+data class RepeatRange(val startMillis: Long, val endMillis: Long? = null) {
+    operator fun contains(positionMillis: Long) = endMillis == null || positionMillis in startMillis..<endMillis
+}
+
+/** 구간 반복 단추를 누를 때마다 시작 정하기, 끝 정하기, 그만두기로 넘어간다. 끝이 시작보다 앞이거나 너무 가까우면 시작을 다시 정한다. */
+internal fun RepeatRange?.next(positionMillis: Long): RepeatRange? = when {
+    this == null -> RepeatRange(positionMillis)
+    endMillis != null -> null
+    positionMillis < startMillis + SHORTEST_REPEAT_MILLIS -> RepeatRange(positionMillis)
+    else -> copy(endMillis = positionMillis)
+}
+
+private const val SHORTEST_REPEAT_MILLIS = 500L
 
 /** 화면 하나가 녹음 하나를 듣는 손잡이. 재생 자체는 [PlaybackService] 가 한다. 메인 스레드에서만 쓴다. */
 class RecordingPlayer(context: Context, private val recordingId: String, scope: CoroutineScope) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    /** 재생하는 동안 자주 바뀐다. 상태와 섞어 두면 화면 전체가 그때마다 다시 그려진다. */
+    private val _position = MutableStateFlow(0L)
+    val position: StateFlow<Long> = _position.asStateFlow()
 
     private var controller: MediaController? = null
     private val connection = MediaController.Builder(
@@ -39,7 +58,11 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     ).buildAsync()
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = publish()
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish()
+            // 구간의 끝이 녹음의 끝이면 되돌아가기 전에 재생이 끝나 버린다.
+            if (player.playbackState == Player.STATE_ENDED && isLoaded) repeatOrNull()?.let { player.seekTo(it.startMillis) }
+        }
 
         override fun onPlayerError(error: PlaybackException) = _state.update { it.copy(hasFailed = true) }
     }
@@ -58,6 +81,7 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
             state.map { it.isPlaying }.distinctUntilChanged().collectLatest { isPlaying ->
                 while (isPlaying) {
                     publish()
+                    repeatOrNull()?.let { if (_position.value !in it) controller?.seekTo(it.startMillis) }
                     delay(POSITION_INTERVAL_MILLIS)
                 }
             }
@@ -70,16 +94,34 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     fun playOrPause(title: String) {
         val player = controller ?: return
         if (isLoaded && player.isPlaying) return player.pause()
-        load(player, title)
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (needsLoading) load(player, title, startMillis = 0) else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         player.play()
     }
 
+    /** 되풀이하던 구간 밖으로 옮기면 되풀이를 그만둔다. */
     fun seekTo(positionMillis: Long, title: String) {
         val player = controller ?: return
-        load(player, title)
-        player.seekTo(positionMillis)
+        _state.update { if (it.repeat?.contains(positionMillis) == false) it.copy(repeat = null) else it }
+        if (needsLoading) load(player, title, positionMillis) else player.seekTo(positionMillis)
     }
+
+    fun playFrom(positionMillis: Long, title: String) {
+        seekTo(positionMillis, title)
+        controller?.play()
+    }
+
+    fun nextRepeat() = _state.update { it.copy(repeat = it.repeat.next(_position.value)) }
+
+    fun playRepeating(range: RepeatRange, title: String) {
+        _state.update { it.copy(repeat = range) }
+        playFrom(range.startMillis, title)
+    }
+
+    fun pause() {
+        if (isLoaded) controller?.pause()
+    }
+
+    fun stopRepeating() = _state.update { it.copy(repeat = null) }
 
     fun setSpeed(speed: Float) {
         controller?.setPlaybackSpeed(speed)
@@ -95,25 +137,30 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
         MediaController.releaseFuture(connection)
     }
 
-    private fun load(player: MediaController, title: String) {
-        if (isLoaded && !_state.value.hasFailed) return
+    private val needsLoading: Boolean get() = !isLoaded || _state.value.hasFailed
+
+    /** 시작할 자리를 함께 넘긴다. 불러오라고 한 뒤에 따로 옮기면 서비스가 파일을 여는 사이에 그 자리가 지워져 처음부터 나온다. */
+    private fun load(player: MediaController, title: String, startMillis: Long) {
         _state.update { it.copy(hasFailed = false) }
         player.setMediaItem(
             MediaItem.Builder()
                 .setMediaId(recordingId)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
                 .build(),
+            startMillis,
         )
         player.prepare()
     }
 
+    private fun repeatOrNull(): RepeatRange? = _state.value.repeat?.takeIf { it.endMillis != null }
+
     private fun publish() {
         val player = controller ?: return
+        _position.value = if (isLoaded) player.currentPosition else 0
         _state.update {
             it.copy(
                 isReady = true,
                 isPlaying = isLoaded && player.isPlaying,
-                positionMillis = if (isLoaded) player.currentPosition else 0,
                 speed = player.playbackParameters.speed,
             )
         }

@@ -6,7 +6,6 @@ import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
-import app.malgyeol.core.database.model.EditSource
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.RunState
@@ -179,7 +178,11 @@ class SpeakerActivityEntity(
     val probabilities: ByteArray,
 )
 
-/** 녹음 안의 화자. 합치면 [mergedInto] 만 채우고 원래 행은 남겨 되돌릴 수 있게 한다. */
+/**
+ * 녹음 안의 화자. 합치면 [SpeakerLabel.mergedInto] 만 채우고 원래 행은 남겨 되돌릴 수 있게 한다.
+ *
+ * 화면의 「화자 N」은 id 순서다. 모델이 찾은 화자가 칸 번호 순서로 먼저 들어가고 사람이 나눠 만든 화자가 뒤에 온다.
+ */
 @Entity(
     tableName = "speakers",
     foreignKeys = [
@@ -202,9 +205,14 @@ data class SpeakerEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** 화자 분리 처리의 id. */
     @ColumnInfo(name = "run_id") val runId: Long,
-    /** 모델 출력의 화자 칸 번호. */
-    val slot: Int,
-    /** 사용자가 붙인 이름. 없으면 화면이 「화자 N」으로 보여 준다. */
+    /** 모델 출력의 화자 칸 번호. 사람이 나눠 만든 화자는 null 이다. */
+    val slot: Int?,
+    @Embedded val label: SpeakerLabel = SpeakerLabel(),
+)
+
+/** 사람이 화자에게 정해 준 것. */
+data class SpeakerLabel(
+    /** 없으면 화면이 「화자 N」으로 보여 준다. */
     val name: String? = null,
     @ColumnInfo(name = "merged_into") val mergedInto: Long? = null,
 )
@@ -249,11 +257,22 @@ data class WordSpeakerEntity(
     @ColumnInfo(name = "other_speaker_id") val otherSpeakerId: Long?,
 )
 
+/** 사람이나 용어 사전이 발화 하나에 덧쓴 것. 모델이 낸 것은 그대로 두고 여기에만 적는다. */
+data class Correction(
+    /** null 이면 원문 그대로다. 빈 글이면 지운 발화다. */
+    val text: String? = null,
+    /** 화자를 사람이 정했다. */
+    @ColumnInfo(name = "speaker_set", defaultValue = "0") val isSpeakerSet: Boolean = false,
+    /** [isSpeakerSet] 일 때만 뜻이 있다. null 이면 사람이 「화자 모름」으로 두었다. */
+    @ColumnInfo(name = "speaker_id") val speakerId: Long? = null,
+)
+
 /**
- * 화면에 보이는 발화 한 덩어리. 화자를 정한 뒤에 생기고, 사람이 고치는 것은 여기뿐이다.
+ * 화면에 보이는 발화 한 덩어리. 화자를 정한 뒤에 생긴다.
  *
  * 원문은 [firstWord]..[lastWord] 의 [WordEntity] 를 이어 붙인 것이거나, 시각을 맞추지 못한 [piece] 의
- * 글이다. 둘 가운데 하나만 있다.
+ * 글이다. 둘 가운데 하나만 있다. 처리가 넣은 행의 [correction] 말고는 고치지 않는다.
+ * 사람이 발화를 둘로 나누면 [splitFrom] 이 원래 발화인 행이 둘 생기고, 원래 행은 남은 채 보이지 않게 된다.
  */
 @Entity(
     tableName = "utterances",
@@ -270,8 +289,20 @@ data class WordSpeakerEntity(
             childColumns = ["speaker_id"],
             onDelete = ForeignKey.SET_NULL,
         ),
+        ForeignKey(
+            entity = SpeakerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["edited_speaker_id"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+        ForeignKey(
+            entity = UtteranceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["split_from"],
+            onDelete = ForeignKey.CASCADE,
+        ),
     ],
-    indices = [Index("run_id", "start_ms"), Index("speaker_id")],
+    indices = [Index("run_id", "start_ms"), Index("speaker_id"), Index("edited_speaker_id"), Index("split_from")],
 )
 data class UtteranceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -282,32 +313,8 @@ data class UtteranceEntity(
     val piece: Int?,
     @ColumnInfo(name = "start_ms") val startMillis: Long,
     @ColumnInfo(name = "end_ms") val endMillis: Long,
-    /** null 이면 정할 근거가 없었다. 억지로 정하지 않는다. */
+    /** 모델이 고른 화자. null 이면 정할 근거가 없었다. 억지로 정하지 않는다. */
     @ColumnInfo(name = "speaker_id") val speakerId: Long?,
-    /** 고친 글. null 이면 고친 적이 없어 원문을 보여 준다. */
-    @ColumnInfo(name = "edited_text") val editedText: String? = null,
-)
-
-/** 고친 기록. 되돌리기와 「누가 고쳤나」(사람, 용어 사전)를 위해 남긴다. */
-@Entity(
-    tableName = "utterance_edits",
-    foreignKeys = [
-        ForeignKey(
-            entity = UtteranceEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["utterance_id"],
-            onDelete = ForeignKey.CASCADE,
-        ),
-    ],
-    indices = [Index("utterance_id", "created_at")],
-)
-data class UtteranceEditEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    @ColumnInfo(name = "utterance_id") val utteranceId: Long,
-    /** 고치기 전 글. null 이면 그때까지 원문이었다. */
-    @ColumnInfo(name = "previous_text") val previousText: String?,
-    /** 고친 뒤 글. null 이면 원문으로 되돌렸다. */
-    @ColumnInfo(name = "new_text") val newText: String?,
-    val source: EditSource,
-    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @Embedded(prefix = "edited_") val correction: Correction = Correction(),
+    @ColumnInfo(name = "split_from") val splitFrom: Long? = null,
 )

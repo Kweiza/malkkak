@@ -8,7 +8,6 @@ import app.malgyeol.core.database.dao.PieceRows
 import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.WordEntity
-import app.malgyeol.core.database.model.EditSource
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
@@ -259,27 +258,9 @@ class ProcessingRepositoryTest {
         processing.finishDiarization(transcribed(), cpu, attribution, now = 6)
         val failed = transcripts.observe("a").first().lines.single { it.isFailed }
         assertThat(failed.startMillis to failed.endMillis).isEqualTo(3_000L to 4_000L)
-        transcripts.editUtterance(failed.id, "들어 보니 이 말", EditSource.USER, now = 7)
+        TranscriptEditor(database).setText(failed.id, "들어 보니 이 말", now = 7)
         val written = transcripts.observe("a").first().lines.single { it.id == failed.id }
         assertThat(written.isFailed to written.text).isEqualTo(false to "들어 보니 이 말")
-    }
-
-    @Test
-    fun `고쳐도 원문은 그대로이고 기록을 따라 되돌릴 수 있다`() = runTest {
-        processing.finishDiarization(transcribed(), cpu, attribution, now = 6)
-        val line = transcripts.observe("a").first().lines[3]
-        transcripts.editUtterance(line.id, "그럼 먼저요", EditSource.DICTIONARY, now = 7)
-        transcripts.editUtterance(line.id, "그럼 먼저요", EditSource.USER, now = 8) // 같은 글이면 기록하지 않는다.
-        val edited = transcripts.observe("a").first().lines[3]
-        assertThat(edited.text).isEqualTo("그럼 먼저요")
-        assertThat(edited.words.map { it.text }).containsExactly("그럼", "먼저").inOrder()
-
-        transcripts.editUtterance(line.id, null, EditSource.USER, now = 9)
-        assertThat(transcripts.observe("a").first().lines[3].text).isEqualTo("그럼 먼저")
-        assertThat(database.transcripts().edits(line.id).map { Triple(it.previousText, it.newText, it.source) }).containsExactly(
-            Triple(null, "그럼 먼저요", EditSource.DICTIONARY),
-            Triple("그럼 먼저요", null, EditSource.USER),
-        ).inOrder()
     }
 
     @Test

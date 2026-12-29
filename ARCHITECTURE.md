@@ -10,11 +10,11 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 |---|---|---|
 | `:app` | 두 판, 서명, 화면 길 잇기, 앱 시작 때 복구 | 전부 |
 | `:app:e2e` | 설치된 앱을 밖에서 눌러 보는 시험 | 없음(별도 프로세스) |
-| `:core:common` | 녹음 파일의 자리, 시계 글, 코루틴 이름표. 순수 JVM | 없음 |
+| `:core:common` | 녹음 파일의 자리, 시계 글, 코루틴 이름표, 글 견주기·찾기·용어 바꾸기 규칙(`text`). 순수 JVM | 없음 |
 | `:core:audio` | WAV 읽기·쓰기·고치기, 녹음 엔진, 마이크 고르기, 파형, 표본율 변환, `Recorder` 인터페이스 | common |
 | `:core:inference` | 엔진, 화자 배정, 확인된 모델의 인터페이스와 실패 종류. 순수 JVM | 없음 |
 | `:core:engine` | 위 인터페이스의 네이티브 구현. 추론 프로세스, AIDL, JNI | inference |
-| `:core:database` | Room 표, 저장소, 처리 대기열, 지우기 | common, inference |
+| `:core:database` | Room 표와 마이그레이션, 저장소, 처리 대기열, 전사 고치기와 되돌리기, 용어 사전, 지우기 | common, inference |
 | `:core:processing` | 녹음 하나를 끝까지 처리하는 순서, 쉬기와 이어 하기, 처리 서비스와 알림 | common, audio, database, inference, ui |
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
@@ -22,7 +22,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘 | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
 | `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, ui |
-| `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기) | common, audio, database, inference, processing, ui |
+| `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 용어 사전 화면 | common, audio, database, inference, processing, ui |
 | `:feature:export` | 내보내기 화면, 고른 자리에 저장하기와 공유하기 | common, database, export, importer, ui |
 | `:feature:settings` | 소리 처리와 전사 장치 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 앱 정보 | common, audio, inference, modelmanager, processing, ui |
 
@@ -121,7 +121,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 ## DB
 
-Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다.
+Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 2 입니다.
 
 | 표 | 담는 것 |
 |---|---|
@@ -134,12 +134,58 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 | `transcript_pieces` | 전사 엔진이 받아 적은 구간. 모델이 낸 글, 전사하지 못한 구간인지(`is_failed`). 이어 붙이면 소리를 빈틈없이 덮습니다 |
 | `words` | **모델이 낸 그대로의 단어**와 시각. 고치지 않습니다. 시각을 못 맞춘 구간은 단어가 없고 글은 `transcript_pieces` 에 남습니다 |
 | `speaker_activity` | 화자 분리 모델의 프레임별 확률 원본 |
-| `speakers` | 녹음 안의 화자. 이름, 합치기 |
+| `speakers` | 녹음 안의 화자. 이름, 합치기. 모델이 찾지 못해 사람이 만든 화자는 `slot` 이 비어 있습니다 |
 | `word_speakers` | 단어마다 정한 화자, 확신 정도, 불확실, 겹침, 함께 말한 사람 |
-| `utterances` | 화면에 보이는 발화. **사람이 고친 글은 여기에만** 있습니다. 화자를 모르면 비워 둡니다 |
-| `utterance_edits` | 고친 기록. 사람이 고쳤는지 용어 사전이 고쳤는지 |
+| `utterances` | 화면에 보이는 발화. `speaker_id` 는 배정기가 정한 화자이고 고치지 않습니다. 모르면 비워 둡니다. **사람이 고친 것은 `edited_text`, `edited_speaker_id` 에만** 있습니다. 나눈 줄은 `split_from` 이 원래 줄을 가리키는 새 행이고, 원래 줄은 그대로 남습니다 |
+| `edits` | 고치기 한 번. 종류와 시각, 되돌렸는지 |
+| `utterance_edits`, `speaker_edits` | 그 고치기가 바꾼 줄과 화자마다 앞뒤 값 |
+| `dictionary_terms`, `dictionary_aliases` | 용어 사전. 바른 말과, 그 말로 바꿀 적힌 말. 모든 녹음에 쓰거나 폴더 하나에만 씁니다 |
 
 원문은 `words` 와 `transcript_pieces` 에서 만들고 따로 저장하지 않습니다. 그래서 원본과 교정본이 섞일 수 없습니다.
+
+버전 1 에서 올라올 때는 표를 다시 만들어 옮겨 담고, 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
+
+## 전사 고치기
+
+읽는 길은 `TranscriptRepository.observe(녹음, TranscriptVersion)` 하나입니다. 화면도 내보내기도 이것을 씁니다. `ORIGINAL` 은 고친 글과 화자, 나눈 줄, 합친 화자를 모두 빼고, 사용자가 붙인 화자 이름만 남깁니다. 고치는 길은 `TranscriptEditor` 하나이고, 고치기마다 바뀐 칸의 앞뒤 값을 같은 트랜잭션에서 적습니다.
+
+### 고친 글의 시각
+
+단어 시각은 엔진이 잰 것만 씁니다. 고친 뒤에 새로 셈하지 않습니다(`TranscriptLine.spans`).
+
+| 고친 곳 | 시각 |
+|---|---|
+| 그대로 남은 단어 | 엔진이 잰 그대로 |
+| 바꾼 단어들 | 한 덩어리로 묶어, 바뀌기 전 단어들의 처음부터 끝까지. 덩어리 안을 나누지 않습니다 |
+| 끼워 넣은 말 | 없음. 강조하지 않고, 누르면 바로 앞 말의 자리부터 듣습니다 |
+| 시각을 맞추지 못한 구간 | 줄의 처음과 끝만 |
+
+줄을 나눌 때도 단어 사이에서만 나눕니다. 바꾼 덩어리 한가운데나, 나눌 자리의 시각을 모르는 곳에서는 나눌 수 없다고 알립니다.
+
+### 화자
+
+- 번호(「화자 2」)는 `speakers` 의 차례입니다. 다른 화자를 합치거나 떼도 바뀌지 않습니다.
+- 합치기는 `merged_into` 만 채웁니다. 단어와 줄의 화자는 그대로라 언제든 뗄 수 있습니다. 합친 두 사람이 함께 말한 자리는 겹친 말로 보이지 않습니다.
+- 나누기는 고른 줄을 새 화자에게 옮기는 것입니다. 소리를 다시 듣고 가르지 않습니다.
+- 사람이 줄의 화자를 정하면 그 줄은 확정으로 봅니다. 모델이 정한 것은 근거가 약하면 「추정」으로, 없으면 「화자 모름」으로 보입니다.
+
+### 되돌리기
+
+고치기마다 따로 되돌릴 수 있고 순서를 지키지 않아도 됩니다. **그 고치기가 바꾼 칸이 아직 그 값일 때만** 앞의 값으로 돌립니다. 뒤에 다시 고친 칸은 건드리지 않고, 일부만 되돌렸으면 그렇다고 알립니다. 되돌린 기록도 지우지 않고 표시만 합니다.
+
+### 용어 사전
+
+- 받아 적은 **뒤에** 교정본의 글만 바꿉니다. 엔진은 단어 목록을 받지 못하므로 받아 적는 정확도에는 영향이 없고, 화면에도 그렇게 적었습니다.
+- 저절로 바꾸지 않습니다. 바꿀 곳을 앞뒤 글과 함께 보여 주고 사용자가 고른 곳만 바꿉니다. 바꾼 것은 기록에 「용어 사전」으로 남고 한꺼번에 되돌릴 수 있습니다.
+- 단어의 처음에서만 찾고 뒤에는 조사만 허락합니다. 뒤에 다른 글자가 붙은 곳은 보여 주되 골라 두지 않습니다.
+- CSV 와 JSON 으로 주고받습니다.
+
+### 긴 결과를 그리는 법
+
+- 화면에 줄 것은 `TranscriptPage` 로 미리 셈합니다. 이 셈과 찾기는 화면 스레드에서 하지 않습니다.
+- 한 사람이 오래 말한 줄은 단어 40~80개마다 목록의 칸을 나눕니다. 줄 하나가 화면 수십 장 길이여도 보이는 만큼만 그립니다.
+- 재생 자리는 전사와 다른 흐름으로 오고, 바뀌면 강조하는 칸의 그리기만 다시 합니다.
+- 재생을 따라 스크롤하다가 사용자가 직접 밀면 멈추고, 「지금 듣는 곳으로」를 누르면 다시 따라갑니다.
 
 ## 처리
 
@@ -249,6 +295,12 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 끊긴 WAV 고치기, 4GB 넘는 파일, 머리가 깨진 파일 | `core/audio` `WavRepairTest` |
 | 표본이 빠지거나 겹치지 않음, 일시정지, 끼어들기, 장치 유실, 공간 부족 | `core/audio` `CaptureEngineTest` |
 | 표와 관계, 지우기 | `core/database` `DatabaseTest` |
+| 버전 1 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
+| 고치기, 화자 합치기와 나누기, 되돌리기, 원문이 그대로임 | `core/database` `TranscriptEditorTest` |
+| 고친 글의 시각, 줄 나누기 | `core/database` `LineSpansTest` |
+| 용어 찾기와 조사, 사전 주고받기 | `core/common` `TermRulesTest`, `core/database` `DictionaryTest` |
+| 재생 자리 찾기, 검색, 칸 나누기, 단어 3만 개 | `feature/transcript` `TranscriptPageTest` |
+| 화자 색의 대비(밝은 화면, 어두운 화면) | `core/ui` `SpeakerColorsTest` |
 | 이어서 하기 트랜잭션, 대기열, 원본과 교정본 분리, 화자 표시 | `core/database` `ProcessingRepositoryTest` |
 | 표본율 변환을 soxr 및 이론값과 견주기, 조각 크기 무관 | `core/audio` `ResamplerTest` |
 | 어느 조각에서 죽어도 결과가 같음, 취소, 발열, 모델이 바뀔 때 | `core/processing` `RecordingProcessorTest` |
@@ -286,6 +338,7 @@ lint 는 릴리스 빌드와 한 명령에 넣지 않습니다. 생성 코드를
 | 전화가 올 때 끼어들기 | 단위 시험 통과, 실기기 미검증 |
 | 몇 시간짜리 녹음, 4GB 를 넘는 녹음 | 파일 형식만 단위 시험 통과, 실기기 미검증 |
 | 전원이 끊겼을 때 잃는 길이 | 미검증 |
+| 긴 전사를 밀 때의 매끄러움, 실제 소리와 강조가 맞는지 | 에뮬레이터에서 화면 스레드 시간과 자리만 확인, 실기기 미검증 |
 | 배터리 소모, One UI 의 배터리 최적화가 녹음을 끊는지 | 미검증 |
 | Samsung 음성 녹음 앱의 공유 단추로 가져오기, 삼성 해독기로 풀기 | 같은 꼴의 파일로 에뮬레이터만 확인, 실기기 미검증 |
 | 받는 앱(메신저, 자막 재생기)이 내보낸 파일을 여는지 | 미검증. 자막은 ffprobe 로만 읽어 봄 |

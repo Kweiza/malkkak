@@ -40,4 +40,20 @@ enum class WordTimeSource {
     INTERPOLATED,
 }
 
-enum class EditSource { USER, DICTIONARY }
+/** 무엇을 고쳤나. */
+enum class EditKind {
+    /** 사람이 발화 하나의 글을 고쳤다. */
+    TEXT,
+
+    /** 용어 사전의 규칙으로 여러 발화의 글을 바꿨다. */
+    DICTIONARY,
+
+    /** 발화의 화자를 바꿨다. */
+    SPEAKER,
+
+    /** 발화 하나를 둘로 나눴다. */
+    SPLIT,
+    RENAME,
+    MERGE,
+    UNMERGE,
+}

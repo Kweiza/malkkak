@@ -7,10 +7,15 @@ import androidx.room3.RoomDatabase
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.dao.DictionaryDao
+import app.malgyeol.core.database.dao.EditDao
 import app.malgyeol.core.database.dao.FolderDao
 import app.malgyeol.core.database.dao.ProcessingDao
 import app.malgyeol.core.database.dao.RecordingDao
 import app.malgyeol.core.database.dao.TranscriptDao
+import app.malgyeol.core.database.entity.DictionaryAliasEntity
+import app.malgyeol.core.database.entity.DictionaryTermEntity
+import app.malgyeol.core.database.entity.EditEntity
 import app.malgyeol.core.database.entity.EngineStateEntity
 import app.malgyeol.core.database.entity.FolderEntity
 import app.malgyeol.core.database.entity.GapEntity
@@ -18,6 +23,7 @@ import app.malgyeol.core.database.entity.MarkerEntity
 import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.entity.RecordingEntity
 import app.malgyeol.core.database.entity.SpeakerActivityEntity
+import app.malgyeol.core.database.entity.SpeakerEditEntity
 import app.malgyeol.core.database.entity.SpeakerEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEditEntity
@@ -34,7 +40,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 
 @Database(
-    version = 1,
+    version = 2,
     entities = [
         FolderEntity::class,
         RecordingEntity::class,
@@ -48,7 +54,11 @@ import kotlinx.coroutines.CoroutineDispatcher
         SpeakerEntity::class,
         WordSpeakerEntity::class,
         UtteranceEntity::class,
+        EditEntity::class,
         UtteranceEditEntity::class,
+        SpeakerEditEntity::class,
+        DictionaryTermEntity::class,
+        DictionaryAliasEntity::class,
     ],
 )
 abstract class MalgyeolDatabase : RoomDatabase() {
@@ -56,6 +66,8 @@ abstract class MalgyeolDatabase : RoomDatabase() {
     internal abstract fun folders(): FolderDao
     internal abstract fun processing(): ProcessingDao
     internal abstract fun transcripts(): TranscriptDao
+    internal abstract fun edits(): EditDao
+    internal abstract fun dictionary(): DictionaryDao
 
     companion object {
         const val FILE_NAME = "malgyeol.db"
@@ -66,6 +78,8 @@ abstract class MalgyeolDatabase : RoomDatabase() {
 internal fun RoomDatabase.Builder<MalgyeolDatabase>.configured(io: CoroutineDispatcher) =
     // 기기 SQLite 대신 앱에 든 판을 써서 기기와 PC 시험이 같은 엔진으로 돈다.
     setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(io)
+        // 녹음과 전사는 다시 만들 수 없다. 표를 비우고 새로 만드는 길(fallbackToDestructiveMigration)은 쓰지 않는다.
+        .addMigrations(MIGRATION_1_2)
 
 @Module
 @InstallIn(SingletonComponent::class)

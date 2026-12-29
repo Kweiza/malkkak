@@ -1,162 +1,410 @@
 package app.malgyeol.feature.transcript
 
-import androidx.compose.foundation.clickable
+import android.content.ClipData
+import android.content.ClipDescription
+import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.malgyeol.core.common.clockText
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.model.Folder
-import app.malgyeol.core.database.model.Gap
-import app.malgyeol.core.database.model.GapKind
-import app.malgyeol.core.database.model.Marker
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
+import app.malgyeol.core.database.model.RecordingDetail
 import app.malgyeol.core.database.model.RecordingState
+import app.malgyeol.core.database.model.TranscriptEdit
+import app.malgyeol.core.database.model.TranscriptLine
+import app.malgyeol.core.database.model.TranscriptVersion
+import app.malgyeol.core.database.model.UndoResult
+import app.malgyeol.core.database.model.lines
+import app.malgyeol.core.database.model.person
 import app.malgyeol.core.ui.BackButton
+import app.malgyeol.core.ui.ChoiceRow
 import app.malgyeol.core.ui.FolderChoice
+import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.RecordingMenu
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
-import app.malgyeol.core.ui.currentLocale
-import app.malgyeol.core.ui.dateText
-import app.malgyeol.core.ui.durationText
-import app.malgyeol.core.ui.tabular
-import app.malgyeol.core.ui.timeText
-import app.malgyeol.core.ui.toLocalDateTime
+import app.malgyeol.feature.transcript.dictionary.DictionaryScreen
+import app.malgyeol.feature.transcript.playback.RepeatRange
+import kotlinx.coroutines.launch
 import app.malgyeol.core.ui.R as UiR
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** 목록 위에 여는 화면. */
+private enum class Opened { NOTHING, EDITOR, HISTORY, DICTIONARY }
+
 @Composable
 fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onExport: () -> Unit, onOpenModels: () -> Unit) {
     val viewModel = hiltViewModel<TranscriptViewModel, TranscriptViewModel.Factory>(key = recordingId) {
         it.create(recordingId)
     }
     val detail by viewModel.detail.collectAsStateWithLifecycle()
+    val page by viewModel.page.collectAsStateWithLifecycle()
+    val edits by viewModel.edits.collectAsStateWithLifecycle()
+    val playback by viewModel.player.state.collectAsStateWithLifecycle()
+    var opened by rememberSaveable { mutableStateOf(Opened.NOTHING) }
+    var openedLine by rememberSaveable { mutableStateOf<Long?>(null) }
+    val open = { it: Opened, lineId: Long? -> openedLine = lineId; opened = it }
+    val back = { opened = Opened.NOTHING }
+    val snackbar = remember { SnackbarHostState() }
+    val list = rememberLazyListState()
+    EditNotices(viewModel, snackbar)
+
+    if (detail == DetailState.Deleted) LaunchedEffect(Unit) { onClose() }
+    val shown = (detail as? DetailState.Shown)?.detail
+    val title = shown?.recording?.title.orEmpty()
+    when (opened) {
+        Opened.NOTHING -> ReadingScreen(viewModel, shown, page, edits, list, snackbar, onClose, onExport, onOpenModels, open)
+        Opened.EDITOR -> {
+            // 다시 켜진 앱은 전사를 아직 읽지 못했을 수 있다.
+            val line = page?.line(openedLine) ?: return
+            LineEditor(
+                line,
+                isRepeating = playback.isPlaying && playback.repeat != null,
+                onListen = { if (it) viewModel.player.playRepeating(line.range(), title) else viewModel.player.run { stopRepeating(); pause() } },
+                onSave = { viewModel.setText(line.id, it) },
+                onSplit = { viewModel.split(line.id, it) },
+                onClose = { viewModel.player.stopRepeating(); back() },
+            )
+        }
+        Opened.HISTORY -> HistoryScreen(
+            edits = openedLine.let { id -> if (id == null) edits else edits.filter { edit -> edit.change.lines.any { it.lineId == id } } },
+            snackbar, viewModel::undo, back,
+        )
+        Opened.DICTIONARY -> DictionaryScreen(page?.lines.orEmpty(), shown?.recording?.folderId, viewModel::replaceTerms, back)
+    }
+}
+
+private fun TranscriptLine.range() = RepeatRange(startMillis, endMillis)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReadingScreen(
+    viewModel: TranscriptViewModel,
+    shown: RecordingDetail?,
+    page: TranscriptPage?,
+    edits: List<TranscriptEdit>,
+    list: LazyListState,
+    snackbar: SnackbarHostState,
+    onClose: () -> Unit,
+    onExport: () -> Unit,
+    onOpenModels: () -> Unit,
+    onOpen: (Opened, Long?) -> Unit,
+) {
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val playback by viewModel.player.state.collectAsStateWithLifecycle()
     val waveform by viewModel.waveform.collectAsStateWithLifecycle()
     val isRecorderBusy by viewModel.isRecorderBusy.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val hasModel by viewModel.hasModel.collectAsStateWithLifecycle()
-    val transcript by viewModel.transcript.collectAsStateWithLifecycle()
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val matches by viewModel.matches.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
     var isRestarting by rememberSaveable { mutableStateOf(false) }
+    var isSplitExplained by rememberSaveable { mutableStateOf(false) }
+    var isSpeakersOpen by rememberSaveable { mutableStateOf(false) }
+    var sheetLine by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pickingFor by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var chosenMatch by rememberSaveable(query) { mutableIntStateOf(0) }
 
-    if (detail == DetailState.Deleted) LaunchedEffect(Unit) { onClose() }
-    val shown = (detail as? DetailState.Shown)?.detail
+    val rows = remember(page, selection?.speakerId) {
+        val only = selection?.speakerId
+        page?.rows.orEmpty().let { rows -> if (only == null) rows else rows.filter { it.line.speaker.person?.id == only } }
+    }
+    val position = viewModel.player.position.collectAsStateWithLifecycle()
+    // 자주 바뀌는 위치를 여기서 읽지 않는다. 들리는 낱말이 바뀔 때만, 그 줄만 다시 그린다.
+    val playing = remember(rows, selection == null) {
+        derivedStateOf { if (selection == null && position.value > 0) rows.playingAt(position.value) else null }
+    }
+    val follower = rememberFollower(list, FIRST_ROW, playing)
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboard.current
+    val title = shown?.recording?.title.orEmpty()
+    val playFrom = { millis: Long ->
+        if (!isRecorderBusy) {
+            follower.resume()
+            viewModel.player.playFrom(millis, title)
+        }
+    }
+    LaunchedEffect(matches, chosenMatch) {
+        val match = matches.getOrNull(chosenMatch) ?: return@LaunchedEffect
+        follower.stop()
+        follower.jumpTo(match.row)
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = { BackButton(onClose) },
-                actions = { if (shown != null) DetailActions(shown.recording, folders, viewModel.editor, onExport) },
-            )
+            val finding = query
+            val selecting = selection
+            when {
+                selecting != null -> SelectionBar(
+                    selecting.lineIds.size,
+                    onChangeSpeaker = { pickingFor = selecting.lineIds },
+                    onClose = { viewModel.selection.value = null },
+                )
+                finding != null -> SearchBar(
+                    finding, matches.size, chosenMatch,
+                    onQuery = { viewModel.query.value = it },
+                    onMove = { if (matches.isNotEmpty()) chosenMatch = (chosenMatch + it).mod(matches.size) },
+                    onClose = { viewModel.query.value = null },
+                )
+                else -> TopAppBar(
+                    title = {},
+                    navigationIcon = { BackButton(onClose) },
+                    actions = {
+                        if (rows.isNotEmpty()) {
+                            IconButton({ viewModel.query.value = "" }) {
+                                Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.transcript_search))
+                            }
+                        }
+                        if (shown != null) DetailActions(shown.recording, folders, viewModel.editor, onExport)
+                    },
+                )
+            }
         },
         bottomBar = {
             if (shown != null) {
                 PlayerBar(
                     state = playback,
+                    positions = viewModel.player.position,
                     waveform = waveform,
                     detail = shown,
                     isBlocked = isRecorderBusy,
-                    onPlayOrPause = { viewModel.player.playOrPause(shown.recording.title) },
-                    onSeek = { viewModel.player.seekTo(it, shown.recording.title) },
+                    onPlayOrPause = { viewModel.player.playOrPause(title) },
+                    onSeek = { follower.resume(); viewModel.player.seekTo(it, title) },
                     onSpeed = viewModel.player::setSpeed,
+                    onRepeat = viewModel.player::nextRepeat,
                 )
             }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { insets ->
         if (shown == null) return@Scaffold
-        val seek = { position: Long -> viewModel.player.seekTo(position, shown.recording.title) }
-        val lines = transcript?.lines.orEmpty()
-        LazyColumn(
-            Modifier.fillMaxSize().padding(insets),
-            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, bottom = 24.dp),
-        ) {
-            item { Heading(shown.recording) }
-            val known = status
-            if (known != null && transcript != null && shown.recording.state == RecordingState.SAVED) {
-                item { SectionTitle(stringResource(R.string.transcript_section_text)) }
-                item {
-                    ProcessingPanel(
-                        status = known,
-                        hasModel = hasModel ?: return@item,
-                        onStart = viewModel::transcribe,
-                        onStop = viewModel::stopProcessing,
-                        onResume = viewModel::resumeProcessing,
-                        onOpenModels = onOpenModels,
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            val actions = LineActions(
+                onPlayFrom = playFrom,
+                onMore = { sheetLine = it.id },
+                onToggle = { line ->
+                    val now = selection ?: LineSelection()
+                    viewModel.selection.value =
+                        now.copy(lineIds = if (line.id in now.lineIds) now.lineIds - line.id else now.lineIds + line.id)
+                },
+            )
+            val marks = LineMarks(playing, remember(matches) { matches.groupBy { it.row } }, matches.getOrNull(chosenMatch))
+            val canEdit = page?.isEditable == true
+            LazyColumn(
+                Modifier.fillMaxSize().onPlaced { follower.viewport = it },
+                state = list,
+                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, bottom = 24.dp),
+            ) {
+                // 여기 한 항목에 다 넣는다. 전사의 첫 칸이 늘 [FIRST_ROW] 번째여야 재생 자리를 따라갈 수 있다.
+                item(key = "top") {
+                    Column {
+                        Heading(shown.recording)
+                        Markers(shown.markers, onOpen = { playFrom(it.positionMillis) }, onDelete = { viewModel.editor.deleteMarker(it.id) })
+                        Gaps(shown.gaps)
+                        val known = status
+                        if (known != null && page != null && shown.recording.state == RecordingState.SAVED) {
+                            SectionTitle(stringResource(R.string.transcript_section_text))
+                            ProcessingPanel(
+                                status = known,
+                                hasModel = hasModel ?: return@Column,
+                                onStart = viewModel::transcribe,
+                                onStop = viewModel::stopProcessing,
+                                onResume = viewModel::resumeProcessing,
+                                onOpenModels = onOpenModels,
+                            )
+                            if (known == ProcessingStatus.Done && page.rows.isEmpty()) {
+                                Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(20.dp)) }
+                            }
+                            if (page.rows.isNotEmpty()) {
+                                TranscriptTools(page, edits, viewModel::show, onSpeakers = { isSpeakersOpen = true }, onOpen)
+                                Legend(page)
+                            }
+                        }
+                    }
+                }
+                itemsIndexed(rows, key = { _, row -> row.key }, contentType = { _, _ -> "line" }) { i, row ->
+                    LineRow(
+                        row, i, isFirst = i == 0, isLast = i == rows.lastIndex,
+                        isSelected = selection?.let { row.line.id in it.lineIds },
+                        canEdit = canEdit && row.line.isEditable,
+                        marks, follower, actions,
                     )
                 }
-                if (known == ProcessingStatus.Done && lines.isEmpty()) {
-                    item { Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(20.dp)) } }
-                }
-                if (lines.isNotEmpty()) {
-                    item { Legend(lines) }
-                    if (known != ProcessingStatus.Done) item { Spacer(Modifier.height(12.dp)) }
-                    transcriptLines(lines, if (playback.isPlaying) lines.at(playback.positionMillis)?.id else null, seek)
-                }
-                if (known == ProcessingStatus.Done || known.waitsForUser) {
-                    item {
+                val known = status
+                if (page != null && known != null && selection == null && (known == ProcessingStatus.Done || known.waitsForUser)) {
+                    item(key = "restart") {
                         TextButton({ isRestarting = true }, Modifier.fillMaxWidth().padding(top = 4.dp)) {
                             Text(stringResource(R.string.transcript_restart))
                         }
                     }
                 }
             }
-            if (shown.markers.isNotEmpty()) {
-                item { SectionTitle(stringResource(R.string.transcript_section_markers)) }
-                item {
-                    Panel {
-                        shown.markers.forEach { marker ->
-                            MarkerRow(
-                                marker,
-                                onClick = { seek(marker.positionMillis) },
-                                onDelete = { viewModel.editor.deleteMarker(marker.id) },
-                            )
-                        }
-                    }
+            val isAway by remember(playing, follower) { derivedStateOf { !follower.isOn && playing.value != null } }
+            if (isAway && query == null) {
+                Button(follower::start, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
+                    Text(stringResource(R.string.transcript_follow))
                 }
-            }
-            if (shown.gaps.isNotEmpty()) {
-                item { SectionTitle(stringResource(R.string.transcript_section_gaps)) }
-                item { Panel(Modifier.padding(bottom = 4.dp)) { shown.gaps.forEach { GapRow(it) } } }
             }
         }
     }
+
     if (isRestarting) RestartDialog(onRestart = viewModel::transcribe, onDismiss = { isRestarting = false })
+    if (isSplitExplained) {
+        NoticeDialog(
+            stringResource(R.string.transcript_speaker_split), stringResource(R.string.transcript_speaker_split_how),
+        ) { isSplitExplained = false }
+    }
+    if (page == null) return
+    if (isSpeakersOpen) {
+        SpeakersSheet(
+            page, viewModel::renameSpeaker, viewModel::mergeSpeakers, viewModel::unmergeSpeaker,
+            onSplit = { viewModel.selection.value = LineSelection(speakerId = it.id); isSplitExplained = true },
+            onDismiss = { isSpeakersOpen = false },
+        )
+    }
+    if (pickingFor.isNotEmpty()) {
+        SpeakerPickSheet(
+            stringResource(R.string.transcript_speaker_pick, pickingFor.size),
+            page.transcript.speakers,
+            canRestore = pickingFor.any { page.line(it)?.isSpeakerEdited == true },
+            onPick = { viewModel.setSpeaker(pickingFor, it); viewModel.selection.value = null },
+            onDismiss = { pickingFor = emptySet() },
+        )
+    }
+    val line = page.line(sheetLine) ?: return
+    LineSheet(line, canEdit = page.isEditable && line.isEditable, onDismiss = { sheetLine = null }, onChoose = { task ->
+        when (task) {
+            LineTask.EDIT -> onOpen(Opened.EDITOR, line.id)
+            LineTask.HISTORY -> onOpen(Opened.HISTORY, line.id)
+            LineTask.SPEAKER -> pickingFor = setOf(line.id)
+            LineTask.SELECT -> viewModel.selection.value = LineSelection(setOf(line.id))
+            LineTask.RESTORE -> viewModel.setText(line.id, null)
+            LineTask.BOOKMARK -> viewModel.addBookmark(line.startMillis)
+            LineTask.REPEAT -> if (!isRecorderBusy) { follower.resume(); viewModel.player.playRepeating(line.range(), title) }
+            LineTask.COPY -> scope.launch { clipboard.setClipEntry(line.toClip()) }
+        }
+    })
 }
+
+/** 전사의 첫 칸이 목록에서 몇 번째 항목인가. 그 앞에는 제목과 도구가 든 항목 하나뿐이다. */
+private const val FIRST_ROW = 1
+
+/** 회의 내용이 복사 알림의 미리보기에 드러나지 않게 한다. */
+private fun TranscriptLine.toClip() = ClipEntry(
+    ClipData.newPlainText("", text).apply {
+        description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    },
+)
+
+@Composable
+private fun TranscriptTools(
+    page: TranscriptPage,
+    edits: List<TranscriptEdit>,
+    onShow: (TranscriptVersion) -> Unit,
+    onSpeakers: () -> Unit,
+    onOpen: (Opened, Long?) -> Unit,
+) {
+    if (page.isEditable) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (page.transcript.speakers.isNotEmpty()) {
+                AssistChip(onSpeakers, { Text(stringResource(R.string.transcript_speaker_count, page.transcript.speakers.size)) })
+            }
+            AssistChip({ onOpen(Opened.DICTIONARY, null) }, { Text(stringResource(R.string.dictionary)) })
+            if (edits.isNotEmpty()) AssistChip({ onOpen(Opened.HISTORY, null) }, { Text(stringResource(R.string.transcript_history)) })
+        }
+    }
+    if (page.version == TranscriptVersion.ORIGINAL || edits.any { !it.isUndone }) {
+        Box(Modifier.padding(bottom = 12.dp)) {
+            ChoiceRow(TranscriptVersion.entries.reversed(), page.version, { stringResource(it.label) }, onShow)
+        }
+    }
+}
+
+private val TranscriptVersion.label: Int
+    get() = when (this) {
+        TranscriptVersion.ORIGINAL -> R.string.transcript_original
+        TranscriptVersion.CORRECTED -> R.string.transcript_corrected
+    }
+
+/** 고친 것을 알리고 바로 되돌릴 길을 준다. */
+@Composable
+private fun EditNotices(viewModel: TranscriptViewModel, snackbar: SnackbarHostState) {
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
+    val shown = notice ?: return
+    val undo = stringResource(R.string.transcript_undo)
+    val message = stringResource(
+        when (shown) {
+            is EditNotice.Done -> shown.kind.message
+            is EditNotice.Undone -> when (shown.result) {
+                UndoResult.ALL -> R.string.transcript_undo_all
+                UndoResult.PARTLY -> R.string.transcript_undo_partly
+                UndoResult.NOTHING -> R.string.transcript_undo_nothing
+            }
+        },
+    )
+    LaunchedEffect(shown) {
+        val result = snackbar.showSnackbar(message, undo.takeIf { shown is EditNotice.Done }, duration = SnackbarDuration.Long)
+        if (result == SnackbarResult.ActionPerformed && shown is EditNotice.Done) viewModel.undo(shown.editId)
+        viewModel.notice.compareAndSet(shown, null)
+    }
+}
+
+private val DoneKind.message: Int
+    get() = when (this) {
+        DoneKind.TEXT -> R.string.transcript_done_text
+        DoneKind.TERMS -> R.string.transcript_done_terms
+        DoneKind.SPEAKER -> R.string.transcript_done_speaker
+        DoneKind.SPLIT -> R.string.transcript_done_split
+        DoneKind.RENAME -> R.string.transcript_done_rename
+        DoneKind.MERGE -> R.string.transcript_done_merge
+        DoneKind.UNMERGE -> R.string.transcript_done_unmerge
+    }
 
 @Composable
 private fun DetailActions(recording: Recording, folders: List<Folder>, editor: RecordingEditor, onExport: () -> Unit) {
@@ -178,76 +426,4 @@ private fun DetailActions(recording: Recording, folders: List<Folder>, editor: R
         onExport = onExport,
         onDelete = { editor.delete(recording.id) },
     )
-}
-
-@Composable
-private fun Heading(recording: Recording) {
-    val locale = currentLocale()
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val startedAt = recording.createdAt.toLocalDateTime()
-    val facts = listOfNotNull(
-        durationText(recording.durationMillis),
-        recording.inputName,
-        stringResource(R.string.transcript_format, recording.sampleRateHz / 1000),
-    )
-    Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(recording.title, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "${startedAt.dateText(locale)} ${startedAt.timeText(locale)}",
-            color = muted, style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(facts.joinToString(" · "), color = muted, style = MaterialTheme.typography.bodyMedium)
-        val notice = when {
-            recording.state == RecordingState.RECORDING -> R.string.transcript_unfinished
-            recording.isRecovered -> R.string.transcript_recovered
-            else -> null
-        }
-        if (notice != null) Text(stringResource(notice), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun MarkerRow(marker: Marker, onClick: () -> Unit, onDelete: () -> Unit) {
-    val time = clockText(marker.positionMillis)
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(start = 20.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(time, style = MaterialTheme.typography.bodyLarge.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            marker.text ?: stringResource(R.string.transcript_marker_bookmark),
-            Modifier.weight(1f).padding(vertical = 12.dp),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        IconButton(onDelete) {
-            Icon(
-                painterResource(UiR.drawable.ic_close),
-                stringResource(R.string.transcript_marker_delete, time),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun GapRow(gap: Gap) {
-    val length = if (gap.lostMillis < 1000) stringResource(R.string.transcript_gap_short) else durationText(gap.lostMillis)
-    val reason = when (gap.kind) {
-        GapKind.USER_PAUSE -> R.string.transcript_gap_pause
-        GapKind.SILENCED_BY_SYSTEM -> R.string.transcript_gap_silenced
-        GapKind.DEVICE_LOST -> R.string.transcript_gap_device_lost
-        GapKind.OVERRUN -> R.string.transcript_gap_overrun
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            clockText(gap.positionMillis),
-            style = MaterialTheme.typography.bodyLarge.tabular,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(stringResource(reason, length), style = MaterialTheme.typography.bodyLarge)
-    }
 }

@@ -2,14 +2,11 @@ package app.malgyeol.core.database.dao
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Dao
-import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.Transaction
 import app.malgyeol.core.database.entity.SpeakerEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
-import app.malgyeol.core.database.entity.UtteranceEditEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
-import app.malgyeol.core.database.model.EditSource
 
 /** 단어 하나와 그 화자. 화자를 정하기 전이면 [speakerId] 부터는 모두 비어 있다. */
 internal data class WordRow(
@@ -32,28 +29,12 @@ internal class TranscriptSnapshot(
     val utterances: List<UtteranceEntity>,
 )
 
-/** 전사 결과를 보고 고친다. 고치는 것은 발화의 글뿐이다. */
+/** 전사 결과를 읽는다. 고치는 것은 [EditDao] 가 한다. */
 @Dao
 internal interface TranscriptDao {
     @Transaction
     suspend fun snapshot(recordingId: String) =
         TranscriptSnapshot(pieces(recordingId), words(recordingId), speakers(recordingId), utterances(recordingId))
-
-    /** 발화를 고치고 기록을 남긴다. [text] 가 null 이면 원문으로 되돌린다. */
-    @Transaction
-    suspend fun editUtterance(utteranceId: Long, text: String?, source: EditSource, now: Long) {
-        val previous = utterance(utteranceId).editedText
-        if (previous == text) return
-        insertEdit(
-            UtteranceEditEntity(
-                utteranceId = utteranceId, previousText = previous, newText = text, source = source, createdAt = now,
-            ),
-        )
-        setEditedText(utteranceId, text)
-    }
-
-    @Query("SELECT * FROM utterance_edits WHERE utterance_id = :utteranceId ORDER BY id")
-    suspend fun edits(utteranceId: Long): List<UtteranceEditEntity>
 
     // ---- 위의 묶음 안에서만 쓰는 조각 ----
 
@@ -79,7 +60,7 @@ internal interface TranscriptDao {
     @Query(
         """
         SELECT speaker.* FROM speakers AS speaker JOIN processing_runs AS run ON run.id = speaker.run_id
-        WHERE run.recording_id = :recordingId ORDER BY speaker.slot
+        WHERE run.recording_id = :recordingId ORDER BY speaker.id
         """,
     )
     suspend fun speakers(recordingId: String): List<SpeakerEntity>
@@ -91,13 +72,4 @@ internal interface TranscriptDao {
         """,
     )
     suspend fun utterances(recordingId: String): List<UtteranceEntity>
-
-    @Query("SELECT * FROM utterances WHERE id = :id")
-    suspend fun utterance(id: Long): UtteranceEntity
-
-    @Query("UPDATE utterances SET edited_text = :text WHERE id = :id")
-    suspend fun setEditedText(id: Long, text: String?)
-
-    @Insert
-    suspend fun insertEdit(edit: UtteranceEditEntity)
 }

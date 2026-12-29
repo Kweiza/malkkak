@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:inference"))
     implementation(project(":core:processing"))
+    implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
