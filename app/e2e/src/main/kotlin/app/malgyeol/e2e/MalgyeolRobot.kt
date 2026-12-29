@@ -1,0 +1,179 @@
+package app.malgyeol.e2e
+
+import android.content.Intent
+import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.StaleObjectException
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
+
+/** 사용자가 하는 동작을 이름으로 부른다. 화면 글이 바뀌면 여기만 고친다. */
+class MalgyeolRobot {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val device: UiDevice = UiDevice.getInstance(instrumentation)
+    val packageName: String =
+        InstrumentationRegistry.getArguments().getString("targetPackage") ?: "app.malgyeol.debug"
+
+    init {
+        // 녹음 화면은 시계와 파형이 늘 움직여 「멈춤」이 오지 않는다. 멈추기를 기다리지 않고 찾는 것이 나타날 때까지만 기다린다.
+        Configurator.getInstance().setWaitForIdleTimeout(0)
+    }
+
+    val isEmulator: Boolean by lazy { shell("getprop ro.boot.qemu") == "1" }
+
+    fun shell(command: String): String = device.executeShellCommand(command).trim()
+
+    // ---- 앱 ----
+
+    fun launch() {
+        val intent = checkNotNull(instrumentation.context.packageManager.getLaunchIntentForPackage(packageName)) {
+            "$packageName 이 설치되어 있지 않다"
+        }
+        instrumentation.context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        awaitWindow()
+    }
+
+    /** 막 켠 기기에서 처음 여는 앱은 몇십 초가 걸리기도 한다. */
+    private fun awaitWindow() = on(By.pkg(packageName), LAUNCH_TIMEOUT_MILLIS) {}
+
+    /** 다른 앱이 내부 화면의 주소를 알고 바로 열려고 하는 경우. 시험 앱은 실제로 다른 앱이다. */
+    fun openInternalRoute(route: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("android-app://androidx.navigation/$route"))
+            .setClassName(packageName, "app.malgyeol.MainActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        instrumentation.context.startActivity(intent)
+        awaitWindow()
+    }
+
+    fun forceStop() {
+        shell("am force-stop $packageName")
+        repeat(50) {
+            if (shell("pidof $packageName").isEmpty()) return
+            Thread.sleep(100)
+        }
+        throw AssertionError("앱이 죽지 않았다")
+    }
+
+    /**
+     * 시험용 앱의 녹음과 DB 를 비운다. 실제로 쓰는 app.malgyeol 에서는 아무것도 하지 않는다.
+     *
+     * `pm clear` 는 쓰지 않는다. 시스템이 1초쯤 뒤에 최근 작업을 지우면서 그 사이 새로 연 앱까지 끈다.
+     */
+    fun clearTestData() {
+        if (!packageName.endsWith(".debug")) return
+        forceStop()
+        shell("run-as $packageName rm -rf files databases")
+    }
+
+    fun grantPermissions() {
+        for (permission in listOf("RECORD_AUDIO", "POST_NOTIFICATIONS")) {
+            shell("pm grant $packageName android.permission.$permission")
+        }
+    }
+
+    // ---- 찾기 ----
+
+    /**
+     * 나타날 때까지 기다려 [action] 을 한다.
+     *
+     * 화면이 늘 움직여서 찾은 것이 손대기 직전에 새로 그려질 수 있다. 그때는 다시 찾는다.
+     */
+    fun <T> on(selector: BySelector, timeoutMillis: Long = TIMEOUT_MILLIS, action: (UiObject2) -> T): T {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (true) {
+            // 빠르게 바뀌는 글은 접근성 캐시에 옛 값이 남는다.
+            instrumentation.uiAutomation.clearCache()
+            val found = device.wait(Until.findObject(selector), timeoutMillis)
+                ?: throw AssertionError("화면에서 찾지 못했다: $selector\n보이는 것: ${visibleTexts()}")
+            try {
+                return action(found)
+            } catch (e: StaleObjectException) {
+                if (System.currentTimeMillis() > deadline) throw e
+            }
+        }
+    }
+
+    fun see(selector: BySelector) = on(selector) {}
+
+    fun seeText(text: String) = see(By.text(text))
+
+    fun textOf(selector: BySelector): String = on(selector) { it.text }
+
+    /** 자리가 멈춘 뒤에 누른다. 키보드가 올라오거나 알림이 새로 그려지는 동안 누르면 옛 자리를 누르게 된다. */
+    fun tap(selector: BySelector) = on(selector) {
+        var last = it.visibleBounds
+        repeat(SETTLE_CHECKS) { _ ->
+            Thread.sleep(SETTLE_MILLIS)
+            instrumentation.uiAutomation.clearCache()
+            val now = it.visibleBounds
+            if (now == last) return@on it.click()
+            last = now
+        }
+        it.click()
+    }
+
+    fun tapText(text: String) = tap(By.text(text))
+
+    fun tapDescription(description: String) = tap(By.desc(description))
+
+    fun typeText(text: String) {
+        on(By.clazz("android.widget.EditText")) { it.text = text }
+        see(By.clazz("android.widget.EditText").text(text))
+    }
+
+    /** 뒤로 가기로 창을 닫는다. 키보드나 닫히는 중인 창이 첫 번째를 먹을 수 있어 사라질 때까지 한다. */
+    fun closeSheet(text: String) {
+        repeat(5) {
+            device.pressBack()
+            if (device.wait(Until.gone(By.text(text)), 3_000)) return
+        }
+        throw AssertionError("창이 닫히지 않았다: $text")
+    }
+
+    private fun visibleTexts(): List<String> =
+        try {
+            device.findObjects(By.pkg(packageName).depth(0)).flatMap(::textsIn).distinct()
+        } catch (_: StaleObjectException) {
+            listOf("(움직이는 중이라 읽지 못함)")
+        }
+
+    private fun textsIn(node: UiObject2): List<String> =
+        listOfNotNull(node.text, node.contentDescription) + node.children.flatMap(::textsIn)
+
+    /** 화면의 큰 시계나 재생 위치를 초로 읽는다. */
+    fun clockSeconds(): Int = seconds(textOf(By.text(CLOCK).pkg(packageName)))
+
+    fun seconds(clock: String): Int = clock.split(":").fold(0) { total, part -> total * 60 + part.toInt() }
+
+    fun waitForClock(atLeastSeconds: Int, timeoutMillis: Long = 30_000) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (clockSeconds() < atLeastSeconds) {
+            check(System.currentTimeMillis() < deadline) { "시계가 ${atLeastSeconds}초까지 가지 않았다: ${clockSeconds()}초" }
+            Thread.sleep(100)
+        }
+    }
+
+    // ---- 흐름 ----
+
+    /** 녹음 화면에서 끝낸 뒤 열린 상세 화면이 말하는 길이. 파일에 실제로 담긴 만큼이다. */
+    fun savedSeconds(): Int = textOf(By.text(SAVED_LENGTH)).substringBefore("초").toInt()
+
+    fun startRecording() {
+        tapDescription("녹음 시작")
+        seeText("녹음 중")
+    }
+
+    private companion object {
+        const val TIMEOUT_MILLIS = 40_000L
+        const val LAUNCH_TIMEOUT_MILLIS = 60_000L
+        const val SETTLE_CHECKS = 20
+        const val SETTLE_MILLIS = 150L
+        val SAVED_LENGTH: Pattern = Pattern.compile("\\d+초 · .*무손실")
+        val CLOCK: Pattern = Pattern.compile("(\\d+:)?\\d{2}:\\d{2}")
+    }
+}

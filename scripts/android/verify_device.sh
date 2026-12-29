@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# 빌드, 설치, 실행 확인을 한 번에 한다. 앱을 지우지 않으므로 기기에 있던 녹음은 그대로 남는다.
+#
+#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition offline|online] [--record]
+#
+#   기본    설치하고 열어 홈 화면이 그려졌는지, 튕기지 않았는지 본다. 마이크를 켜지 않는다.
+#   --record  실제로 녹음하는 시험(강제 종료와 복구 포함)까지 한다. debug 앱에서만 되고, 그 앱의 자료를 비운다.
+#             진짜 폰에서는 ALLOW_DEVICE_MICROPHONE=1 을 함께 주어야 한다.
+set -euo pipefail
+
+readonly ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+readonly SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+readonly ADB="$SDK/platform-tools/adb"
+readonly ACTIVITY="app.malgyeol.MainActivity"
+
+serial="" build="release" edition="offline" record=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s) serial="$2"; shift 2 ;;
+    --build) build="$2"; shift 2 ;;
+    --edition) edition="$2"; shift 2 ;;
+    --record) record=true; build="debug"; shift ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
+  esac
+done
+# 여러 기기가 붙어 있을 때 엉뚱한 기기를 건드리지 않도록 늘 이름을 받는다.
+[ -n "$serial" ] || { echo "기기를 -s 로 정해 주세요."; "$ADB" devices; exit 2; }
+
+package="app.malgyeol"
+[ "$build" = debug ] && package="app.malgyeol.debug"
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { printf '실패: %s\n' "$*" >&2; exit 1; }
+on_device() { "$ADB" -s "$serial" shell "$@"; }
+prop() { on_device getprop "$1" | tr -d '\r'; }
+
+battery() { on_device dumpsys battery | awk -F': ' -v key="$1" '$1 ~ "^ *"key"$" { print $2 + 0; exit }'; }
+thermal() { on_device dumpsys thermalservice | awk -F': ' '/^Thermal Status/ { print $2 + 0; exit }'; }
+condition() { echo "배터리 $(battery level)%, $(awk "BEGIN { print $(battery temperature) / 10 }")도, Thermal Status $(thermal)"; }
+
+say "기기"
+is_emulator="$(prop ro.boot.qemu)"
+sdk="$(prop ro.build.version.sdk)"
+echo "$(prop ro.product.model), Android $(prop ro.build.version.release) (API $sdk), $(prop ro.product.cpu.abi)"
+[ "$sdk" -ge 34 ] || fail "Android 14(API 34) 이상이어야 합니다."
+[ "$(prop ro.product.cpu.abi)" = arm64-v8a ] || fail "arm64-v8a 기기가 아닙니다."
+condition
+[ "$(battery level)" -ge 30 ] || fail "배터리가 30% 아래입니다."
+[ "$(thermal)" -lt 3 ] || fail "기기가 뜨겁습니다."
+if $record && [ "$is_emulator" != 1 ] && [ "${ALLOW_DEVICE_MICROPHONE:-}" != 1 ]; then
+  fail "진짜 폰에서 마이크를 켜려면 ALLOW_DEVICE_MICROPHONE=1 을 주세요."
+fi
+
+say "빌드 ($edition $build)"
+variant="$(tr '[:lower:]' '[:upper:]' <<<"${edition:0:1}")${edition:1}$(tr '[:lower:]' '[:upper:]' <<<"${build:0:1}")${build:1}"
+tasks=(":app:assemble$variant")
+$record && tasks+=(":app:e2e:assembleDebug")
+(cd "$ROOT" && ./gradlew -q "${tasks[@]}")
+apk="$ROOT/app/build/outputs/apk/$edition/$build/app-$edition-$build.apk"
+aapt2="$(ls -d "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)"
+"$aapt2" dump permissions "$apk" | grep -q 'android.permission.INTERNET' && has_internet=true || has_internet=false
+[ "$has_internet" = "$([ "$edition" = online ] && echo true || echo false)" ] || fail "$edition 판의 인터넷 권한이 어긋납니다."
+echo "$(basename "$apk") $(($(stat -f %z "$apk" 2>/dev/null || stat -c %s "$apk") / 1024 / 1024))MB, 인터넷 권한 $has_internet"
+
+say "설치"
+"$ADB" -s "$serial" install -r "$apk" | tail -1
+
+say "실행"
+on_device am force-stop "$package"
+started_at="$(on_device "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
+on_device am start -W -n "$package/$ACTIVITY" | grep -E 'Status|LaunchState|TotalTime' | tr -d '\r'
+drawn=""
+for _ in $(seq 20); do
+  # 첫 목록이 그려지면 앱이 시스템에 알린다. 화면 내용을 읽지 않고도 홈이 떴는지 안다.
+  drawn="$(on_device "logcat -d -T '$started_at' -s ActivityTaskManager:I -e 'Fully drawn $package/'" | grep 'Fully drawn' | tail -1 || true)"
+  [ -n "$drawn" ] && break
+  sleep 0.5
+done
+[ -n "$drawn" ] || fail "홈 화면이 그려졌다는 신호가 오지 않았습니다."
+echo "홈 화면 표시: ${drawn##*: }"
+sleep 5
+pid="$(on_device pidof "$package" | tr -d '\r' || true)"
+[ -n "$pid" ] || fail "앱이 5초 안에 꺼졌습니다."
+if on_device "logcat -d -b crash -T '$started_at'" | grep -q "Process: $package,"; then fail "튕긴 기록이 있습니다."; fi
+echo "5초 뒤에도 살아 있음 (pid $pid), 튕긴 기록 없음"
+
+if $record; then
+  say "녹음 시험"
+  "$ADB" -s "$serial" install -r "$ROOT/app/e2e/build/outputs/apk/debug/e2e-debug.apk" | tail -1
+  result="$(on_device am instrument -w -e targetPackage "$package" \
+    app.malgyeol.e2e/androidx.test.runner.AndroidJUnitRunner | tr -d '\r')"
+  echo "$result" | grep -vE '^\s*$|^\s+at ' | tail -40
+  grep -q '^OK (' <<<"$result" || fail "녹음 시험에 실패한 것이 있습니다."
+fi
+
+say "정리"
+on_device am force-stop "$package"
+condition
+echo "통과"

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 설치된 말결을 찾아 열 수 있게 한다. -->
+    <queries>
+        <package android:name="app.malgyeol" />
+        <package android:name="app.malgyeol.debug" />
+    </queries>
+</manifest>

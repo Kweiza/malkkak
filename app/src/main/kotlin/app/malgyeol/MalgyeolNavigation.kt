@@ -1,0 +1,68 @@
+package app.malgyeol
+
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import app.malgyeol.feature.home.HomeRoute
+import app.malgyeol.feature.recording.RecordingOutcomeHost
+import app.malgyeol.feature.recording.RecordingRequests
+import app.malgyeol.feature.recording.RecordingRoute
+import app.malgyeol.feature.recording.RecoveryNoticeHost
+import app.malgyeol.feature.settings.SettingsRoute
+import app.malgyeol.feature.transcript.TranscriptRoute
+import kotlinx.serialization.Serializable
+
+@Serializable private data object Home
+@Serializable private data object Record
+@Serializable private data class Transcript(val recordingId: String)
+@Serializable private data object Settings
+
+private const val TRANSITION_MILLIS = 260
+
+@Composable
+fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostController = rememberNavController()) {
+    val close: () -> Unit = { navigation.popBackStack(Home, inclusive = false) }
+    NavHost(
+        navController = navigation,
+        startDestination = Home,
+        modifier = Modifier.background(MaterialTheme.colorScheme.background),
+        enterTransition = { slideIntoContainer(SlideDirection.Start, tween(TRANSITION_MILLIS)) { it / 6 } + fadeIn(tween(TRANSITION_MILLIS)) },
+        exitTransition = { fadeOut(tween(TRANSITION_MILLIS)) },
+        popEnterTransition = { fadeIn(tween(TRANSITION_MILLIS)) },
+        popExitTransition = { slideOutOfContainer(SlideDirection.End, tween(TRANSITION_MILLIS)) { it / 6 } + fadeOut(tween(TRANSITION_MILLIS)) },
+    ) {
+        composable<Home> {
+            HomeRoute(
+                onRecord = { folderId ->
+                    requests.make(folderId)
+                    navigation.navigate(Record) { launchSingleTop = true }
+                },
+                onOpen = { navigation.navigate(Transcript(it)) { launchSingleTop = true } },
+                onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
+            )
+        }
+        composable<Record> { RecordingRoute(onClose = close) }
+        composable<Transcript> { TranscriptRoute(it.toRoute<Transcript>().recordingId, onClose = close) }
+        composable<Settings> { SettingsRoute(onClose = close) }
+    }
+
+    RecordingOutcomeHost(
+        onSettled = { savedId ->
+            // 녹음 화면에 있었으면 방금 녹음한 것으로 옮긴다. 다른 화면을 보고 있었으면 그대로 둔다.
+            if (navigation.currentDestination?.hasRoute<Record>() != true) return@RecordingOutcomeHost
+            if (savedId == null) close() else navigation.navigate(Transcript(savedId)) { popUpTo(Home) }
+        },
+    )
+    RecoveryNoticeHost()
+}

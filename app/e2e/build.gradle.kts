@@ -1,0 +1,30 @@
+plugins {
+    alias(libs.plugins.android.test)
+}
+
+// 앱과 다른 프로세스에서 도는 시험. 앱을 강제 종료하고 다시 여는 것까지 시험할 수 있다.
+android {
+    namespace = "app.malgyeol.e2e"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    targetProjectPath = ":app"
+
+    defaultConfig {
+        minSdk = 34
+        targetSdk = 37
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        missingDimensionStrategy("network", "offline")
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    experimentalProperties["android.experimental.self-instrumenting"] = true
+}
+
+dependencies {
+    implementation(libs.androidx.test.core)
+    implementation(libs.androidx.test.ext.junit)
+    implementation(libs.androidx.test.runner)
+    implementation(libs.androidx.test.uiautomator)
+    implementation(libs.truth)
+}

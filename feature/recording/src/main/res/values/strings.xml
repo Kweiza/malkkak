@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_default_title">%1$s 녹음</string>
+
+    <string name="recording_channel_ongoing">녹음 중 표시</string>
+    <string name="recording_channel_alert">녹음이 멈췄을 때</string>
+
+    <string name="recording_status_starting">마이크를 여는 중</string>
+    <string name="recording_status_running">녹음 중</string>
+    <string name="recording_status_paused">일시정지</string>
+    <string name="recording_status_silenced">통화나 다른 앱이 마이크를 쓰고 있어요</string>
+    <string name="recording_status_device_lost">마이크를 다시 연결하고 있어요</string>
+    <string name="recording_status_saving">저장하는 중</string>
+
+    <string name="recording_pause">일시정지</string>
+    <string name="recording_resume">이어서 녹음</string>
+    <string name="recording_stop">끝내기</string>
+    <string name="recording_bookmark">북마크</string>
+    <string name="recording_memo">메모</string>
+    <string name="recording_memo_title">%1$s에 메모 남기기</string>
+    <string name="recording_memo_hint">떠오른 것을 적어 두세요</string>
+    <string name="recording_marker_bookmark">북마크</string>
+
+    <string name="recording_level_description">입력 크기 %1$s</string>
+    <string name="recording_level_dead">소리가 들어오지 않아요. 마이크가 막혔거나 꺼져 있는지 확인해 주세요.</string>
+    <string name="recording_level_quiet">작아요</string>
+    <string name="recording_level_good">알맞아요</string>
+    <string name="recording_level_clipping">너무 커요</string>
+
+    <string name="recording_storage_remaining">%1$s 더 녹음할 수 있어요</string>
+    <string name="recording_storage_low">저장 공간이 거의 찼어요. %1$s 뒤에 녹음이 끝나요.</string>
+
+    <string name="recording_microphone">마이크</string>
+    <string name="recording_microphone_change">마이크 바꾸기, 지금은 %1$s</string>
+    <string name="recording_microphone_built_in">내장 마이크</string>
+    <string name="recording_microphone_wired">유선 마이크</string>
+    <string name="recording_microphone_usb">USB 마이크</string>
+    <string name="recording_microphone_bluetooth">Bluetooth 마이크</string>
+    <string name="recording_microphone_bluetooth_note">통화용 음질로 들어와 내장 마이크보다 흐릴 수 있어요</string>
+
+    <string name="recording_permission_title">마이크를 쓸 수 있어야 녹음해요</string>
+    <string name="recording_permission_body">녹음한 소리는 이 기기 안에만 저장되고 밖으로 나가지 않아요.</string>
+    <string name="recording_permission_allow">마이크 허용</string>
+    <string name="recording_permission_settings">설정 열기</string>
+
+    <string name="recording_failed_title">녹음을 시작하지 못했어요</string>
+    <string name="recording_failed_storage">저장 공간이 모자라요. 필요 없는 파일을 지운 뒤 다시 시작해 주세요.</string>
+    <string name="recording_failed_microphone">마이크를 열 수 없어요. 통화 중이거나 다른 앱이 쓰고 있는지 확인해 주세요.</string>
+    <string name="recording_failed_not_allowed">마이크 권한이 꺼져 있거나 앱이 화면에 없었어요. 앱을 연 채로 다시 시작해 주세요.</string>
+
+    <string name="recording_ended_title">녹음이 멈췄어요</string>
+    <string name="recording_ended_storage">저장 공간이 다 차서 여기까지 저장하고 끝냈어요.</string>
+    <string name="recording_ended_write_failed">파일에 쓰지 못해 멈췄어요. 그때까지 녹음한 소리는 앱을 다시 켜면 되살아나요.</string>
+    <string name="recording_empty_title">남은 녹음이 없어요</string>
+    <string name="recording_empty_body">소리가 들어오기 전에 끝나 저장하지 않았어요.</string>
+
+    <string name="recording_recovered_title">녹음을 되살렸어요</string>
+    <plurals name="recording_recovered_body">
+        <item quantity="other">앱이 갑자기 꺼져 끝내지 못한 녹음 %1$d개를 저장했어요. 모두 %2$s 길이예요.</item>
+    </plurals>
+</resources>

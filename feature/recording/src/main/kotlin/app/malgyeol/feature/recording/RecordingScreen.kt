@@ -1,0 +1,242 @@
+package app.malgyeol.feature.recording
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.malgyeol.core.audio.capture.CaptureMeter
+import app.malgyeol.core.audio.capture.CapturePhase
+import app.malgyeol.core.audio.device.Microphone
+import app.malgyeol.core.audio.recorder.Recorder
+import app.malgyeol.core.audio.recorder.RecorderState
+import app.malgyeol.core.common.clockText
+import app.malgyeol.core.database.model.Marker
+import app.malgyeol.core.ui.BackButton
+import app.malgyeol.core.ui.ScreenPadding
+import app.malgyeol.core.ui.tabular
+import app.malgyeol.core.ui.R as UiR
+
+/** @param active null 이면 마이크를 여는 중이다. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RecordingScreen(
+    active: RecorderState.Active?,
+    meter: CaptureMeter,
+    markers: List<Marker>,
+    microphones: List<Microphone>,
+    recorder: Recorder,
+    onClose: () -> Unit,
+) {
+    var memoAt by rememberSaveable { mutableStateOf<Long?>(null) }
+    var isPickingMicrophone by rememberSaveable { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        active?.title.orEmpty(),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = { BackButton(onClose) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            )
+        },
+    ) { insets ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(insets).padding(horizontal = ScreenPadding)) {
+            val readout: @Composable ColumnScope.(Dp) -> Unit = { waveformHeight ->
+                Status(active)
+                Clock(meter.elapsedMillis)
+                LiveWaveform(meter, markers, active.isRunning, Modifier.fillMaxWidth().height(waveformHeight))
+                InputLine(active, meter) { isPickingMicrophone = true }
+            }
+            val notes: @Composable (Modifier) -> Unit = { modifier ->
+                Markers(markers, isEnabled = active != null, onAddMemo = { memoAt = meter.elapsedMillis }, modifier)
+            }
+            if (maxHeight >= 520.dp) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    readout(152.dp)
+                    notes(Modifier.weight(1f).padding(top = 12.dp))
+                    Controls(active, recorder, Modifier.padding(vertical = 20.dp))
+                }
+            } else {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { readout(72.dp) }
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        notes(Modifier.weight(1f))
+                        Controls(active, recorder, Modifier.padding(vertical = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    memoAt?.let { position ->
+        MemoSheet(position, onSave = { recorder.addMemo(it, position) }, onDismiss = { memoAt = null })
+    }
+    if (isPickingMicrophone) {
+        MicrophoneSheet(
+            microphones, active?.microphone, onSelect = recorder::selectMicrophone,
+            onDismiss = { isPickingMicrophone = false },
+        )
+    }
+}
+
+private val RecorderState.Active?.isRunning: Boolean
+    get() = this != null && !isStopping && status.phase == CapturePhase.RECORDING
+
+/** 색만으로 알리지 않는다. 점과 글이 늘 함께 있다. */
+@Composable
+private fun Status(active: RecorderState.Active?) {
+    val color = if (active.isRunning) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.heightIn(min = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Text(stringResource(active.headline()), color = color, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun Clock(elapsedMillis: Long) {
+    Text(
+        clockText(elapsedMillis),
+        style = MaterialTheme.typography.displayLarge.tabular,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun Markers(markers: List<Marker>, isEnabled: Boolean, onAddMemo: () -> Unit, modifier: Modifier) {
+    Column(modifier.fillMaxWidth()) {
+        TextButton(onAddMemo, enabled = isEnabled) {
+            Icon(painterResource(UiR.drawable.ic_edit_note), null)
+            Text(stringResource(R.string.recording_memo), Modifier.padding(start = 6.dp))
+        }
+        // 방금 남긴 것이 바로 보이도록 최근 것부터.
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(markers.asReversed(), key = { it.id }) { marker ->
+                Row(
+                    Modifier.fillMaxWidth().animateItem().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        clockText(marker.positionMillis),
+                        style = MaterialTheme.typography.bodyLarge.tabular,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        marker.text ?: stringResource(R.string.recording_marker_bookmark),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Controls(active: RecorderState.Active?, recorder: Recorder, modifier: Modifier) {
+    val isEnabled = active != null && !active.isStopping
+    val isPaused = active?.status?.phase == CapturePhase.PAUSED
+    Row(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Top,
+    ) {
+        ControlButton(UiR.drawable.ic_bookmark_add, R.string.recording_bookmark, isEnabled, 64.dp, recorder::addBookmark)
+        if (isPaused) {
+            ControlButton(UiR.drawable.ic_mic_fill, R.string.recording_resume, isEnabled, 88.dp, recorder::resume, true)
+        } else {
+            ControlButton(UiR.drawable.ic_pause, R.string.recording_pause, isEnabled, 88.dp, recorder::pause, true)
+        }
+        ControlButton(UiR.drawable.ic_stop, R.string.recording_stop, isEnabled, 64.dp, recorder::stop)
+    }
+}
+
+@Composable
+private fun ControlButton(
+    @DrawableRes icon: Int,
+    label: Int,
+    isEnabled: Boolean,
+    size: Dp,
+    onClick: () -> Unit,
+    isPrimary: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.width(96.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 큰 단추와 작은 단추의 가운데 높이를 맞춘다.
+        Box(Modifier.height(88.dp), contentAlignment = Alignment.Center) {
+            FilledIconButton(
+                onClick,
+                Modifier.size(size),
+                enabled = isEnabled,
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = if (isPrimary) colors.tertiary else colors.surfaceContainerHighest,
+                    contentColor = if (isPrimary) colors.onTertiary else colors.onSurface,
+                ),
+            ) { Icon(painterResource(icon), stringResource(label), Modifier.size(size * 0.42f)) }
+        }
+        Text(
+            stringResource(label),
+            Modifier.clearAndSetSemantics {},
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+    }
+}

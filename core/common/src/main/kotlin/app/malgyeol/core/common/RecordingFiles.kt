@@ -1,0 +1,40 @@
+package app.malgyeol.core.common
+
+import java.io.File
+
+/**
+ * 녹음 파일의 자리. 녹음 하나가 폴더 하나다.
+ *
+ * 폴더 이름이 곧 녹음 id 라서, DB 를 잃어도 폴더만으로 녹음을 다시 등록할 수 있다.
+ * 그래서 지울 때는 먼저 이름을 바꿔 표시한다. 지우는 도중에 앱이 죽어도 지운 녹음이 되살아나지 않는다.
+ */
+class RecordingFiles(private val root: File) {
+    fun directory(recordingId: String): File = File(root, recordingId)
+
+    fun audio(recordingId: String): File = File(directory(recordingId), AUDIO_NAME)
+
+    fun waveform(recordingId: String): File = File(directory(recordingId), "waveform.bin")
+
+    /** 녹음 파일이 있는 모든 id. 지우기로 한 것은 빠진다. */
+    fun storedIds(): List<String> =
+        directories().filter { !it.name.endsWith(DELETED) && File(it, AUDIO_NAME).isFile }.map(File::getName)
+
+    /** 지우기로 했지만 아직 디스크에 남은 id. */
+    fun deletedIds(): List<String> =
+        directories().filter { it.name.endsWith(DELETED) }.map { it.name.removeSuffix(DELETED) }
+
+    fun markDeleted(recordingId: String) {
+        directory(recordingId).renameTo(File(root, recordingId + DELETED))
+    }
+
+    fun purge(recordingId: String) {
+        File(root, recordingId + DELETED).deleteRecursively()
+    }
+
+    private fun directories(): List<File> = root.listFiles(File::isDirectory).orEmpty().toList()
+
+    private companion object {
+        const val AUDIO_NAME = "audio.wav"
+        const val DELETED = ".deleted"
+    }
+}

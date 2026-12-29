@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 첫 화면이 그려지기 전의 바탕. 색은 core/ui 의 Theme.kt 와 같다. -->
+    <color name="window_background">#F3F3F1</color>
+
+    <style name="Theme.Malgyeol" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/window_background</item>
+    </style>
+</resources>

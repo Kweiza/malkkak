@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transcript_recovered">앱이 갑자기 꺼져 끝내지 못한 녹음을 되살렸어요. 꺼지기 직전까지 들어 있어요.</string>
+    <string name="transcript_unfinished">아직 마무리하지 못한 녹음이에요. 앱을 다시 켜면 한 번 더 되살려 볼게요.</string>
+    <string name="transcript_format">%1$d kHz 무손실</string>
+
+    <string name="transcript_section_text">전사</string>
+    <string name="transcript_engine_missing_title">전사 준비 중</string>
+    <string name="transcript_engine_missing_body">이 버전에는 말을 글로 바꾸는 기능이 아직 들어 있지 않아요. 녹음은 원본 그대로 보관되고, 기능이 들어오면 이 녹음도 전사할 수 있어요.</string>
+    <string name="transcript_model_missing_title">전사 모델이 없어요</string>
+    <string name="transcript_model_missing_body">모델을 기기에 설치하면 이 녹음을 글로 바꿀 수 있어요.</string>
+    <string name="transcript_waiting_title">아직 전사하지 않았어요</string>
+    <string name="transcript_waiting_body">녹음은 원본 그대로 보관되어 있어요.</string>
+
+    <string name="transcript_section_markers">북마크와 메모</string>
+    <string name="transcript_marker_bookmark">북마크</string>
+    <string name="transcript_marker_delete">%1$s 표시 지우기</string>
+    <string name="transcript_section_gaps">비어 있는 곳</string>
+    <string name="transcript_gap_pause">일시정지 %1$s</string>
+    <string name="transcript_gap_silenced">통화나 다른 앱이 마이크를 쓴 시간 %1$s</string>
+    <string name="transcript_gap_device_lost">마이크 연결이 끊긴 시간 %1$s</string>
+    <string name="transcript_gap_overrun">기기가 밀려 놓친 소리 %1$s</string>
+    <string name="transcript_gap_short">1초 미만</string>
+
+    <string name="transcript_play">재생</string>
+    <string name="transcript_pause">일시정지</string>
+    <string name="transcript_back_10">10초 뒤로</string>
+    <string name="transcript_forward_10">10초 앞으로</string>
+    <string name="transcript_position">재생 위치</string>
+    <string name="transcript_position_value">%2$s 가운데 %1$s</string>
+    <string name="transcript_speed">재생 속도 %1$s배</string>
+    <string name="transcript_speed_value">%1$s배</string>
+    <string name="transcript_play_failed">이 녹음을 재생하지 못했어요. 파일이 없거나 손상됐을 수 있어요.</string>
+    <string name="transcript_play_blocked">녹음하는 동안에는 재생할 수 없어요. 재생 소리가 녹음에 섞이기 때문이에요.</string>
+</resources>
