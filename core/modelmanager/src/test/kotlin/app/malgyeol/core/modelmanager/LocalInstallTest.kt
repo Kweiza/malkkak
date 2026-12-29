@@ -1,0 +1,74 @@
+package app.malgyeol.core.modelmanager
+
+import app.malgyeol.core.modelmanager.InstallProblem.Kind
+import app.malgyeol.core.modelmanager.catalog.ModelId
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** 고른 파일로 설치한다. 네트워크를 쓰지 않는다. */
+class LocalInstallTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val bytes = modelBytes()
+    private val app by lazy { TestApp(folder.newFolder("app"), spec(bytes)) }
+
+    @After fun tearDown() = app.close()
+
+    private fun picked(name: String, content: ByteArray): String =
+        File(folder.root, name).apply { writeBytes(content) }.path
+
+    @Test
+    fun `고른 파일을 크기로 알아보고 확인해 설치한다`() = runBlocking<Unit> {
+        val uri = picked("아무 이름.bin", bytes)
+        assertThat(app.manager.installFiles(listOf(uri))).isEmpty()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(app.files.held).isEmpty()
+        assertThat(File(uri).exists()).isTrue()
+    }
+
+    @Test
+    fun `어느 모델의 크기도 아니면 이름을 돌려주고 손대지 않는다`() = runBlocking<Unit> {
+        val unknown = app.manager.installFiles(listOf(picked("사진.jpg", ByteArray(10)), "/없는/파일"))
+        assertThat(unknown).containsExactly("사진.jpg", "파일").inOrder()
+        assertThat(app.await { true }.activity).isNull()
+    }
+
+    @Test
+    fun `크기만 같은 다른 파일은 앞에서 알아채고 멈춘다`() = runBlocking<Unit> {
+        app.manager.installFiles(listOf(picked("other.gguf", modelBytes(seed = 9))))
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.WRONG_FILE))
+        assertThat(app.manager.find(ModelId.ASR_F16)).isNull()
+    }
+
+    @Test
+    fun `일부가 깨진 파일은 맞는 블록을 남기고, 다른 사본으로 나머지를 채운다`() = runBlocking<Unit> {
+        app.manager.installFiles(listOf(picked("a.gguf", bytes.flipped(3).flipped(BLOCK * 8))))
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.FILE_DAMAGED, 2))
+        assertThat(app.await { true }.activity?.doneBytes).isEqualTo(bytes.size - BLOCK * 2L)
+        // 두 번째 사본은 다른 자리가 깨졌다. 모자란 두 블록은 맞으므로 설치된다.
+        app.manager.installFiles(listOf(picked("b.gguf", bytes.flipped(BLOCK * 4))))
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+    }
+
+    @Test
+    fun `앱이 죽었다 떠도 같은 파일에서 이어 간다`() = runBlocking<Unit> {
+        val uri = picked("a.gguf", bytes)
+        app.jobs.scheduled[ModelId.ASR_F16] = InstallRequest.LocalFile(ModelId.ASR_F16, uri)
+        app.await { it.activity is InstallActivity.Waiting }
+        app.jobs.execute(app.jobs.scheduled.getValue(ModelId.ASR_F16))
+        app.awaitInstalled()
+        Unit
+    }
+
+    @Test
+    fun `읽던 파일이 사라지면 까닭을 알린다`() = runBlocking<Unit> {
+        app.await { true }
+        app.jobs.start(InstallRequest.LocalFile(ModelId.ASR_F16, "/없는/파일"))
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.FILE_UNREADABLE))
+    }
+}

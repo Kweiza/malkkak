@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.malgyeol.android.application)
     alias(libs.plugins.malgyeol.compose)
     alias(libs.plugins.malgyeol.hilt)
+    alias(libs.plugins.malgyeol.release.signing)
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -31,20 +32,6 @@ android {
         }
     }
 
-    signingConfigs {
-        // 서명 열쇠는 저장소 밖(~/.gradle/gradle.properties)에 둔다. 없으면 디버그 열쇠로 서명해
-        // 직접 설치만 할 수 있는 APK 가 된다.
-        val keystore = providers.gradleProperty("MALGYEOL_KEYSTORE_PATH").orNull
-        if (keystore != null) {
-            create("release") {
-                storeFile = file(keystore)
-                storePassword = providers.gradleProperty("MALGYEOL_KEYSTORE_PASSWORD").get()
-                keyAlias = providers.gradleProperty("MALGYEOL_KEY_ALIAS").get()
-                keyPassword = providers.gradleProperty("MALGYEOL_KEY_PASSWORD").get()
-            }
-        }
-    }
-
     buildTypes {
         debug {
             // 시험용 앱을 따로 둔다. 시험이 앱을 지우거나 되돌려도 실제 녹음은 다치지 않는다.
@@ -55,7 +42,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -71,6 +57,7 @@ dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:common"))
     implementation(project(":core:inference"))
+    implementation(project(":core:modelmanager"))
     implementation(project(":core:ui"))
     implementation(project(":feature:home"))
     implementation(project(":feature:recording"))

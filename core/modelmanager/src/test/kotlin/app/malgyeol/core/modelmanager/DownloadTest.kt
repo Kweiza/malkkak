@@ -1,0 +1,340 @@
+package app.malgyeol.core.modelmanager
+
+import app.malgyeol.core.modelmanager.InstallProblem.Kind
+import app.malgyeol.core.modelmanager.catalog.ModelCatalog
+import app.malgyeol.core.modelmanager.catalog.ModelId
+import app.malgyeol.core.modelmanager.catalog.ModelTask
+import app.malgyeol.core.modelmanager.install.ModelSpace
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.SocketEffect
+import org.junit.After
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** 로컬 시험 서버에서 받는다. 끊김, 뒤집힌 비트, 모자란 공간, 다른 크기를 실제 HTTP 로 겪는다. */
+class DownloadTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val bytes = modelBytes()
+    private val id = ModelId.ASR_F16
+    private val server = ModelServer(bytes)
+    private val app by lazy { TestApp(folder.root, spec(bytes), origin = server.origin) }
+
+    @After
+    fun tearDown() {
+        app.close()
+        server.close()
+    }
+
+    private fun download() = app.manager.download(id, wifiOnly = true)
+
+    /** 반쯤 보내고 끊은 뒤로는 아예 답하지 않는다. */
+    private fun loseConnectionHalfway() {
+        server.fault = { index, _ ->
+            if (index == 0) onResponseBody(SocketEffect.CloseSocket()) else onResponseStart(SocketEffect.CloseSocket())
+        }
+    }
+
+    @Test
+    fun `받아서 확인한 모델만 경로를 내준다`() = runBlocking<Unit> {
+        assertThat(app.manager.find(id)).isNull()
+        download()
+        val model = app.awaitInstalled()
+        assertThat(model.file.readBytes()).isEqualTo(bytes)
+        assertThat(app.manager.find(id)).isEqualTo(model)
+        assertThat(app.manager.available(ModelTask.TRANSCRIPTION).first()).containsExactly(model)
+        assertThat(app.manager.available(ModelTask.DIARIZATION).first()).isEmpty()
+        assertThat(server.rangeStarts).containsExactly(0L)
+        assertThat(server.userAgents).containsExactly("malgyeol")
+        assertThat(app.find("model.gguf.part")).isNull()
+    }
+
+    @Test
+    fun `응답이 거듭 끊겨도 끊긴 자리부터 이어 받는다`() = runBlocking<Unit> {
+        server.fault = { index, _ -> if (index < 4) onResponseBody(SocketEffect.CloseSocket()) }
+        download()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        val starts = server.rangeStarts.toList()
+        assertThat(starts).hasSize(5)
+        assertThat(starts).isInStrictOrder()
+    }
+
+    @Test
+    fun `서버에 닿지 않으면 기다리는 상태로 두고, 다시 부르면 이어 받는다`() = runBlocking<Unit> {
+        loseConnectionHalfway()
+        download()
+        assertThat(app.awaitResult()).isEqualTo(InstallResult.TryLater)
+        assertThat(app.await { it.activity is InstallActivity.Waiting }.activity?.doneBytes).isAtLeast(BLOCK * 4L)
+
+        server.fault = { _, _ -> }
+        server.rangeStarts.clear()
+        app.jobs.execute(app.jobs.scheduled.getValue(id))
+        app.awaitInstalled()
+        assertThat(server.rangeStarts.first()).isAtLeast(BLOCK * 4L)
+    }
+
+    @Test
+    fun `앱이 죽었다 떠도 확인한 블록은 다시 받지 않는다`() = runBlocking<Unit> {
+        server.fault = { index, _ -> if (index == 0) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) }
+        download()
+        app.await { (it.activity as? InstallActivity.Receiving)?.let { now -> now.doneBytes > BLOCK * 3 } == true }
+        app.restart()
+        // 시스템의 작업 목록에 남아 있으니 기다리는 중으로 되살아난다.
+        val restored = app.await { it.activity is InstallActivity.Waiting }
+        assertThat(checkNotNull(restored.activity).doneBytes).isAtLeast(BLOCK * 3L)
+        server.rangeStarts.clear()
+        app.jobs.execute(app.jobs.scheduled.getValue(id))
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts.single()).isAtLeast(BLOCK * 3L)
+    }
+
+    @Test
+    fun `멈추면 받은 것이 남고, 이어받으면 끝난다`() = runBlocking<Unit> {
+        server.fault = { index, _ -> if (index == 0) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) }
+        download()
+        app.await { (it.activity as? InstallActivity.Receiving)?.let { now -> now.doneBytes > BLOCK * 3 } == true }
+        app.manager.pause(id)
+        val stopped = app.await { it.activity is InstallActivity.Stopped }.activity as InstallActivity.Stopped
+        assertThat(stopped.problem).isNull()
+        assertThat(stopped.doneBytes).isGreaterThan(0)
+        assertThat(app.manager.find(id)).isNull()
+        download()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts.last()).isGreaterThan(0)
+    }
+
+    @Test
+    fun `비트가 뒤집힌 블록만 다시 받는다`() = runBlocking<Unit> {
+        val bad = bytes.flipped(BLOCK * 5 + 77)
+        server.contentFor = { index -> if (index == 0) bad else bytes }
+        download()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts).containsExactly(0L, BLOCK * 5L).inOrder()
+    }
+
+    @Test
+    fun `서버의 내용이 늘 다르면 그 블록에서 멈추고 앞의 것은 남긴다`() = runBlocking<Unit> {
+        server.content = bytes.flipped(BLOCK * 5 + 77)
+        download()
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.SERVER_MISMATCH))
+        assertThat(app.await { true }.activity?.doneBytes).isEqualTo(BLOCK * 5L)
+        assertThat(app.manager.find(id)).isNull()
+        assertThat(server.rangeStarts).hasSize(3)
+    }
+
+    @Test
+    fun `크기가 다른 파일은 받지 않는다`() = runBlocking<Unit> {
+        for (other in listOf(bytes.copyOf(bytes.size - 1), bytes + 0)) {
+            server.content = other
+            download()
+            assertThat(app.awaitResult()).isEqualTo(InstallResult.Failed(InstallProblem(Kind.SERVER_MISMATCH)))
+            assertThat(app.await { true }.activity?.doneBytes).isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun `없는 파일이면 까닭과 함께 멈추고, 다시 떠도 까닭이 남는다`() = runBlocking<Unit> {
+        server.fault = { _, _ -> code(404) }
+        download()
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.SERVER_REFUSED, 404))
+        assertThat(server.rangeStarts).hasSize(1)
+        app.restart()
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.SERVER_REFUSED, 404))
+    }
+
+    @Test
+    fun `잠깐 바쁜 서버는 다시 부른다`() = runBlocking<Unit> {
+        server.fault = { index, _ -> if (index < 2) code(if (index == 0) 503 else 429) }
+        download()
+        app.awaitInstalled()
+        assertThat(server.rangeStarts).hasSize(3)
+    }
+
+    @Test
+    fun `저장공간이 모자라면 청하기 전에 얼마가 모자란지 알린다`() = runBlocking<Unit> {
+        app.space.free = ModelSpace.ROOM_FOR_RECORDING + bytes.size - 100
+        download()
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.NO_SPACE, 100))
+        assertThat(server.rangeStarts).isEmpty()
+        app.space.free += 100
+        download()
+        app.awaitInstalled()
+    }
+
+    /** 꽉 찬 저장소처럼 새 파일을 만들 수 없게 한다. */
+    private fun <T> withoutWriting(directory: File, action: () -> T): T {
+        check(directory.setWritable(false))
+        return try {
+            action()
+        } finally {
+            directory.setWritable(true)
+        }
+    }
+
+    @Test
+    fun `작은 기록조차 쓸 자리가 없어도 튕기지 않고 얼마가 모자란지 알린다`() = runBlocking<Unit> {
+        app.space.free = 0
+        withoutWriting(folder.root) {
+            download()
+            runBlocking { assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.NO_SPACE, ModelSpace.ROOM_FOR_RECORDING + bytes.size)) }
+        }
+        assertThat(server.rangeStarts).isEmpty()
+        app.space.free = Long.MAX_VALUE / 2
+        download()
+        app.awaitInstalled()
+    }
+
+    @Test
+    fun `저장소에 쓰지 못하면 튕기지 않고 알린다`() = runBlocking<Unit> {
+        withoutWriting(folder.root) {
+            download()
+            runBlocking { assertThat(app.awaitProblem().kind).isEqualTo(Kind.STORAGE_FAILED) }
+        }
+        download()
+        app.awaitInstalled()
+    }
+
+    @Test
+    fun `멈춘 까닭을 적지 못해도 화면에는 알린다`() = runBlocking<Unit> {
+        server.fault = { _, _ ->
+            app.find("model.gguf.part")!!.parentFile!!.setWritable(false)
+            code(404)
+        }
+        download()
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.SERVER_REFUSED, 404))
+        app.find("model.gguf.part")!!.parentFile!!.setWritable(true)
+    }
+
+    @Test
+    fun `확인하다 읽지 못하면 튕기지 않고 모델을 거둔다`() = runBlocking<Unit> {
+        download()
+        val model = app.awaitInstalled()
+        model.file.setReadable(false)
+        app.manager.verify(id)
+        assertThat(app.awaitProblem().kind).isEqualTo(Kind.STORAGE_FAILED)
+        assertThat(app.manager.find(id)).isNull()
+        app.find("model.gguf.part")!!.setReadable(true)
+        server.rangeStarts.clear()
+        download()
+        app.awaitInstalled()
+        assertThat(server.rangeStarts).isEmpty()
+    }
+
+    @Test
+    fun `적은 뒤 디스크에서 사라진 블록은 마지막 확인에서 찾아 그것만 다시 받는다`() = runBlocking<Unit> {
+        loseConnectionHalfway()
+        download()
+        assertThat(app.awaitResult()).isEqualTo(InstallResult.TryLater)
+        // 전원이 끊겨 기록은 남고 내용은 사라진 경우.
+        RandomAccessFile(app.find("model.gguf.part"), "rw").use { it.seek(BLOCK * 2L); it.write(ByteArray(BLOCK)) }
+        server.fault = { _, _ -> }
+        server.rangeStarts.clear()
+        app.jobs.execute(app.jobs.scheduled.getValue(id))
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts).hasSize(2)
+        assertThat(server.rangeStarts.last()).isEqualTo(BLOCK * 2L)
+    }
+
+    @Test
+    fun `받은 블록의 기록을 잃어도 받은 것을 버리지 않는다`() = runBlocking<Unit> {
+        loseConnectionHalfway()
+        download()
+        assertThat(app.awaitResult()).isEqualTo(InstallResult.TryLater)
+        app.find("model.gguf.blocks")!!.delete()
+        server.fault = { _, _ -> }
+        server.rangeStarts.clear()
+        app.jobs.execute(app.jobs.scheduled.getValue(id))
+        app.awaitInstalled()
+        assertThat(server.rangeStarts.single()).isAtLeast(BLOCK * 4L)
+    }
+
+    @Test
+    fun `설치한 뒤 깨진 블록은 확인에서 찾아 거두고 그것만 다시 받는다`() = runBlocking<Unit> {
+        download()
+        val model = app.awaitInstalled()
+        val modified = model.file.lastModified()
+        model.file.setWritable(true)
+        RandomAccessFile(model.file, "rw").use { it.seek(BLOCK * 7L + 5); it.write(bytes[BLOCK * 7 + 5].toInt() xor 1) }
+        model.file.setLastModified(modified)
+        // 크기와 시각이 같으면 겉으로는 알 수 없다. 모두 다시 읽어야 드러난다.
+        assertThat(app.manager.find(id)).isNotNull()
+
+        app.manager.verify(id)
+        assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.DAMAGED, 1))
+        assertThat(app.manager.find(id)).isNull()
+        assertThat(app.manager.available(ModelTask.TRANSCRIPTION).first()).isEmpty()
+
+        server.rangeStarts.clear()
+        download()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts).containsExactly(BLOCK * 7L)
+    }
+
+    @Test
+    fun `설치한 뒤 바뀐 파일은 내주지 않고, 맞는 블록은 살린다`() = runBlocking<Unit> {
+        download()
+        val model = app.awaitInstalled()
+        model.file.setWritable(true)
+        model.file.writeBytes(bytes.copyOf(BLOCK * 6))
+        assertThat(app.manager.find(id)).isNull()
+        app.restart()
+        app.await { it.installed == null && it.activity is InstallActivity.Stopped }
+        server.rangeStarts.clear()
+        download()
+        assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        assertThat(server.rangeStarts).containsExactly(BLOCK * 6L)
+    }
+
+    @Test
+    fun `새 판을 받는 동안 옛 판을 쓰고, 다 되면 바꾼다`() = runBlocking<Unit> {
+        download()
+        val old = app.awaitInstalled()
+        val newBytes = modelBytes(seed = 2)
+        app.catalog = ModelCatalog(listOf(spec(newBytes, revision = "r2")))
+        app.restart()
+        assertThat(app.await { it.hasUpdate }.installed).isEqualTo(old)
+
+        server.content = newBytes
+        server.fault = { index, _ -> if (index == 1) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) }
+        download()
+        app.await { it.activity is InstallActivity.Receiving }
+        assertThat(app.manager.find(id)).isEqualTo(old)
+        assertThat(old.file.readBytes()).isEqualTo(bytes)
+
+        val new = app.awaitInstalled()
+        assertThat(new.revision).isEqualTo("r2")
+        assertThat(new.file.readBytes()).isEqualTo(newBytes)
+        assertThat(old.file.exists()).isFalse()
+    }
+
+    @Test
+    fun `지우면 아무것도 남지 않는다`() = runBlocking<Unit> {
+        download()
+        app.awaitInstalled()
+        app.manager.remove(id)
+        app.await { it.installed == null && it.activity == null }
+        assertThat(app.root.walk().filter { it.isFile }.toList()).isEmpty()
+        assertThat(app.manager.find(id)).isNull()
+    }
+
+    @Test
+    fun `받다 만 것을 지우면 옛 판은 남는다`() = runBlocking<Unit> {
+        download()
+        val old = app.awaitInstalled()
+        app.catalog = ModelCatalog(listOf(spec(modelBytes(seed = 2), revision = "r2")))
+        app.restart()
+        server.content = bytes // 새 판과 다른 내용이라 도중에 멈춘다
+        download()
+        app.awaitProblem()
+        app.manager.discardPartial(id)
+        app.await { it.activity == null }
+        assertThat(app.manager.find(id)).isEqualTo(old)
+        assertThat(app.find("model.gguf.part")).isNull()
+    }
+}

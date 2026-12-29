@@ -2,6 +2,7 @@ package app.malgyeol.e2e
 
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -62,12 +63,42 @@ class MalgyeolRobot {
     /**
      * 시험용 앱의 녹음과 DB 를 비운다. 실제로 쓰는 app.malgyeol 에서는 아무것도 하지 않는다.
      *
+     * 첫 실행 안내는 이미 본 것으로 둔다. 언제 뜰지 모르는 창이 누르려는 단추를 가리지 않게 한다.
+     *
      * `pm clear` 는 쓰지 않는다. 시스템이 1초쯤 뒤에 최근 작업을 지우면서 그 사이 새로 연 앱까지 끈다.
      */
     fun clearTestData() {
         if (!packageName.endsWith(".debug")) return
         forceStop()
         shell("run-as $packageName rm -rf files databases")
+        writeAppFile("files/datastore/models.preferences_pb", GUIDE_SEEN)
+    }
+
+    /** 시험용 앱의 자료에 파일을 쓴다. 셸을 거치지 않아 내용이 그대로 들어간다. */
+    fun writeAppFile(path: String, text: String) {
+        shell("run-as $packageName mkdir -p ${path.substringBeforeLast('/')}")
+        val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("run-as $packageName tee $path")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(text.toByteArray()) }
+        ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
+    }
+
+    fun appFiles(path: String): String = shell("run-as $packageName find $path")
+
+    /** 메모리가 모자라 시스템이 끈 것처럼 프로세스만 죽인다. 「강제 종료」와 달리 맡겨 둔 작업은 남는다. */
+    fun killProcess() {
+        device.pressHome()
+        shell("run-as $packageName kill -9 ${shell("pidof $packageName")}")
+    }
+
+    fun isInForeground(): Boolean = device.currentPackageName == packageName
+
+    fun fillStorage(leaveBytes: Long) {
+        val free = shell("df -k /data/local/tmp").lines().last().split(Regex("\\s+"))[3].toLong() * 1024
+        shell("fallocate -l ${free - leaveBytes} $FILLER")
+    }
+
+    fun freeStorage() {
+        shell("rm -f $FILLER")
     }
 
     fun grantPermissions() {
@@ -121,6 +152,39 @@ class MalgyeolRobot {
 
     fun tapDescription(description: String) = tap(By.desc(description))
 
+    fun textStartingWith(text: String): BySelector = By.textStartsWith(text)
+
+    fun textStartingWith(pattern: Pattern): BySelector = By.text(pattern)
+
+    val installedText: BySelector = By.textContains("· 설치됨 ·")
+
+    /** 같은 글의 단추가 여럿일 때 [title] 바로 아래 것을 누른다. */
+    fun tapInRow(title: String, button: String) {
+        scrollToText(title)
+        val top = on(By.text(title)) { it.visibleBounds.bottom }
+        see(By.text(button))
+        val target = device.findObjects(By.text(button)).filter { it.visibleBounds.top >= top }.minByOrNull { it.visibleBounds.top }
+        checkNotNull(target) { "「$title」 아래에 「$button」 이 없다" }.click()
+    }
+
+    /** 대화상자의 단추. 뒤 화면에 같은 글이 있어도 맨 아래 것이 대화상자의 것이다. */
+    fun tapDialogButton(text: String) {
+        see(By.text(text))
+        device.findObjects(By.text(text)).last().click()
+    }
+
+    /** 화면 가운데쯤에 보일 때까지 올린다. 단추가 아래에서 잘리지 않게 한다. */
+    fun scrollToText(text: String) {
+        repeat(8) {
+            instrumentation.uiAutomation.clearCache()
+            val found = device.findObject(By.text(text))
+            if (found != null && found.visibleBounds.bottom < device.displayHeight * 3 / 4) return
+            device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 30)
+            Thread.sleep(400)
+        }
+        see(By.text(text))
+    }
+
     fun typeText(text: String) {
         on(By.clazz("android.widget.EditText")) { it.text = text }
         see(By.clazz("android.widget.EditText").text(text))
@@ -169,6 +233,10 @@ class MalgyeolRobot {
     }
 
     private companion object {
+        /** `ModelSettings` 의 guide_seen = true 를 DataStore 가 저장하는 꼴(protobuf) 그대로 적은 것. */
+        const val GUIDE_SEEN = "\n\u0010\n\nguide_seen\u0012\u0002\b\u0001"
+
+        const val FILLER = "/data/local/tmp/malgyeol_filler"
         const val TIMEOUT_MILLIS = 40_000L
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L
         const val SETTLE_CHECKS = 20

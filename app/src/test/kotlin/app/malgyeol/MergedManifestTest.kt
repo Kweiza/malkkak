@@ -21,7 +21,7 @@ class MergedManifestTest {
         val expected = buildSet {
             addAll(COMMON_PERMISSIONS)
             add("${BuildConfig.APPLICATION_ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-            if (BuildConfig.CAN_USE_NETWORK) add("android.permission.INTERNET")
+            if (BuildConfig.CAN_USE_NETWORK) addAll(DOWNLOAD_PERMISSIONS)
         }
         val actual = manifest.elements("uses-permission").map { it.android("name") }
         assertThat(actual).containsExactlyElementsIn(expected)
@@ -58,8 +58,8 @@ class MergedManifestTest {
         val services = manifest.elements("service").associateBy { it.android("name") }
         val recording = services.getValue("app.malgyeol.feature.recording.RecordingService")
         assertThat(recording.android("foregroundServiceType")).isEqualTo("microphone")
-        assertThat(services.values.filter { it.android("name").startsWith("app.malgyeol") }.map { it.android("exported") })
-            .containsExactly("false", "false")
+        assertThat(services.values.filter { it.android("name").startsWith("app.malgyeol") }.map { it.android("exported") }.toSet())
+            .containsExactly("false")
     }
 
     private fun Document.elements(tag: String): List<Element> =
@@ -79,6 +79,14 @@ class MergedManifestTest {
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.POST_PROMOTED_NOTIFICATIONS",
             "android.permission.WAKE_LOCK",
+        )
+
+        /** 모델을 받는 데 드는 것. offline 판에는 하나도 없어야 한다. */
+        val DOWNLOAD_PERMISSIONS = listOf(
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.RUN_USER_INITIATED_JOBS",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
         )
 
         /** Android 빌드가 단위 시험에 넘겨 주는 값. 합쳐진 manifest 의 자리가 들어 있다. */

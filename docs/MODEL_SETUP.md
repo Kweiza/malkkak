@@ -1,0 +1,120 @@
+# 모델 설치와 관리
+
+앱에는 가중치를 넣지 않는다. 처음 한 번 설치하면 그 뒤로는 인터넷 없이 쓴다.
+어느 파일을 쓰는지는 앱에 고정되어 있고, SHA-256 이 다르면 어디서 온 파일이든 설치되지 않는다.
+
+## 파일
+
+| 앱 안의 이름 | 받는 파일 | 저장소와 revision | 크기(바이트) | 라이선스 |
+|---|---|---|---|---|
+| 전사 F16 | `cohere-transcribe-2.0-F16.gguf` | `handy-computer/cohere-transcribe-2.0-gguf` `c5ee570b152bafdede71a08da15a10526d889209` | 4,343,263,616 | Apache-2.0 |
+| 전사 Q8_0 | `cohere-transcribe-2.0-Q8_0.gguf` | 위와 같음 | 2,352,361,856 | Apache-2.0 |
+| 화자 분리 BF16 | `Nemotron-3-Diarization.nemo` | `nvidia/Nemotron-3-Diarization` `52a432672732425e4c19765b9fec9b5810e6f4ba` | 198,676,480 | OpenMDW-1.1 |
+
+세 저장소 모두 공개라 로그인도 토큰도 약관 동의 단추도 없다(2026-12-29 에 Hugging Face API 의 `gated: false` 로 확인).
+
+설치된 파일의 SHA-256:
+
+| 파일 | SHA-256 |
+|---|---|
+| `cohere-transcribe-2.0-F16.gguf` | `f5a2c13d6c99ec4f86a9107c997b776bb025c934f4b517985b409b26e8bee3f2` |
+| `cohere-transcribe-2.0-Q8_0.gguf` | `5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca` |
+| `nemotron3-diar-bf16.gguf` (기기에서 만듦, 198,540,544 바이트) | `724dfd7f502e04a36b1db55bf84c88b2e5f61bf17a035e646e09b131b967e421` |
+
+전사는 둘 중 하나만 있으면 된다. 기본 모델은 아직 정하지 않았다. S24 Ultra 실측이 끝나면
+`core/modelmanager/.../catalog/ModelCatalog.kt` 의 `DEFAULT_TRANSCRIPTION_MODEL` 한 줄로 정한다.
+
+### 화자 분리 모델은 왜 기기에서 만드나
+
+우리 엔진이 읽는 GGUF 는 공개된 곳이 없다. NVIDIA 저장소의 `Nemotron-3-Diarization.q8_0.gguf` 는 이름만 비슷할 뿐 구조가 달라 읽지 못한다.
+우리가 만든 파일을 따로 올리는 대신, 앱이 공식 `.nemo` 를 받으면서 바로 GGUF 로 옮겨 적는다.
+
+- 공식 가중치는 BF16 이고 `.nemo` 안에 압축 없이 들어 있다. 그래서 계산이 없다. 어느 바이트를 어디로 옮기는지 적은 조립법 359단계가 전부다(텐서 하나만 행과 열을 바꾼다).
+- 결과는 `scripts/diar/convert_gguf.py` 가 만든, 정확도를 잰 그 GGUF 와 **바이트까지 같다**. 기기에서도 블록마다 그 해시로 확인한다.
+- 중간 파일이 없어 저장공간을 두 배로 쓰지 않는다.
+- 파일로 설치할 때는 공식 `.nemo` 와 변환해 둔 `nemotron3-diar-bf16.gguf` 를 모두 받는다.
+
+## 앱에서 받기 (online 판)
+
+설정 > 모델 관리 > 내려받기.
+
+- 앱을 닫거나, 시스템이 앱을 끄거나, 휴대폰을 다시 켜도 이어진다. 시스템의 사용자 시작 데이터 전송(UIDT)에 맡긴다. 설정에서 「강제 종료」하면 멈추고, 다시 열어 이어받기를 누르면 된다.
+- 기본은 Wi-Fi 에서만 받는다. 요금제가 걸린 Wi-Fi(핫스팟)도 기다린다. 화면에서 끌 수 있다.
+- 받기 전에 저장공간을 확인하고 파일 자리를 먼저 잡는다. 녹음할 자리로 512 MiB 는 남긴다.
+- 8 MiB 블록마다 해시를 확인한다. 틀린 블록만 다시 받는다. 다 모이면 디스크에서 다시 읽어 전체 SHA-256 을 확인한 뒤에야 엔진에 경로를 내준다.
+- 저장소(Hugging Face)에 보내는 것은 파일 주소와 받을 자리뿐이다. 기기 이름이 든 기본 User-Agent 대신 `malgyeol` 을 보낸다.
+
+## 파일로 설치 (두 판 모두)
+
+`offline` 판에는 인터넷 권한이 없다. 컴퓨터에서 받아 옮긴다.
+
+```sh
+# 컴퓨터에서 받고 SHA-256 을 확인한다
+python3 scripts/asr/fetch_assets.py gguf-q8        # 또는 gguf-f16
+scripts/diar/fetch_assets.sh model
+
+# 휴대폰의 Download 폴더로 옮긴다 (USB 로 끌어다 놓아도 된다)
+M=~/Developments/malgyeol/models
+adb push $M/cohere-transcribe-2.0/gguf/cohere-transcribe-2.0-Q8_0.gguf /sdcard/Download/
+adb push $M/nemotron-3-diarization/Nemotron-3-Diarization.nemo /sdcard/Download/
+```
+
+그다음 앱에서 설정 > 모델 관리 > 파일로 설치. 여러 개를 한꺼번에 골라도 되고, 어느 모델인지는 크기로 알아본다.
+앱이 자기 저장소로 복사하므로 설치하는 동안에는 파일 크기의 두 배가 필요하다. 끝나면 Download 의 원본은 지워도 된다. 앱은 원본을 지우지 않는다.
+일부가 깨진 파일이면 온전한 블록은 남긴다. 다시 받은 파일을 고르면 나머지만 채운다.
+
+online 으로 받은 뒤 offline 판을 덮어 깔아도 모델은 그대로 남는다. 두 판은 applicationId 와 서명이 같다.
+받는 도중에 덮어 깔면 내려받기는 멈추고 받은 블록은 남는다. 파일을 고르면 나머지만 채운다.
+
+## 확인, 복구, 업데이트, 삭제
+
+| 하는 일 | 어떻게 되나 |
+|---|---|
+| 파일 확인 | 전체를 다시 읽는다. 깨진 블록이 있으면 모델을 거두고, 「깨진 부분 다시 받기」가 그 블록만 받는다 |
+| 업데이트 | 앱이 고정한 revision 이 바뀌면 단추가 나온다. 새 판을 다 받아 확인할 때까지 옛 판을 쓰고, 그 뒤 옛 판을 지운다 |
+| 받던 파일 지우기, 모델 삭제 | 한 번 더 묻고 지운다. 스스로 지우는 일은 업데이트 뒤의 옛 판뿐이고, 화면이 미리 알린다 |
+
+## 놓이는 자리
+
+`files/models/<모델>/<파일 SHA-256 앞 12글자>/`. 다른 앱은 읽을 수 없고 백업에서도 빠진다.
+
+| 파일 | 뜻 |
+|---|---|
+| `<이름>.gguf` + `receipt.json` | 확인이 끝난 모델과 그 증서(revision, SHA-256, 크기, 시각) |
+| `<이름>.gguf.part` + `.blocks` | 받는 중인 파일과, 맞은 블록의 기록 |
+| `problem` | 멈춘 까닭 |
+
+증서가 있어도 파일의 크기나 고친 시각이 그때와 다르면 경로를 내주지 않는다.
+
+## 고정한 판을 바꿀 때
+
+1. `scripts/asr/assets.lock.json` 이나 `scripts/diar/assets.lock.json` 의 revision 과 SHA-256 을 바꾸고 받는다.
+2. 화자 분리는 `scripts/diar/convert_gguf.py` 로 GGUF 를 만들고 정확도를 다시 잰다.
+3. 목록과 조립법을 새로 만든다. 결과가 2 의 GGUF 와 바이트까지 같지 않으면 아무것도 쓰지 않는다.
+
+```sh
+~/Developments/malgyeol/third_party/venv-diar/bin/python scripts/models/make_catalog.py
+./gradlew :core:modelmanager:testDebugUnitTest     # 목록이 lock 파일과 같은지도 본다
+```
+
+## 시험
+
+```sh
+./gradlew :core:modelmanager:testDebugUnitTest :feature:settings:testDebugUnitTest
+
+# 임시 에뮬레이터에서 진짜 화자 분리 모델로: 앱이 죽음, 끊김, 뒤집힌 비트, 다른 크기, 모자란 공간, 멈춤, 삭제
+scripts/android/verify_emulator.sh 37.0 --models
+```
+
+`scripts/models/test_server.py` 가 이 컴퓨터의 모델 파일을 저장소처럼 내주면서 고장을 낸다. debug 앱만 그 서버를 쓸 수 있고, 릴리스 앱에는 주소를 바꾸는 코드가 없다.
+
+## 라이선스 고지
+
+앱의 모델 관리 화면 아래에 출처, 고친 점, 라이선스 전문을 담았다. 전문은 앱 안에 있어 offline 판에서도 보인다.
+
+| 모델 | 만든 곳 | 라이선스 | 고친 점 |
+|---|---|---|---|
+| Cohere Transcribe 2.0 | Cohere. GGUF 변환은 handy-computer | Apache-2.0 | 우리가 고친 것 없음 |
+| Nemotron 3 Diarization | NVIDIA | OpenMDW-1.1 | 파일 형식만 GGUF 로. 값은 그대로. 학습용 머리 두 개는 옮기지 않음 |
+
+전문의 출처: `https://www.apache.org/licenses/LICENSE-2.0.txt`, `https://github.com/OpenMDW/OpenMDW` `1.1/LICENSE.OpenMDW-1.1` (`b26b32b34ad2edcc29a7707abb68dcfb25a538c1`).

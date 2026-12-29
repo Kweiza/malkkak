@@ -20,6 +20,8 @@ import app.malgyeol.feature.recording.RecordingRequests
 import app.malgyeol.feature.recording.RecordingRoute
 import app.malgyeol.feature.recording.RecoveryNoticeHost
 import app.malgyeol.feature.settings.SettingsRoute
+import app.malgyeol.feature.settings.models.ModelGuideHost
+import app.malgyeol.feature.settings.models.ModelsRoute
 import app.malgyeol.feature.transcript.TranscriptRoute
 import kotlinx.serialization.Serializable
 
@@ -27,12 +29,14 @@ import kotlinx.serialization.Serializable
 @Serializable private data object Record
 @Serializable private data class Transcript(val recordingId: String)
 @Serializable private data object Settings
+@Serializable private data object Models
 
 private const val TRANSITION_MILLIS = 260
 
 @Composable
 fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostController = rememberNavController()) {
     val close: () -> Unit = { navigation.popBackStack(Home, inclusive = false) }
+    val openModels: () -> Unit = { navigation.navigate(Models) { launchSingleTop = true } }
     NavHost(
         navController = navigation,
         startDestination = Home,
@@ -54,7 +58,8 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
         }
         composable<Record> { RecordingRoute(onClose = close) }
         composable<Transcript> { TranscriptRoute(it.toRoute<Transcript>().recordingId, onClose = close) }
-        composable<Settings> { SettingsRoute(onClose = close) }
+        composable<Settings> { SettingsRoute(onClose = close, onOpenModels = openModels) }
+        composable<Models> { ModelsRoute(onClose = { navigation.popBackStack() }) }
     }
 
     RecordingOutcomeHost(
@@ -64,5 +69,6 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
             if (savedId == null) close() else navigation.navigate(Transcript(savedId)) { popUpTo(Home) }
         },
     )
+    ModelGuideHost(onOpenModels = openModels)
     RecoveryNoticeHost()
 }

@@ -1,12 +1,13 @@
 package app.malgyeol.feature.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -14,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -22,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.settings.CaptureSettings
 import app.malgyeol.core.audio.settings.VoiceProcessing
 import app.malgyeol.core.ui.BackButton
+import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.SectionTitle
@@ -53,7 +56,7 @@ class SettingsViewModel @Inject constructor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsRoute(onClose: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsRoute(onClose: () -> Unit, onOpenModels: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val processing by viewModel.processing.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
@@ -86,12 +89,14 @@ fun SettingsRoute(onClose: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                     processing.echoCancellation,
                 ) { viewModel.update(processing.copy(echoCancellation = it)) }
             }
-            Text(
-                stringResource(R.string.settings_processing_note),
-                Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Note(stringResource(R.string.settings_processing_note))
+            SectionTitle(stringResource(R.string.settings_section_models))
+            Panel {
+                TitleAndDescription(
+                    stringResource(R.string.settings_models_title), stringResource(R.string.settings_models_body),
+                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenModels).padding(20.dp),
+                )
+            }
             SectionTitle(stringResource(R.string.settings_section_privacy))
             Panel {
                 val isOnline = viewModel.edition.canUseNetwork

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 임시 에뮬레이터를 만들어 녹음, 강제 종료, 복구, 재생까지 확인하고 끈다. 내 AVD 목록에는 아무것도 남지 않는다.
+# 임시 에뮬레이터를 만들어 녹음, 강제 종료, 복구, 재생까지(--models 를 주면 모델 설치를) 확인하고 끈다. 내 AVD 목록에는 아무것도 남지 않는다.
 #
 #   scripts/android/verify_emulator.sh [37.0|34] [verify_device.sh 에 넘길 옵션...]
 #
@@ -11,6 +11,7 @@ readonly SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 readonly ADB="$SDK/platform-tools/adb"
 readonly API="${1:-37.0}"
 [ $# -gt 0 ] && shift
+[ $# -gt 0 ] || set -- --record
 readonly IMAGE="system-images/android-$API/google_apis/arm64-v8a"
 readonly BOOT_TIMEOUT_SECONDS=180
 
@@ -78,4 +79,4 @@ done
 # 컴퓨터가 바쁘면 갓 켠 System UI 가 「응답 없음」 창을 띄워 앱을 가린다. 이 임시 기기에서만 그 창을 끈다.
 "$ADB" -s "$SERIAL" shell settings put global hide_error_dialogs 1
 
-"$HERE/verify_device.sh" -s "$SERIAL" --record "$@"
+"$HERE/verify_device.sh" -s "$SERIAL" "$@"

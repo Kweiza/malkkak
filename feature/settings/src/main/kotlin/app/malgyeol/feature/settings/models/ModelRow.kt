@@ -1,0 +1,81 @@
+package app.malgyeol.feature.settings.models
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.malgyeol.core.modelmanager.InstallActivity
+import app.malgyeol.core.modelmanager.ModelStatus
+import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.tabular
+import app.malgyeol.feature.settings.R
+
+/** 모델 하나: 이름과 상태, 진행률, 멈춘 까닭, 할 수 있는 일. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ModelRow(status: ModelStatus, actions: List<ModelAction>, onAction: (ModelAction) -> Unit) {
+    val resources = LocalResources.current
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TitleAndDescription(stringResource(status.spec.id.title), status.summary())
+        status.activity?.let { activity ->
+            Text(
+                resources.activityText(activity),
+                style = MaterialTheme.typography.bodyMedium.tabular,
+                color = colors.onSurfaceVariant,
+            )
+            LinearProgressIndicator(
+                progress = { activity.doneBytes.toFloat() / activity.totalBytes },
+                modifier = Modifier.fillMaxWidth(),
+                trackColor = colors.surfaceVariant,
+            )
+            (activity as? InstallActivity.Stopped)?.problem?.let {
+                Text(
+                    resources.problemText(it),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 아직 쓸 수 없는 모델은 첫 단추가 다음에 할 일이다. 설치된 모델에는 권할 일이 없다.
+            val hasMain = status.installed == null || status.hasUpdate
+            actions.forEachIndexed { index, action ->
+                if (index == 0 && hasMain) {
+                    FilledTonalButton({ onAction(action) }) { Text(stringResource(action.label)) }
+                } else {
+                    TextButton({ onAction(action) }) { Text(stringResource(action.label)) }
+                }
+            }
+        }
+    }
+}
+
+/** 「설치됨 · 2.35 GB · 버전 c5ee570」 */
+@Composable
+private fun ModelStatus.summary(): String {
+    val size = LocalResources.current.sizeText(installed?.sizeBytes ?: spec.file.size)
+    val model = installed ?: return if (activity == null) stringResource(R.string.models_absent, size) else size
+    val text = stringResource(R.string.models_installed, size, model.revision.take(REVISION_LENGTH))
+    return if (hasUpdate) "$text\n${stringResource(R.string.models_has_update)}" else text
+}
+
+internal const val REVISION_LENGTH = 7

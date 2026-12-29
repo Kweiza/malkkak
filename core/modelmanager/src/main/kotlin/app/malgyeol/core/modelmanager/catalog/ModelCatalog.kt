@@ -1,0 +1,91 @@
+package app.malgyeol.core.modelmanager.catalog
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** 모델이 하는 일. 한 가지 일에 모델이 여럿일 수 있다. */
+enum class ModelTask { TRANSCRIPTION, DIARIZATION }
+
+/** 이 앱이 아는 모델. 어느 파일인지는 목록(`catalog.json`)이 정한다. */
+@Serializable
+enum class ModelId(val key: String, val task: ModelTask) {
+    @SerialName("asr-f16") ASR_F16("asr-f16", ModelTask.TRANSCRIPTION),
+    @SerialName("asr-q8_0") ASR_Q8("asr-q8_0", ModelTask.TRANSCRIPTION),
+    @SerialName("diar-bf16") DIARIZATION("diar-bf16", ModelTask.DIARIZATION),
+}
+
+/**
+ * 기본으로 쓸 전사 모델. 아직 정하지 않았다.
+ *
+ * F16 과 Q8_0 의 S24 Ultra 실측이 끝나면 여기만 바꾼다. 화면의 안내와 엔진에 내주는 차례가 이 값을 따른다.
+ */
+val DEFAULT_TRANSCRIPTION_MODEL: ModelId? = null
+
+/**
+ * 내용까지 고정한 파일. 블록마다 해시가 있어 틀린 자리만 다시 채울 수 있다.
+ *
+ * @property blocks 블록 해시(16진수 64글자)를 이어 붙인 것
+ */
+@Serializable
+data class PinnedFile(val name: String, val size: Long, val sha256: String, val blockSize: Int, val blocks: String) {
+    val blockCount: Int get() = ((size + blockSize - 1) / blockSize).toInt()
+
+    init {
+        require(size > 0 && blockSize > 0 && blocks.length == blockCount * HASH_LENGTH) { "블록 해시의 수가 크기와 맞지 않는다: $name" }
+    }
+
+    fun blockStart(block: Int): Long = block.toLong() * blockSize
+
+    fun blockLength(block: Int): Int = minOf(blockSize.toLong(), size - blockStart(block)).toInt()
+
+    fun blockHash(block: Int): String = blocks.substring(block * HASH_LENGTH, (block + 1) * HASH_LENGTH)
+
+    private companion object {
+        const val HASH_LENGTH = 64
+    }
+}
+
+/** 공개 배포본이 없는 모델을 공식 파일에서 만들어 내는 법. [name], [size] 는 공식 파일의 것이다. */
+@Serializable
+data class Recipe(val name: String, val size: Long, val sha256: String, val steps: String)
+
+/**
+ * 설치할 수 있는 모델 하나.
+ *
+ * @property file 엔진이 읽는 파일
+ * @property recipe null 이면 [file] 을 그대로 받는다. 있으면 공식 파일을 받으면서 [file] 로 옮겨 적는다
+ */
+@Serializable
+data class ModelSpec(
+    val id: ModelId,
+    val repository: String,
+    val revision: String,
+    val license: String,
+    val precision: String,
+    val file: PinnedFile,
+    val recipe: Recipe? = null,
+) {
+    /** 저장소에서 받는 파일의 이름과 크기. */
+    val downloadName: String get() = recipe?.name ?: file.name
+    val downloadSize: Long get() = recipe?.size ?: file.size
+
+    /** 모델 저장소 주소 뒤에 붙는 경로. 가지 이름이 아니라 revision 이라 내용이 바뀌지 않는다. */
+    val downloadPath: String get() = "$repository/resolve/$revision/$downloadName"
+}
+
+/** 앱에 들어 있는 고정된 목록. `scripts/models/make_catalog.py` 가 만든다. */
+class ModelCatalog(val models: List<ModelSpec>) {
+    fun find(id: ModelId): ModelSpec = models.first { it.id == id }
+
+    /** 크기로 어느 모델의 파일인지 알아낸다. 내용이 맞는지는 설치하면서 블록마다 확인한다. */
+    fun matching(size: Long): ModelSpec? = models.firstOrNull { it.file.size == size || it.recipe?.size == size }
+
+    companion object {
+        fun bundled(): ModelCatalog = ModelCatalog(Json.decodeFromString(readBundled("catalog.json")))
+
+        internal fun readBundled(name: String): String =
+            checkNotNull(ModelCatalog::class.java.getResourceAsStream("/models/$name")) { "앱에 $name 이 없다" }
+                .use { it.readBytes().decodeToString() }
+    }
+}

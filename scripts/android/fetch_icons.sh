@@ -24,6 +24,7 @@ bookmark_add bookmark_add
 check check
 close close
 delete delete
+download download
 edit edit
 edit_note edit_note
 expand_more keyboard_arrow_down

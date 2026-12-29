@@ -63,6 +63,17 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** [Panel] 밖에 두는 설명. */
+@Composable
+fun Note(text: String) {
+    Text(
+        text,
+        Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 /** 제목, 설명, 스위치 한 줄. 줄 전체가 눌린다. */
 @Composable
 fun SwitchRow(title: String, description: String, isOn: Boolean, onChange: (Boolean) -> Unit) {

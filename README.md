@@ -3,6 +3,7 @@
 녹음, 한국어 전사, 화자 분리를 모두 휴대폰 안에서 하는 Android 앱입니다. 소리와 글은 기기를 떠나지 않습니다.
 
 지금 되는 것은 **녹음과 다시 듣기**입니다. 전사와 화자 분리는 엔진이 아직 앱에 붙지 않아, 앱도 「전사 준비 중」이라고 보여 줍니다.
+전사와 화자 분리에 쓸 모델은 앱의 설정 > 모델 관리에서 미리 설치할 수 있습니다. 방법은 [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) 에 있습니다.
 요구사항은 [docs/SPEC.md](docs/SPEC.md), 구조와 설계 까닭은 [ARCHITECTURE.md](ARCHITECTURE.md), 진행 상황은 [PROGRESS.md](PROGRESS.md) 에 있습니다.
 
 ## 준비물
@@ -19,10 +20,10 @@ export ANDROID_HOME=$HOME/Library/Android/sdk
 
 | 판 | 인터넷 권한 | 쓰임 |
 |---|---|---|
-| `offline` | manifest 에 아예 없음 | 평소에 쓰는 판 |
-| `online` | 있음 | 앞으로 모델을 앱에서 내려받을 판. 내려받기는 아직 없습니다 |
+| `offline` | manifest 에 아예 없음 | 평소에 쓰는 판. 모델은 파일로 설치합니다 |
+| `online` | 있음 | 모델을 앱에서 내려받는 판. 인터넷은 그때만 씁니다 |
 
-두 판은 applicationId(`app.malgyeol`)와 서명이 같아 서로 덮어 깔 수 있고, 녹음은 그대로 남습니다.
+두 판은 applicationId(`app.malgyeol`)와 서명이 같아 서로 덮어 깔 수 있고, 녹음과 모델은 그대로 남습니다.
 debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 녹음을 건드리지 못하게 하려는 것입니다.
 
 ```sh
@@ -32,15 +33,16 @@ debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 �
 
 ### 서명
 
-`~/.gradle/gradle.properties` 에 아래 네 줄이 있으면 그 열쇠로, 없으면 이 컴퓨터의 디버그 열쇠로 서명합니다.
-디버그 열쇠로 깐 앱은 나중에 다른 열쇠의 앱으로 덮어 깔 수 없습니다. 지우고 다시 깔면 녹음도 지워집니다. **오래 쓸 녹음을 담기 전에 열쇠부터 정하세요.**
+릴리스 앱은 전용 열쇠로만 서명합니다. 열쇠가 없으면 디버그 열쇠로 대신하지 않고 빌드가 맨 앞에서 멈춥니다. debug 빌드에는 열쇠가 필요 없습니다.
 
-```properties
-MALGYEOL_KEYSTORE_PATH=...
-MALGYEOL_KEYSTORE_PASSWORD=...
-MALGYEOL_KEY_ALIAS=...
-MALGYEOL_KEY_PASSWORD=...
-```
+| 무엇 | 자리 |
+|---|---|
+| 열쇠 파일 | `~/Developments/.private-dev/malgyeol/signing/malgyeol-release.p12` (`-Pmalgyeol.signing.dir=...` 로 바꿀 수 있음) |
+| 비밀번호 | macOS 로그인 키체인의 `malgyeol-release-signing` 항목 |
+
+처음 한 번만 `scripts/android/create_release_key.sh` 로 만듭니다. 이미 있으면 바꾸지 않습니다.
+**열쇠와 비밀번호를 모두 백업해 두세요.** 잃으면 깔린 앱을 업데이트할 수 없고, 지우고 다시 깔면 녹음도 지워집니다.
+디버그 열쇠로 서명한 예전 `app.malgyeol` 위에도 덮어 깔 수 없습니다.
 
 ## 설치와 시험
 
@@ -54,6 +56,9 @@ scripts/android/verify_device.sh -s <serial>
 # 에뮬레이터를 새로 만들어 녹음, 강제 종료, 복구, 재생까지 확인하고 끕니다.
 scripts/android/verify_emulator.sh            # Android 17
 scripts/android/verify_emulator.sh 34         # Android 14
+
+# 같은 에뮬레이터에서 모델 설치를 확인합니다. 이 컴퓨터의 시험 서버에서 받습니다.
+scripts/android/verify_emulator.sh 37.0 --models
 ```
 
 - `verify_device.sh` 는 설치된 앱을 지우지 않습니다. 배터리가 30% 아래이거나 Thermal Status 가 3 이상이면 시작하지 않습니다.

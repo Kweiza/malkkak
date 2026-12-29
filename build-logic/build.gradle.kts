@@ -31,6 +31,10 @@ gradlePlugin {
             id = "malgyeol.hilt"
             implementationClass = "HiltConventionPlugin"
         }
+        register("releaseSigning") {
+            id = "malgyeol.release.signing"
+            implementationClass = "ReleaseSigningConventionPlugin"
+        }
         register("kotlinLibrary") {
             id = "malgyeol.kotlin.library"
             implementationClass = "KotlinLibraryConventionPlugin"

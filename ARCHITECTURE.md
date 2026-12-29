@@ -14,16 +14,17 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:audio` | WAV 읽기·쓰기·고치기, 녹음 엔진, 마이크 고르기, 파형, `Recorder` 인터페이스 | common |
 | `:core:database` | Room 표, 저장소, 지우기 | common |
 | `:core:inference` | 전사·화자 분리 엔진이 지킬 인터페이스. 순수 JVM | 없음 |
+| `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘 | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
 | `:feature:home` | 목록, 폴더, 찾기 | common, audio, database, inference, ui |
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면 | common, audio, database, inference, ui |
-| `:feature:settings` | 소리 처리 설정, 앱 정보 | common, audio, ui |
+| `:feature:settings` | 소리 처리 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 앱 정보 | common, audio, inference, modelmanager, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
 빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
 
-SPEC 12 에 있으나 아직 없는 모듈: `core:model-manager`, `inference:*`, `domain:*`, `benchmark`. 해당 기능을 만들 때 넣습니다.
+SPEC 12 에 있으나 아직 없는 모듈: `inference:*`, `domain:*`, `benchmark`. 해당 기능을 만들 때 넣습니다.
 
 ## 녹음
 
@@ -111,6 +112,8 @@ interface DiarizationEngine : Closeable {
 - `EngineIdentity.measuredDevice` 는 실제로 확인한 장치입니다. 확인하지 못했으면 `null` 이고, 요청한 장치를 대신 적지 않습니다.
 - `EngineProvider` 의 상태는 `NotIncluded`, `ModelMissing`, `Ready` 입니다. 지금은 `NotIncludedEngineProvider` 가 `app/.../AppModule.kt` 에서 묶여 있고, 화면은 이 상태를 보고 「전사 준비 중」이라고 씁니다.
 
+엔진은 모델 경로를 `:core:modelmanager` 의 `InstalledModels` 에서만 얻습니다. 아래 「모델」을 보세요.
+
 ### 두 C 헤더와 견준 결과 (2026-12-29)
 
 `native/asr/include/malgyeol_asr.h` 와 `native/diar/include/malgyeol_diar.h` 를 읽고 견줬습니다. 아직 이어 붙여 돌려 본 것은 아닙니다.
@@ -144,9 +147,41 @@ JNI 가 메워야 하는 것:
 2. `AudioInput` 구현(48kHz WAV 를 16kHz 로 낮춰 읽기)을 만듭니다. `:core:audio` 의 `WavReader` 위에 얹습니다. 아직 없습니다.
 3. 처리를 돌릴 포그라운드 서비스와 대기열을 만듭니다. `processing_runs` 가 대기열의 원본입니다.
 
+## 모델
+
+쓰는 법, 파일과 해시는 [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) 에 있습니다. 여기는 구조와 까닭만 적습니다.
+
+```kotlin
+interface InstalledModels {
+    fun available(task: ModelTask): Flow<List<InstalledModel>>   // 기본 모델이 맨 앞
+    suspend fun find(id: ModelId): InstalledModel?               // 열기 직전에 부른다
+    fun verify(id: ModelId)                                      // 엔진이 열지 못했을 때
+}
+```
+
+`InstalledModel` 은 이 모듈만 만들 수 있고, 전체 SHA-256 을 확인하고 증서를 쓴 뒤에만 만듭니다. 확인하지 않은 파일의 경로는 형(type)으로도 밖에 나가지 않습니다.
+`EngineProvider` 를 만들 때 `available(task)` 가 비었으면 `ModelMissing`, 아니면 모델마다 `EngineOption` 하나를 내면 됩니다.
+
+```
+ByteSource ─ HttpByteSource ─────┐
+           ─ FileByteSource ─────┤ (.nemo 면 RebuiltByteSource 로 감쌈)
+                                 ▼
+ModelInstaller: 빠진 블록 읽기 → 블록 해시 → .part 에 쓰기 → 다시 읽어 전체 SHA-256 → 증서
+                                 ▲
+ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀─ ModelManager.download / installFiles
+```
+
+- 네트워크와 고른 파일이 같은 길을 지납니다. 다른 것은 `ByteSource` 뿐이라 이어받기, 복구, 확인이 한 벌입니다.
+- 화자 분리 모델은 공식 `.nemo` 의 바이트를 옮겨 만듭니다. `RebuiltByteSource` 가 결과 파일의 아무 구간이나 내줄 수 있어, 깨진 블록 하나만 다시 만드는 일도 같은 길로 됩니다.
+- 디스크와 시스템의 작업 목록이 상태의 원본입니다. 앱이 다시 뜨면 `ModelManager` 가 그 둘만 보고 상태를 되살립니다.
+- 설치는 JobScheduler 에 맡깁니다. 내려받기는 사용자 시작 데이터 전송, 파일 설치는 빠른 작업입니다. WorkManager 는 offline 판에도 `ACCESS_NETWORK_STATE` 등을 끼워 넣어 쓰지 않았습니다.
+- 모델 저장소의 주소(`ModelOrigin`)는 앱 모듈이 줍니다. debug 만 시험 서버로 바꿀 수 있고, 그 코드는 릴리스에 들어가지 않습니다.
+- 기본 전사 모델은 `DEFAULT_TRANSCRIPTION_MODEL` 한 줄입니다. 지금은 `null`(아직 안 정함)이고, 화면도 그렇게 말합니다.
+
 ## 개인정보
 
 - `offline` 판의 합쳐진 manifest 에 `INTERNET` 이 없음을 `MergedManifestTest` 가 확인합니다. 이 시험은 허용한 권한 목록과 통째로 견주므로, 라이브러리가 새 권한을 끼워 넣어도 걸립니다.
+- `online` 판이 스스로 나가는 곳은 모델 저장소(Hugging Face) 하나이고, 사용자가 내려받기를 눌렀을 때만입니다. 파일 주소와 받을 자리만 보내고, 기기 이름이 든 기본 User-Agent 는 보내지 않습니다.
 - 자동 백업과 기기 옮기기에서 앱 자료를 모두 뺍니다.
 - 녹음은 이 앱의 녹음 단추를 눌러야만 시작됩니다. 단추가 만드는 한 번짜리 `RecordingRequests` 가 없으면 녹음 화면은 그냥 닫힙니다. 다른 앱이 화면 주소를 담아 여는 것은 Navigation 2.10.2 도 걸러 주지만, 마이크를 켜는 일을 라이브러리의 판정에 맡기지 않습니다.
 - 녹음하는 동안 다른 앱이 같은 소리를 함께 받지 못하게 `setPrivacySensitive(true)` 를 줍니다.
@@ -181,7 +216,11 @@ JNI 가 메워야 하는 것:
 | 표본이 빠지거나 겹치지 않음, 일시정지, 끼어들기, 장치 유실, 공간 부족 | `core/audio` `CaptureEngineTest` |
 | 표와 관계, 이어서 하기 트랜잭션, 원본과 교정본 분리 | `core/database` `DatabaseTest` |
 | 죽은 녹음 찾기와 등록 | `feature/recording` `RecordingRecoveryTest` |
+| 끊김, 뒤집힌 비트, 다른 크기, 공간 부족, 쓰지 못하는 저장소, 앱이 죽음, 손상 복구, 업데이트, 파일 설치 | `core/modelmanager` `DownloadTest`, `LocalInstallTest` |
+| 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
 | 두 판의 권한, 백업 규칙 | `app` `MergedManifestTest` |
+| 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
+| 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |
 | 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때 | `app/e2e` (기기나 에뮬레이터) |
 
 e2e 시험은 앱을 죽여도 살아 있도록 별도 앱으로 돕니다. debug 앱과 릴리스(R8) 앱을 같은 시험으로 볼 수 있습니다(`-e targetPackage`).
