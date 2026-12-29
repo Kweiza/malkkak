@@ -4,6 +4,7 @@ import android.util.Log
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
+import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.model.PauseReason
@@ -18,6 +19,7 @@ import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.EngineReport
+import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.ResumePoint
@@ -74,6 +76,7 @@ class EngineTurn @Inject constructor() {
 @Singleton
 class RecordingProcessor @Inject constructor(
     private val repository: ProcessingRepository,
+    private val dictionary: DictionaryRepository,
     private val models: VerifiedModels,
     private val settings: ProcessingSettings,
     private val transcription: TranscriptionEngine,
@@ -190,7 +193,7 @@ class RecordingProcessor @Inject constructor(
         when (run.stage) {
             RunStage.TRANSCRIBE -> {
                 val request = TranscriptionRequest(
-                    model, device, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample,
+                    model, device, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample, words(run, from),
                 )
                 val placement = follow(run, model, from, transcription.transcribe(request)) {
                     repository.savePieces(run.id, it.output, it.resume.nextSample, now())
@@ -205,6 +208,17 @@ class RecordingProcessor @Inject constructor(
                 repository.finishDiarization(run, placement, attribute(run, repository.activity(run.id)), now())
             }
         }
+    }
+
+    /**
+     * 받아 적을 때 쓸 단어. 처음 시작할 때 단어장을 베껴 두고 끝까지 그것을 쓴다. 한 전사의 앞뒤가 다른 단어로 적히지 않는다.
+     *
+     * 베껴 둔 것으로 이어도 엔진이 고르는 규칙이 바뀌었으면 지문이 달라진다. 그때는 [follow] 가 처음부터 다시 하게 한다.
+     */
+    private suspend fun words(run: ProcessingRunEntity, from: ResumePoint): List<ListedWord> {
+        if (from.nextSample > 0) return repository.savedWords(run.id)
+        val words = if (run.usesWords) dictionary.listedFor(run.recordingId) else emptyList()
+        return words.also { repository.saveWords(run.id, it) }
     }
 
     private suspend fun skipSpeakers(run: ProcessingRunEntity) = repository.skipDiarization(run, attribute(run), now())

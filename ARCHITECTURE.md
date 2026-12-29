@@ -14,7 +14,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:audio` | WAV 읽기·쓰기·고치기, 녹음 엔진, 마이크 고르기, 파형, 표본율 변환, `Recorder` 인터페이스 | common |
 | `:core:inference` | 엔진, 화자 배정, 확인된 모델의 인터페이스와 실패 종류. 순수 JVM | 없음 |
 | `:core:engine` | 위 인터페이스의 네이티브 구현. 추론 프로세스, AIDL, JNI | inference |
-| `:core:database` | Room 표와 마이그레이션, 저장소, 처리 대기열, 전사 고치기와 되돌리기, 용어 사전, 지우기 | common, inference |
+| `:core:database` | Room 표와 마이그레이션, 저장소, 처리 대기열, 전사 고치기와 되돌리기, 자주 쓰는 단어, 지우기 | common, inference |
 | `:core:processing` | 녹음 하나를 끝까지 처리하는 순서, 쉬기와 이어 하기, 자동 전사와 충전 대기, 처리 서비스와 알림, 처리 설정, 측정과 벤치마크(`measure`) | common, audio, database, inference, ui |
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
@@ -22,7 +22,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘, 앱이 보이는지, 오래 걸리는 서비스의 종류와 하루 한도(`ForegroundWork`) | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
 | `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, processing, ui |
-| `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 용어 사전 화면 | common, audio, database, inference, processing, ui |
+| `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 자주 쓰는 단어 화면 | common, audio, database, inference, processing, ui |
 | `:feature:export` | 내보내기 화면, 고른 자리에 저장하기(화면을 떠나도 끝까지)와 공유하기 | common, database, export, importer, ui |
 | `:feature:settings` | 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |
 
@@ -125,7 +125,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 ## DB
 
-Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 3 입니다.
+Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마다 다른 SQLite 를 만나지 않고, PC 시험도 같은 SQLite 로 돕니다. 스키마는 `core/database/schemas/` 에 커밋합니다. 지금 버전은 4 입니다.
 
 | 표 | 담는 것 |
 |---|---|
@@ -136,6 +136,8 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 | `processing_runs` | 처리 단계 하나. 녹음마다 전사와 화자 분리 두 행. 대기열이자 진행 상태이고, 이어서 할 표본 자리, 요청한 장치와 **끝난 뒤에 안 실제 장치**, 모델과 설정, 쉬는 까닭, 실패 종류를 담습니다. 모델이 없거나 도중에 그만두어 화자 없이 글만 남긴 것은 `SKIPPED` 입니다 |
 | `engine_states` | 화자 분리 엔진만 아는 상태(약 2MB). 끝나면 지웁니다 |
 | `transcript_pieces` | 전사 엔진이 받아 적은 구간. 모델이 낸 글, 전사하지 못한 구간인지(`is_failed`). 이어 붙이면 소리를 빈틈없이 덮습니다 |
+| `word_changes` | 받아 적을 때 자주 쓰는 단어로 바꿔 적은 자리. 등록한 단어, 단어가 없었으면 나왔을 말, 구간의 글과 낱말에서의 자리. 고치지 않습니다 |
+| `run_words` | 도는 전사가 시작할 때의 단어장. 전사가 끝나면 지웁니다 |
 | `words` | **모델이 낸 그대로의 단어**와 시각. 고치지 않습니다. 시각을 못 맞춘 구간은 단어가 없고 글은 `transcript_pieces` 에 남습니다 |
 | `speaker_activity` | 화자 분리 모델의 프레임별 확률 원본 |
 | `speakers` | 녹음 안의 화자. 이름, 합치기. 모델이 찾지 못해 사람이 만든 화자는 `slot` 이 비어 있습니다 |
@@ -143,15 +145,15 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 | `utterances` | 화면에 보이는 발화. `original_text` 는 만들 때 한 번 적은 원문입니다. `speaker_id` 는 배정기가 정한 화자이고 고치지 않습니다. 모르면 비워 둡니다. **사람이 고친 것은 `edited_text`, `edited_speaker_id` 에만** 있습니다. 나눈 줄은 `split_from` 이 원래 줄을 가리키는 새 행이고, 원래 줄은 그대로 남습니다 |
 | `edits` | 고치기 한 번. 종류와 시각, 되돌렸는지 |
 | `utterance_edits`, `speaker_edits` | 그 고치기가 바꾼 줄과 화자마다 앞뒤 값 |
-| `dictionary_terms`, `dictionary_aliases` | 용어 사전. 바른 말과, 그 말로 바꿀 적힌 말. 모든 녹음에 쓰거나 폴더 하나에만 씁니다 |
+| `dictionary_terms`, `dictionary_aliases` | 자주 쓰는 단어와 그 발음(잘못 적히는 말도 여기에 둡니다). 모든 녹음에 쓰거나 폴더 하나에만 씁니다 |
 
 받아 적은 원본은 `words` 와 `transcript_pieces` 입니다. 발화를 만들 때 그 글을 `original_text` 에 한 번 적고 다시 쓰지 않습니다. 모든 녹음에서 찾을 때 낱말을 이어 붙이지 않기 위해서입니다. 고친 글은 다른 칸(`edited_text`)에만 있어 원본과 섞이지 않습니다.
 
-버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
+버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
 
 ### 찾기
 
-홈의 찾기는 `TranscriptRepository.observeFound` 로 모든 녹음의 **지금 보이는 글**(고친 글, 나눈 줄, 용어 사전으로 바꾼 말)을 봅니다. 띄어쓰기와 영문 대소문자를 가리지 않고 말 가운데도 찾습니다. 규칙은 결과 화면의 찾기(`findText`)와 같고, 화면에 표시할 자리는 `findText` 로 셉니다.
+홈의 찾기는 `TranscriptRepository.observeFound` 로 모든 녹음의 **지금 보이는 글**(고친 글, 나눈 줄, 자주 쓰는 단어로 바꾼 말)을 봅니다. 띄어쓰기와 영문 대소문자를 가리지 않고 말 가운데도 찾습니다. 규칙은 결과 화면의 찾기(`findText`)와 같고, 화면에 표시할 자리는 `findText` 로 셉니다.
 
 색인 없이 그때그때 훑습니다. 한 시간 녹음 200개가 든 DB(129MB, 글은 FLEURS 문장을 섞은 것)를 만들어 견줬습니다.
 
@@ -195,12 +197,19 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 
 고치기마다 따로 되돌릴 수 있고 순서를 지키지 않아도 됩니다. **그 고치기가 바꾼 칸이 아직 그 값일 때만** 앞의 값으로 돌립니다. 뒤에 다시 고친 칸은 건드리지 않고, 일부만 되돌렸으면 그렇다고 알립니다. 되돌린 기록도 지우지 않고 표시만 합니다.
 
-### 용어 사전
+### 자주 쓰는 단어
 
-- 받아 적은 **뒤에** 교정본의 글만 바꿉니다. 엔진은 단어 목록을 받지 못하므로 받아 적는 정확도에는 영향이 없고, 화면에도 그렇게 적었습니다.
-- 저절로 바꾸지 않습니다. 바꿀 곳을 앞뒤 글과 함께 보여 주고 사용자가 고른 곳만 바꿉니다. 바꾼 것은 기록에 「용어 사전」으로 남고 한꺼번에 되돌릴 수 있습니다.
-- 단어의 처음에서만 찾고 뒤에는 조사만 허락합니다. 뒤에 다른 글자가 붙은 곳은 보여 주되 골라 두지 않습니다.
-- CSV 와 JSON 으로 주고받습니다.
+단어는 한 번만 등록합니다. 쓰이는 자리는 둘이고 차례가 있습니다.
+
+1. **받아 적을 때.** 엔진이 비슷하게 들린 곳을 등록한 꼴로 적고(`native/asr/README.md` 의 「자주 쓰는 단어」), 바꾼 곳을 모두 알려 줍니다. 이것이 원문입니다. 바뀐 곳은 `word_changes` 에 따로 적습니다.
+2. **이미 전사한 글에서.** 발음으로 적힌 곳을 찾아 앞뒤 글과 함께 보여 주고, 사용자가 고른 곳만 교정본에서 바꿉니다. 단어의 처음에서만 찾고 뒤에는 조사만 허락합니다. 뒤에 다른 글자가 붙은 곳은 보여 주되 골라 두지 않습니다. 1 에서 바꾼 자리와 사용자가 거기서 되돌린 자리는 권하지 않으므로 같은 자리가 두 번 바뀌지 않습니다.
+
+- 결과 화면은 1 에서 바꾼 곳에 점선을 긋습니다. 되돌리면 교정본에 원래 들린 말을 적고 기록에 남깁니다(`WORD_REVERT`). 원문과 `word_changes` 는 그대로입니다. 줄을 나누거나 앞쪽 글을 고쳐도 자리를 따라가고(`locateSwaps`), 그 자리를 사람이 다르게 고쳐 썼으면 표시를 뗍니다.
+- 받지 않는 말은 엔진과 같은 코드가 가립니다. 모델과 ggml 없이 그 규칙만 담은 `libmalgyeol_words.so` 를 본체에서 엽니다.
+- 전사를 시작할 때 그 녹음의 폴더에 맞는 단어를 `run_words` 에 베껴 두고 끝날 때까지 그것만 씁니다. 도중에 단어를 고쳐도 도는 전사는 바뀌지 않습니다. 목록의 지문은 엔진 설정(`engine_settings`)에 들어 있어, 이어 할 때 다르면 처음부터 다시 합니다.
+- 엔진이 받지 않는 말과 한도를 넘는 것은 베낄 때 뺍니다(`listedFor`). 모든 녹음에 쓰는 단어와 폴더의 단어에 같은 말이 있으면 폴더의 것만 씁니다. 이미 전사한 글에서 찾을 때(`rulesFor`)와 같은 규칙입니다.
+- 녹음마다 쓸지 고릅니다(`uses_words`). 단어가 없거나 쓰지 않기로 했으면 엔진에 아무것도 넘기지 않고, 설정의 글도 이 기능이 없던 때와 같습니다.
+- CSV 와 JSON 으로 주고받고, 한 줄에 하나씩 붙여 넣을 수도 있습니다.
 
 ### 긴 결과를 그리는 법
 
@@ -237,7 +246,7 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 - 모델은 모으는 동안만 메모리에 있습니다. 앞 엔진이 내려간 것을 확인한 뒤에 다음 엔진을 엽니다.
 - `Placement` 는 전사가 끝난 뒤 `mg_asr_stats` 에서 읽은 실제 장치입니다. 요청한 장치를 대신 적지 않습니다. 화자 분리 엔진에는 CPU 말고 길이 없습니다.
 
-`libmalgyeol_engine.so`(전사, 화자 분리, ggml 한 벌)는 추론 프로세스에서만, `libmalgyeol_attribution.so`(화자 배정)는 본체에서 엽니다. 둘 다 `JNI_OnLoad` 하나만 내보내고 16KB 로 정렬합니다.
+`libmalgyeol_engine.so`(전사, 화자 분리, ggml 한 벌)는 추론 프로세스에서만, `libmalgyeol_attribution.so`(화자 배정)와 `libmalgyeol_words.so`(등록할 수 있는 단어인지)는 본체에서 엽니다. 모두 `JNI_OnLoad` 하나만 내보내고 16KB 로 정렬합니다.
 
 ### 처리 서비스
 
@@ -352,12 +361,13 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 끊긴 WAV 고치기, 4GB 넘는 파일, 머리가 깨진 파일 | `core/audio` `WavRepairTest` |
 | 표본이 빠지거나 겹치지 않음, 일시정지, 끼어들기, 장치 유실, 공간 부족 | `core/audio` `CaptureEngineTest` |
 | 표와 관계, 지우기 | `core/database` `DatabaseTest` |
-| 버전 1 과 2 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
+| 버전 1, 2, 3 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
 | 고치기, 화자 합치기와 나누기, 되돌리기, 원문이 그대로임 | `core/database` `TranscriptEditorTest` |
 | 고친 글의 시각, 줄 나누기 | `core/database` `LineSpansTest` |
 | 모든 녹음에서 찾기, 화자 수가 결과 화면과 같음 | `core/database` `TranscriptSearchTest` |
 | 찾은 줄의 발췌와 표시할 자리, 목록에 끼워 넣기 | `feature/home` `FoundRowsTest` |
-| 용어 찾기와 조사, 사전 주고받기 | `core/common` `TermRulesTest`, `core/database` `DictionaryTest` |
+| 이미 전사한 글에서 단어 찾기와 조사, 단어장의 한도와 주고받기와 붙여 넣기 | `core/common` `TermRulesTest`, `core/database` `DictionaryTest`, `feature/transcript` `TermTextsTest` |
+| 단어로 바꿔 적은 곳의 자리와 되돌리기, 도는 전사의 단어장, 지문이 다르면 처음부터 | `core/common` `SwapsTest`, `core/database` `WordChangesTest`, `core/processing` `RecordingProcessorTest`, `core/engine` `AsrSettingsTest` |
 | 재생 자리 찾기, 검색, 칸 나누기, 단어 3만 개 | `feature/transcript` `TranscriptPageTest` |
 | 화자 색의 대비(밝은 화면, 어두운 화면) | `core/ui` `SpeakerColorsTest` |
 | 이어서 하기 트랜잭션, 대기열, 원본과 교정본 분리, 화자 표시 | `core/database` `ProcessingRepositoryTest` |
@@ -374,7 +384,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 자막의 줄 길이, 겹침, 1시간 넘는 시각, 특수 문자, 불확실한 화자 | `core/export` `SubtitleTest`, `SpeakerTest`, `MarkdownTest` |
 | 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때, 쓰다가 앱이 꺼졌을 때 | `feature/export` `ExportWriterTest`, `ExportSaverTest` |
 | 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기 | `feature/export` `StoredTranscriptsTest` |
-| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 용어 사전, 찾기, 낱말 눌러 듣기, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기 | `app/e2e` `TranscriptFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
 | 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 끊긴 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
@@ -389,7 +399,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |
 | 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때 | `app/e2e` (기기나 에뮬레이터) |
-| 실제 모델로 녹음 하나를 끝까지 처리해 PC 결과와 견주기, 죽이고 이어 하기 | `scripts/android/verify_pipeline.py` (에뮬레이터) |
+| 실제 모델로 녹음 하나를 끝까지 처리해 PC 결과와 견주기, 죽이고 이어 하기, 자주 쓰는 단어(`--words`) | `scripts/android/verify_pipeline.py` (에뮬레이터) |
 
 e2e 시험은 앱을 죽여도 살아 있도록 별도 앱으로 돕니다. debug 앱과 릴리스(R8) 앱을 같은 시험으로 볼 수 있습니다(`-e targetPackage`).
 전사가 끝난 녹음이 있어야 하는 시험은 엔진을 돌리지 않고 `TranscriptSeed.kt` 로 심습니다. 커밋해 둔 스키마로 그 버전의 DB 를 `run-as` 와 `sqlite3` 로 만들기 때문에, 앱에는 시험용 코드가 없고 debug 앱과 에뮬레이터에서만 됩니다.

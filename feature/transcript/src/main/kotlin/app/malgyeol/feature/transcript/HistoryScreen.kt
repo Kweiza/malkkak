@@ -45,7 +45,7 @@ import app.malgyeol.core.ui.currentLocale
 import app.malgyeol.core.ui.timeText
 import app.malgyeol.core.ui.toLocalDateTime
 
-/** 고친 기록. 사람이 고친 것과 용어 사전이 바꾼 것을 모두 보여 준다. */
+/** 고친 기록. 사람이 고친 것과 자주 쓰는 단어로 바꾼 것을 모두 보여 준다. */
 @Composable
 internal fun HistoryScreen(edits: List<TranscriptEdit>, snackbar: SnackbarHostState, onUndo: (Long) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
@@ -79,6 +79,7 @@ private fun EditRow(edit: TranscriptEdit, onUndo: () -> Unit) {
             when (val change = edit.change) {
                 is EditChange.Text -> ChangedWords(change.change)
                 is EditChange.Terms -> ChangedLines(change.changes)
+                is EditChange.Reverted -> ChangedLines(change.changes)
                 else -> Unit
             }
         }
@@ -94,6 +95,7 @@ private fun EditRow(edit: TranscriptEdit, onUndo: () -> Unit) {
 private fun EditChange.title(): String = when (this) {
     is EditChange.Text -> stringResource(R.string.transcript_history_text, clockText(change.line.startMillis))
     is EditChange.Terms -> stringResource(R.string.transcript_history_terms, changes.size)
+    is EditChange.Reverted -> stringResource(R.string.transcript_history_reverted, changes.size)
     is EditChange.Speakers -> {
         val speaker = to.label()
         lines.singleOrNull()?.let { stringResource(R.string.transcript_history_speaker, clockText(it.startMillis), speaker) }

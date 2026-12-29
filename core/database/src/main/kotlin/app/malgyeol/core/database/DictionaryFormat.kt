@@ -8,24 +8,27 @@ import java.io.StringReader
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 용어 사전 파일의 꼴. 읽지 못하면 null 을 돌려준다. */
+/** 단어장 파일의 꼴. 읽지 못하면 null 을 돌려준다. */
 enum class DictionaryFormat(val extension: String, val mimeType: String) {
-    /** 한 줄에 규칙 하나: 적힌 말, 바른 말, 폴더. 첫 줄은 제목이다. */
+    /** 한 줄에 발음 하나: 단어, 발음, 폴더. 첫 줄은 제목이고, 읽을 때는 제목이 칸의 차례를 정한다. 제목이 없으면 이 차례로 본다. */
     CSV("csv", "text/csv") {
         override fun write(terms: List<PortableTerm>): String = buildString {
             append(BOM) // 이것이 없으면 Excel 이 한글을 깨뜨려 연다.
-            append(csvLine(HEADER))
+            append(csvLine(Column.entries.map { it.title }))
             for (term in terms) {
-                for (heard in term.heard.ifEmpty { listOf("") }) append(csvLine(listOf(heard, term.text, term.folder.orEmpty())))
+                for (heard in term.heard.ifEmpty { listOf("") }) append(csvLine(listOf(term.text, heard, term.folder.orEmpty())))
             }
         }
 
         override fun read(text: String): List<PortableTerm>? {
             val rows = parseCsv(text.removePrefix(BOM))?.map { row -> row.map { it.trim().withoutGuard() } }?.filter { row -> row.any(String::isNotEmpty) }
                 ?: return null
-            val body = if (rows.firstOrNull() == HEADER) rows.drop(1) else rows
-            if (body.any { it.size !in 2..3 || it[1].isEmpty() }) return null
-            return body.groupBy({ it[1] to it.getOrNull(2)?.ifEmpty { null } }, { it[0] })
+            val titled = rows.firstOrNull()?.mapNotNull(Column::of)?.takeIf { it.size == rows[0].size && Column.TERM in it }
+            val order = titled ?: Column.entries
+            val body = if (titled != null) rows.drop(1) else rows
+            fun List<String>.cell(column: Column) = getOrNull(order.indexOf(column)).orEmpty()
+            if (body.any { it.size !in 2..Column.entries.size || it.cell(Column.TERM).isEmpty() }) return null
+            return body.groupBy({ it.cell(Column.TERM) to it.cell(Column.FOLDER).ifEmpty { null } }, { it.cell(Column.HEARD) })
                 .map { (key, heard) -> PortableTerm(key.first, heard.filter(String::isNotEmpty), key.second) }
         }
     },
@@ -59,7 +62,17 @@ enum class DictionaryFormat(val extension: String, val mimeType: String) {
 }
 
 private const val BOM = "\uFEFF"
-private val HEADER = listOf("적힌 말", "바른 말", "폴더")
+
+/** @property oldTitle 이 기능이 「용어 사전」 이던 때에 내보낸 파일의 제목. */
+private enum class Column(val title: String, val oldTitle: String) {
+    TERM("단어", "바른 말"),
+    HEARD("발음", "적힌 말"),
+    FOLDER("폴더", "폴더"), ;
+
+    companion object {
+        fun of(title: String): Column? = entries.find { title == it.title || title == it.oldTitle }
+    }
+}
 
 /** 아는 칸만 차례로 읽고 나머지는 건너뛴다. 통째로 풀지 않으므로 끝없이 겹친 파일을 받아도 앱이 죽지 않는다. */
 private fun JsonReader.readTerms(): List<PortableTerm>? {

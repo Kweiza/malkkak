@@ -10,12 +10,14 @@ import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.audio.waveform.WaveformStore
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.withoutMessage
+import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.TranscriptEditor
 import app.malgyeol.core.database.TranscriptRepository
 import app.malgyeol.core.database.model.Folder
+import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSplit
 import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.ProcessingStatus
@@ -25,11 +27,13 @@ import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptEdit
 import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
+import app.malgyeol.core.database.model.reverting
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.Processing
 import app.malgyeol.core.processing.ProcessingSettings
+import app.malgyeol.core.processing.StartChoice
 import app.malgyeol.core.processing.TranscriptDefaults
 import app.malgyeol.feature.transcript.playback.RecordingPlayer
 import dagger.assisted.Assisted
@@ -67,7 +71,7 @@ internal sealed interface EditNotice {
     data class Undone(val result: UndoResult) : EditNotice
 }
 
-internal enum class DoneKind { TEXT, TERMS, SPEAKER, SPLIT, RENAME, MERGE, UNMERGE }
+internal enum class DoneKind { TEXT, TERMS, REVERTED, SPEAKER, SPLIT, RENAME, MERGE, UNMERGE }
 
 /** 다른 화면에서 찾은 줄과 그때 찾던 말. */
 data class FoundPlace(val lineId: Long, val query: String)
@@ -91,6 +95,7 @@ class TranscriptViewModel @AssistedInject constructor(
     private val transcripts: TranscriptRepository,
     private val transcriptEditor: TranscriptEditor,
     private val processing: Processing,
+    dictionary: DictionaryRepository,
     processingSettings: ProcessingSettings,
     val editor: RecordingEditor,
     @param:ApplicationScope private val appScope: CoroutineScope,
@@ -111,6 +116,10 @@ class TranscriptViewModel @AssistedInject constructor(
     /** 새로 전사할 때 먼저 골라 두는 방식. */
     val defaultStyle: StateFlow<TranscriptStyle> =
         processingSettings.defaults.map { it.style }.whileVisible(TranscriptDefaults().style)
+
+    /** 이 녹음을 전사할 때 쓸 단어의 수. */
+    val wordCount: StateFlow<Int> =
+        dictionary.observeListed(recordingId).map { it.size }.flowOn(Dispatchers.Default).whileVisible(0)
 
     /** 몇 시간짜리 녹음은 처음 한 번 읽는 데 몇 초 걸린다. 그동안은 null. */
     val waveform: StateFlow<FloatArray?> = flow {
@@ -174,7 +183,7 @@ class TranscriptViewModel @AssistedInject constructor(
         viewModelScope.launch { repository.observeDetail(recordingId).first { it == null }; player.stopIfLoaded() }
     }
 
-    fun transcribe(style: TranscriptStyle) = processing.start(recordingId, style)
+    fun transcribe(choice: StartChoice) = processing.start(recordingId, choice)
 
     /** 글만 있는 녹음의 화자를 나눈다. 지워질 것이 있으면 먼저 묻는다. */
     fun separateSpeakers() = unlessEdited(::separateSpeakersAnyway)
@@ -216,6 +225,12 @@ class TranscriptViewModel @AssistedInject constructor(
     fun setText(lineId: Long, text: String?) = edit(DoneKind.TEXT) { setText(lineId, text, it) }
 
     fun replaceTerms(changes: List<TextChange>) = edit(DoneKind.TERMS) { replaceTerms(changes, it) }
+
+    /** 받아 적을 때 단어로 바꾼 곳 가운데 [pick] 이 고른 것을 원래 들린 말로 적는다. */
+    fun revertWords(pick: (LineChange) -> Boolean) {
+        val changes = page.value?.lines?.reverting(pick) ?: return
+        edit(DoneKind.REVERTED) { revertWords(changes, it) }
+    }
 
     fun split(lineId: Long, at: LineSplit) = edit(DoneKind.SPLIT) { split(lineId, at, it) }
 

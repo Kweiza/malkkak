@@ -77,7 +77,7 @@ class TranscriptRepository @Inject constructor(private val database: MalgyeolDat
             .flowOn(Dispatchers.Default)
 
     private companion object {
-        val RESULT_TABLES = arrayOf("transcript_pieces", "words", "word_speakers", "speakers", "utterances")
+        val RESULT_TABLES = arrayOf("transcript_pieces", "words", "word_changes", "word_speakers", "speakers", "utterances")
         val SPEAKER_TABLES = arrayOf("speakers", "utterances")
         val EDIT_TABLES = arrayOf("edits", "speakers", "utterances")
     }
@@ -110,6 +110,7 @@ private fun TranscriptSnapshot.unattributedLines(): List<TranscriptLine> {
             text = piece.text.trim(),
             words = said.map { it.toLineWord(isSpeakerSettled = false, isOnePerson = false, other = null) },
             isFailed = piece.isFailed,
+            changes = piece.text.trim().let { changes.inPiece(piece.ordinal, piece.text).locatedIn(it, it) },
         )
     }
 }
@@ -121,12 +122,14 @@ private fun TranscriptSnapshot.line(row: UtteranceEntity, correction: Correction
         if (correction.isSpeakerSet) correction.speakerId else row.speakerId,
         isGuess = !correction.isSpeakerSet && said.all { it.isUncertain == true },
     )
+    val text = correction.text ?: row.originalText
+    val swapped = if (untimed != null) changes.inPiece(untimed.ordinal, untimed.text) else changes.inWords(row.firstWord ?: 0, said.map { it.text })
     return TranscriptLine(
         id = row.id,
         startMillis = row.startMillis,
         endMillis = row.endMillis,
         speaker = speaker,
-        text = correction.text ?: row.originalText,
+        text = text,
         words = said.map { word ->
             val both = listOfNotNull(people[word.otherSpeakerId], people[word.speakerId])
             // 두 사람을 한 사람으로 합쳤으면 더는 함께 말한 것이 아니다.
@@ -136,6 +139,7 @@ private fun TranscriptSnapshot.line(row: UtteranceEntity, correction: Correction
         isFailed = untimed?.isFailed == true && correction.text == null,
         originalText = row.originalText,
         isSpeakerEdited = correction.isSpeakerSet,
+        changes = swapped.locatedIn(row.originalText, text),
     )
 }
 
@@ -188,6 +192,7 @@ internal fun EditHistory.toEdits(): List<TranscriptEdit> {
         val change = when (edit.kind) {
             EditKind.TEXT -> lines.firstOrNull()?.let { EditChange.Text(text(it)) }
             EditKind.DICTIONARY -> EditChange.Terms(lines.map(::text))
+            EditKind.WORD_REVERT -> EditChange.Reverted(lines.map(::text))
             EditKind.SPLIT -> lines.firstOrNull()?.let { EditChange.Split(place(it)) }
             EditKind.SPEAKER -> lines.firstOrNull()?.let { first ->
                 val to = if (first.new.isSpeakerSet) first.new.speakerId else utterances.getValue(first.utteranceId).speakerId

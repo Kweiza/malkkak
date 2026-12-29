@@ -1,6 +1,7 @@
 package app.malgyeol.feature.transcript
 
 import app.malgyeol.core.common.text.findText
+import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSpan
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.Speaker
@@ -20,6 +21,7 @@ internal data class TranscriptRow(
     /** 이 칸의 글이 줄의 글에서 시작하는 자리. */
     val textStart: Int,
     val spans: List<RowSpan>,
+    val words: List<RowWord>,
     val startMillis: Long,
 ) {
     val key: String = "${line.id}-$part"
@@ -27,6 +29,9 @@ internal data class TranscriptRow(
 
 /** [start] 부터 [end] 앞까지가 칸의 글에서 이 토막의 자리다. */
 internal data class RowSpan(val start: Int, val end: Int, val span: LineSpan)
+
+/** 자주 쓰는 단어로 바꿔 적은 곳. 칸의 글에서 [start] 부터 [end] 앞까지다. */
+internal data class RowWord(val start: Int, val end: Int, val change: LineChange)
 
 /** 지금 들리는 곳. 토막 사이의 침묵이면 [span] 이 null 이다. */
 internal data class PlayingPlace(val row: Int, val span: Int?)
@@ -53,8 +58,12 @@ internal class TranscriptPage(val transcript: Transcript, val version: Transcrip
     val isEditable: Boolean = version == TranscriptVersion.CORRECTED && lines.any { it.isEditable }
     val hasUncertain: Boolean = rows.any { row -> row.spans.any { row.line.isDim(it.span) } }
     val hasOverlap: Boolean = rows.any { row -> row.spans.any { it.span.isOverlapped } }
+    val hasWords: Boolean = rows.any { it.words.isNotEmpty() }
 
     fun line(id: Long?): TranscriptLine? = lineById[id]
+
+    /** 이 단어로 바꿔 적은 곳의 수. 되돌린 것은 세지 않는다. */
+    fun countOf(word: String): Int = rows.flatMap { it.words }.map { it.change }.filter { it.word == word }.distinctBy { it.id }.size
 }
 
 /** 줄의 화자가 확정일 때만 흐리게 한다. 아니면 이름 자리가 이미 말한다. */
@@ -68,7 +77,7 @@ private fun TranscriptLine.toRows(): List<TranscriptRow> {
     fun close(isLast: Boolean) {
         val start = spans.firstNotNullOfOrNull { it.span.time?.startMillis } ?: rows.lastOrNull()?.startMillis
         rows += TranscriptRow(
-            this, rows.size, isLast, text.toString(), textStart, spans,
+            this, rows.size, isLast, text.toString(), textStart, spans, wordsWithin(textStart, text.length),
             startMillis = if (rows.isEmpty()) startMillis else start ?: startMillis,
         )
         textStart += text.length + 1
@@ -85,6 +94,13 @@ private fun TranscriptLine.toRows(): List<TranscriptRow> {
     }
     close(isLast = true)
     return rows
+}
+
+/** 줄의 글에서 [from] 부터 [length] 글자인 칸에 든 것. 칸의 경계에 걸쳤으면 두 칸이 나눠 가진다. */
+private fun TranscriptLine.wordsWithin(from: Int, length: Int): List<RowWord> = changes.mapNotNull {
+    val start = maxOf(it.start - from, 0)
+    val end = minOf(it.end - from, length)
+    if (it.isReverted || start >= end) null else RowWord(start, end, it)
 }
 
 private const val ENOUGH_SPANS = 40

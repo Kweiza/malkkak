@@ -162,7 +162,7 @@ class ProcessingRepositoryTest {
         // 저장하는 도중에 실패하도록 없는 처리의 단어를 섞는다.
         val broken = WordEntity(run.id + 99, 0, 0, 0, 1, "섞임", WordTimeSource.ALIGNER)
         val thrown = runCatching {
-            val rows = PieceRows(TranscriptPieceEntity(run.id, 0, 16_000, 32_000, "오늘은", isFailed = false), listOf(broken))
+            val rows = PieceRows(TranscriptPieceEntity(run.id, 0, 16_000, 32_000, "오늘은", isFailed = false), listOf(broken), emptyList())
             dao.commitPieces(run.id, listOf(rows), nextSample = 32_000, now = 3)
         }.exceptionOrNull()
         assertThat(thrown).isInstanceOf(SQLiteException::class.java)

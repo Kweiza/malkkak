@@ -8,6 +8,7 @@ import androidx.room3.Transaction
 import app.malgyeol.core.database.entity.SpeakerEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
+import app.malgyeol.core.database.entity.WordChangeEntity
 
 /** 단어 하나와 그 화자. 화자를 정하기 전이면 [speakerId] 부터는 모두 비어 있다. */
 internal data class WordRow(
@@ -26,6 +27,7 @@ internal data class WordRow(
 internal class TranscriptSnapshot(
     val pieces: List<TranscriptPieceEntity>,
     val words: List<WordRow>,
+    val changes: List<WordChangeEntity>,
     val speakers: List<SpeakerEntity>,
     val utterances: List<UtteranceEntity>,
 )
@@ -61,7 +63,9 @@ internal class FoundInDatabase(val lines: List<FoundRow>, val speakers: List<Spe
 internal interface TranscriptDao {
     @Transaction
     suspend fun snapshot(recordingId: String) =
-        TranscriptSnapshot(pieces(recordingId), words(recordingId), speakers(recordingId), utterances(recordingId))
+        TranscriptSnapshot(
+            pieces(recordingId), words(recordingId), changes(recordingId), speakers(recordingId), utterances(recordingId),
+        )
 
     @Transaction
     suspend fun found(query: String, limit: Int, expanded: Set<String>): FoundInDatabase {
@@ -147,6 +151,14 @@ internal interface TranscriptDao {
         """,
     )
     suspend fun words(recordingId: String): List<WordRow>
+
+    @Query(
+        """
+        SELECT change.* FROM word_changes AS change JOIN processing_runs AS run ON run.id = change.run_id
+        WHERE run.recording_id = :recordingId ORDER BY change.ordinal
+        """,
+    )
+    suspend fun changes(recordingId: String): List<WordChangeEntity>
 
     @Query(
         """

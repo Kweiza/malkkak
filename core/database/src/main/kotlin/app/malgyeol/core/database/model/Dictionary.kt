@@ -1,15 +1,88 @@
 package app.malgyeol.core.database.model
 
 import app.malgyeol.core.common.text.TermRule
+import app.malgyeol.core.common.text.tidy
+import app.malgyeol.core.inference.ListedWord
+import app.malgyeol.core.inference.ListedWordCheck
+import java.text.Normalizer
 
-/** 용어 하나. [heard] 로 적힌 곳을 [text] 로 바꾼다. [folderId] 가 있으면 그 폴더의 녹음에만 쓴다. */
+/**
+ * 자주 쓰는 단어 하나. 쓰임은 둘이다.
+ * - 새로 전사할 때 엔진이 받아 적은 글에서 [heard] 처럼 들린 곳을 [text] 로 적는다([listedFor]).
+ * - 이미 전사한 글에서는 [heard] 로 적힌 곳을 찾아, 사람이 고르면 바꾼다([rulesFor]).
+ *
+ * @property heard 발음이거나 글에 잘못 적히는 말.
+ * @property folderId 있으면 그 폴더의 녹음에만 쓴다.
+ */
 data class Term(val id: Long, val text: String, val heard: List<String>, val folderId: Long?)
 
-/** 파일로 주고받는 용어. 폴더는 이름으로 적는다. */
+/** 파일로 주고받거나 한꺼번에 붙여 넣는 단어. 폴더는 이름으로 적는다. */
 data class PortableTerm(val text: String, val heard: List<String>, val folder: String?)
+
+/** 단어장에 넣지 못한 까닭. */
+data class TermRefusal(val reason: Reason, /** 받지 못한 말. 단어이거나 그 발음이다. */ val text: String) {
+    enum class Reason {
+        /** [ListedWord.MAX_BYTES] 를 넘는다. */
+        TOO_LONG,
+
+        /** 한글, 로마자, 숫자로 된 소리가 둘이 안 된다. */
+        TOO_SHORT,
+
+        /** 발음이 [ListedWord.MAX_READINGS] 개를 넘는다. */
+        TOO_MANY_READINGS,
+
+        /** 단어가 이미 [ListedWord.MAX_WORDS] 개다. */
+        FULL,
+    }
+}
+
+/** @property refusals 넣지 못한 단어와 발음. 발음만 받지 못했으면 단어는 나머지 발음과 함께 넣었다. */
+data class ImportResult(val saved: Int, val refusals: List<TermRefusal>)
+
+/** 단어장에 적는 꼴. 한글은 완성형(NFC)이고 낱말 사이는 빈칸 하나이며, 붙여 넣을 때 딸려 오는 안 보이는 글자가 없다. */
+fun String.toTermText(): String = Normalizer.normalize(this, Normalizer.Form.NFC)
+    .filterNot { !it.isWhitespace() && it.category in INVISIBLE }
+    .tidy()
+
+private val INVISIBLE = setOf(CharCategory.CONTROL, CharCategory.FORMAT)
+
+/** 이 말을 단어나 발음으로 받지 못하는 까닭. 받으면 null. */
+internal fun ListedWordCheck.refusalOf(text: String): TermRefusal? = when {
+    text.encodeToByteArray().size > ListedWord.MAX_BYTES -> TermRefusal(TermRefusal.Reason.TOO_LONG, text)
+    // 길이와 글자는 [toTermText] 와 위에서 보았다. 남은 규칙은 소리뿐이다.
+    !isUsable(text) -> TermRefusal(TermRefusal.Reason.TOO_SHORT, text)
+    else -> null
+}
+
+/** 이 폴더의 녹음에 쓰는 단어. 폴더에 정한 것이 먼저다. */
+private fun List<Term>.usedIn(folderId: Long?): List<Term> =
+    filter { it.folderId == null || it.folderId == folderId }.sortedBy { it.folderId == null }
 
 /** 이 폴더의 녹음에 쓸 규칙. 같은 말에 규칙이 둘이면 폴더에 정한 것이 먼저다. */
 fun List<Term>.rulesFor(folderId: Long?): List<TermRule> =
-    filter { it.folderId == null || it.folderId == folderId }
-        .sortedBy { it.folderId == null }
-        .flatMap { term -> term.heard.map { TermRule(it, term.text) } }
+    usedIn(folderId).flatMap { term -> term.heard.map { TermRule(it, term.text) } }
+
+/** 전사할 때 이 단어나 발음 가운데 하나가 쓰이지 않는 까닭. 모두 쓰이면 null. 한도가 없던 때에 넣은 것에만 있다. */
+internal fun Term.whyUnlisted(check: ListedWordCheck): TermRefusal? = (listOf(text) + heard).firstNotNullOfOrNull(check::refusalOf)
+    ?: TermRefusal(TermRefusal.Reason.TOO_MANY_READINGS, text).takeIf { heard.size > ListedWord.MAX_READINGS }
+
+/**
+ * 이 폴더의 녹음을 받아 적을 때 엔진에 줄 단어. 한도가 없던 때에 넣어 엔진이 받지 않는 것은 뺀다([whyUnlisted]).
+ *
+ * 엔진은 목록의 차례를 보지 않는다. 폴더에 정한 단어나 발음과 같은 말은 모든 녹음에 쓰는 쪽에서 빼야 폴더의 것이 이긴다.
+ */
+internal fun List<Term>.listedFor(folderId: Long?, check: ListedWordCheck): List<ListedWord> {
+    fun usable(text: String) = check.refusalOf(text) == null
+    val (own, shared) = usedIn(folderId).partition { it.folderId != null }
+    val ownTexts = own.map { it.text }.toSet()
+    val claimed = own.flatMap { it.heard + it.text }.map(String::asHeard).toSet()
+    val rest = shared.filter { it.text in ownTexts || it.text.asHeard() !in claimed }
+        .map { term -> term.copy(heard = term.heard.filter { it.asHeard() !in claimed }) }
+    return (own + rest).groupBy({ it.text }, { it.heard })
+        .filterKeys(::usable)
+        .map { (text, heard) -> ListedWord(text, heard.flatten().distinct().filter(::usable).take(ListedWord.MAX_READINGS)) }
+        .take(ListedWord.MAX_WORDS)
+}
+
+/** 엔진은 띄어쓰기와 대소문자를 가리지 않고 듣는다. */
+private fun String.asHeard() = filterNot(Char::isWhitespace).lowercase()

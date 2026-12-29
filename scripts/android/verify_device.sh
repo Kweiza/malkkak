@@ -6,7 +6,7 @@
 #   기본    설치하고 열어 홈 화면이 그려졌는지, 튕기지 않았는지 본다. 마이크를 켜지 않는다.
 #   --record  실제로 녹음하는 시험(강제 종료와 복구 포함)까지 한다. debug 앱에서만 되고, 그 앱의 자료를 비운다.
 #             진짜 폰에서는 ALLOW_DEVICE_MICROPHONE=1 을 함께 주어야 한다.
-#   --transcript  전사가 끝난 녹음을 심어 두고 결과 화면과 홈의 찾기를 눌러 본다(고치기, 화자, 용어 사전, 내보낸 내용, 옛 DB).
+#   --transcript  전사가 끝난 녹음을 심어 두고 결과 화면, 홈의 찾기, 자주 쓰는 단어를 눌러 본다(고치기, 화자, 내보낸 내용, 옛 DB).
 #             debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
 #   --models  이 컴퓨터의 시험 서버에서 화자 분리 모델을 받아 본다(끊김, 깨짐, 공간 부족, 앱이 죽음).
 #             online debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
     --build) build="$2"; shift 2 ;;
     --edition) edition="$2"; shift 2 ;;
     --record) suite="RecordingFlowTest"; build="debug"; shift ;;
-    --transcript) suite="TranscriptFlowTest FindFlowTest"; build="debug"; shift ;;
+    --transcript) suite="TranscriptFlowTest FindFlowTest WordListFlowTest"; build="debug"; shift ;;
     --models) suite="ModelInstallTest"; build="debug"; edition="online"; shift ;;
     *) sed -n '2,13p' "$0"; exit 2 ;;
   esac

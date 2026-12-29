@@ -66,6 +66,7 @@ fun AppTextField(
     placeholder: String? = null,
     label: String? = null,
     help: String? = null,
+    error: String? = null,
     singleLine: Boolean = false,
     minLines: Int = 1,
 ) {
@@ -75,7 +76,7 @@ fun AppTextField(
     AppTextField(
         shown,
         onValueChange = { field = it; if (it.text != value) onValueChange(it.text) },
-        modifier, placeholder, label, help,
+        modifier, placeholder, label, help, error,
         singleLine = singleLine, minLines = minLines,
     )
 }

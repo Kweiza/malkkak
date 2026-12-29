@@ -3,19 +3,36 @@
 #include "jni_util.h"
 #include "malgyeol_asr.h"
 
+#include <cstring>
+#include <memory>
+#include <new>
+#include <string>
 #include <vector>
 
 namespace mg::jni {
 namespace {
 
-jmethodID g_on_piece     = nullptr;
-jmethodID g_on_chunk_end = nullptr;
-jclass    g_string_class = nullptr;
+jmethodID g_on_piece       = nullptr;
+jmethodID g_on_word_change = nullptr;
+jmethodID g_on_chunk_end   = nullptr;
+jclass    g_string_class   = nullptr;
+
+// 자주 쓰는 단어. 바뀐 자리를 넘길 때 단어의 번호 대신 글을 주려고 글도 들고 있다.
+struct WordList {
+    std::vector<std::string> texts;
+    mg_asr_word_list *       list = nullptr;
+
+    WordList() = default;
+    ~WordList() { mg_asr_word_list_free(list); }
+    WordList(const WordList &)             = delete;
+    WordList & operator=(const WordList &) = delete;
+};
 
 struct Sink {
     JNIEnv *              env;
     jobject               target;
     mg_asr_cancel_token * cancel;
+    const WordList *      words;
     jthrowable            failure = nullptr;  // Kotlin 쪽이 던진 것. 전사가 멈춘 뒤 다시 던진다
 };
 
@@ -27,6 +44,12 @@ struct Span {
     const mg_asr_word * words;
     int32_t             word_count;
     bool                failed;
+};
+
+// 조각의 글과 단어에서 구간이 시작하는 자리. 바뀐 자리는 조각을 기준으로 적혀 온다.
+struct Origin {
+    int32_t text = 0;  // 바이트
+    int32_t word = 0;
 };
 
 void send(Sink & sink, const Span & span) {
@@ -54,29 +77,73 @@ void send(Sink & sink, const Span & span) {
                         static_cast<jlong>(span.end_sample), text, words, times, static_cast<jboolean>(span.failed));
 }
 
+// Kotlin 의 글에서 몇 번째 글자인가.
+jint utf16_length(const char * text, int32_t bytes) {
+    return static_cast<jint>(to_utf16(std::string(text, static_cast<size_t>(bytes)).c_str()).size());
+}
+
+// 자리는 이 구간의 글과 단어를 기준으로 고쳐 넘긴다.
+void send(Sink & sink, const Span & span, const mg_asr_change & change, const Origin & origin) {
+    JNIEnv * env      = sink.env;
+    jstring  word     = new_string(env, sink.words->texts[static_cast<size_t>(change.list_index)].c_str());
+    jstring  original = new_string(env, change.original);
+    if (word == nullptr || original == nullptr) {
+        return;
+    }
+    const bool timed = change.first_word >= 0;
+    env->CallVoidMethod(sink.target, g_on_word_change, word, original,
+                        utf16_length(span.text, change.text_begin - origin.text),
+                        utf16_length(span.text, change.text_end - origin.text),
+                        static_cast<jint>(timed ? change.first_word - origin.word : -1),
+                        static_cast<jint>(timed ? change.word_count : 0), static_cast<jfloat>(change.score_gap));
+}
+
 // 예외가 났으면 false.
-bool deliver(Sink & sink, const Span & span) {
+template <typename... Args>
+bool deliver(Sink & sink, const Args &... args) {
     if (sink.env->PushLocalFrame(8) != JNI_OK) {
         return false;
     }
-    send(sink, span);
+    send(sink, args...);
     sink.env->PopLocalFrame(nullptr);
     return !sink.env->ExceptionCheck();
 }
 
-// 다시 푼 조각은 토막마다 따로 넘긴다. 시각을 맞춘 토막과 못 맞춘 토막, 전사하지 못한 토막이 섞일 수 있다.
-bool deliver_spans(Sink & sink, const mg_asr_piece & piece) {
-    if (piece.parts == nullptr) {
-        return deliver(sink, { piece.begin_sample, piece.end_sample, piece.text, piece.words, piece.word_count,
-                               piece.truncated });
+// 구간과, 그 안에서 자주 쓰는 단어로 바뀐 자리들. next 는 아직 넘기지 않은 첫 자리다.
+bool deliver_span(Sink & sink, const mg_asr_piece & piece, const Span & span, const Origin & origin, int32_t & next) {
+    if (!deliver(sink, span)) {
+        return false;
     }
-    const mg_asr_word * words = piece.words;
-    for (int32_t i = 0; i < piece.part_count; ++i) {
-        const mg_asr_part & part = piece.parts[i];
-        if (!deliver(sink, { part.begin_sample, part.end_sample, part.text, words, part.word_count, part.failed })) {
+    const int32_t end = origin.text + static_cast<int32_t>(span.failed ? 0 : std::strlen(span.text));
+    for (; next < piece.change_count && piece.changes[next].text_end <= end; ++next) {
+        if (!deliver(sink, span, piece.changes[next], origin)) {
             return false;
         }
-        words += part.word_count;
+    }
+    return true;
+}
+
+// 다시 푼 조각은 토막마다 따로 넘긴다. 시각을 맞춘 토막과 못 맞춘 토막, 전사하지 못한 토막이 섞일 수 있다.
+bool deliver_spans(Sink & sink, const mg_asr_piece & piece) {
+    int32_t next = 0;
+    if (piece.parts == nullptr) {
+        return deliver_span(sink, piece, { piece.begin_sample, piece.end_sample, piece.text, piece.words,
+                                           piece.word_count, piece.truncated }, {}, next);
+    }
+    Origin origin;
+    for (int32_t i = 0; i < piece.part_count; ++i) {
+        const mg_asr_part & part     = piece.parts[i];
+        const bool          has_text = !part.failed && *part.text != '\0';
+        // 조각의 글은 푼 토막의 글을 이은 것이다. 띄어 쓰는 말이면 사이에 빈칸이 하나 있다.
+        if (has_text && origin.text > 0 && piece.text[origin.text] == ' ') {
+            ++origin.text;
+        }
+        if (!deliver_span(sink, piece, { part.begin_sample, part.end_sample, part.text, piece.words + origin.word,
+                                         part.word_count, part.failed }, origin, next)) {
+            return false;
+        }
+        origin.text += static_cast<int32_t>(has_text ? std::strlen(part.text) : 0);
+        origin.word += part.word_count;
     }
     return true;
 }
@@ -148,13 +215,63 @@ void free_token(JNIEnv *, jobject, jlong token) {
     mg_asr_cancel_token_free(from_handle<mg_asr_cancel_token>(token));
 }
 
-// { nodes_cpu, nodes_accelerator, matmul_accelerator_ratio }
+// text 를 by 로 나눈다. 끝에 by 가 있으면 빈 글로 끝난다.
+std::vector<std::string> split(const std::string & text, char by) {
+    std::vector<std::string> parts;
+    size_t                   from = 0;
+    for (size_t at = text.find(by); at != std::string::npos; at = text.find(by, from)) {
+        parts.push_back(text.substr(from, at - from));
+        from = at + 1;
+    }
+    parts.push_back(text.substr(from));
+    return parts;
+}
+
+// lines 는 표준 UTF-8 이다. 한 줄에 단어 하나, 탭 뒤로 발음(core/inference 의 ListedWord).
+jlong new_word_list(JNIEnv * env, jobject, jbyteArray lines) try {
+    std::string all(static_cast<size_t>(env->GetArrayLength(lines)), '\0');
+    env->GetByteArrayRegion(lines, 0, static_cast<jsize>(all.size()), reinterpret_cast<jbyte *>(all.data()));
+
+    std::vector<std::vector<std::string>> entries;
+    for (const std::string & line : split(all, '\n')) {
+        entries.push_back(split(line, '\t'));
+    }
+    auto                                   words = std::make_unique<WordList>();
+    std::vector<std::vector<const char *>> readings(entries.size());
+    std::vector<mg_asr_list_word>          listed;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        for (size_t k = 1; k < entries[i].size(); ++k) {
+            readings[i].push_back(entries[i][k].c_str());
+        }
+        listed.push_back({ entries[i][0].c_str(), readings[i].data(), static_cast<int32_t>(readings[i].size()) });
+        words->texts.push_back(entries[i][0]);
+    }
+    const auto status = mg_asr_word_list_new(listed.data(), static_cast<int32_t>(listed.size()), &words->list);
+    if (status != MG_ASR_OK) {
+        throw_engine(env, status, mg_asr_status_message(status));
+        return 0;
+    }
+    return to_handle(words.release());
+} catch (const std::bad_alloc &) {
+    throw_engine(env, MG_ASR_OUT_OF_MEMORY, mg_asr_status_message(MG_ASR_OUT_OF_MEMORY));
+    return 0;
+}
+
+jstring fingerprint(JNIEnv * env, jobject, jlong words) {
+    return new_string(env, mg_asr_word_list_fingerprint(from_handle<WordList>(words)->list));
+}
+
+void free_word_list(JNIEnv *, jobject, jlong words) {
+    delete from_handle<WordList>(words);
+}
+
+// words 는 0 이어도 된다. { nodes_cpu, nodes_accelerator, matmul_accelerator_ratio }
 jdoubleArray transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring language, jint style,
-                        jlong start_sample, jstring scratch_dir, jlong token, jobject target) {
+                        jlong start_sample, jstring scratch_dir, jlong words, jlong token, jobject target) {
     const Utf8 path(env, wav_path);
     const Utf8 spoken(env, language);
     const Utf8 scratch(env, scratch_dir);
-    Sink       sink{ env, target, from_handle<mg_asr_cancel_token>(token) };
+    Sink       sink{ env, target, from_handle<mg_asr_cancel_token>(token), from_handle<WordList>(words) };
 
     mg_asr_params params = mg_asr_default_params();
     params.language      = spoken.c_str();
@@ -164,6 +281,7 @@ jdoubleArray transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, j
     params.cancel        = sink.cancel;
     params.on_piece      = on_piece;
     params.user_data     = &sink;
+    params.word_list     = sink.words != nullptr ? sink.words->list : nullptr;
 
     mg_asr_result * result = nullptr;
     const auto      status = mg_asr_transcribe_file(from_handle<mg_asr_engine>(engine), path.c_str(), &params, &result);
@@ -197,10 +315,11 @@ bool register_transcriber(JNIEnv * env) {
         return false;
     }
     g_on_piece = env->GetMethodID(sink, "onPiece", "(JJLjava/lang/String;[Ljava/lang/String;[JZ)V");
+    g_on_word_change = env->GetMethodID(sink, "onWordChange", "(Ljava/lang/String;Ljava/lang/String;IIIIF)V");
     g_on_chunk_end = env->GetMethodID(sink, "onChunkEnd", "(J)V");
     env->DeleteLocalRef(sink);
     jclass text = env->FindClass("java/lang/String");
-    if (g_on_piece == nullptr || g_on_chunk_end == nullptr || text == nullptr) {
+    if (g_on_piece == nullptr || g_on_word_change == nullptr || g_on_chunk_end == nullptr || text == nullptr) {
         return false;
     }
     g_string_class = static_cast<jclass>(env->NewGlobalRef(text));
@@ -214,8 +333,11 @@ bool register_transcriber(JNIEnv * env) {
                                 { "newToken", "()J", reinterpret_cast<void *>(new_token) },
                                 { "cancel", "(J)V", reinterpret_cast<void *>(cancel) },
                                 { "freeToken", "(J)V", reinterpret_cast<void *>(free_token) },
+                                { "newWordList", "([B)J", reinterpret_cast<void *>(new_word_list) },
+                                { "fingerprint", "(J)Ljava/lang/String;", reinterpret_cast<void *>(fingerprint) },
+                                { "freeWordList", "(J)V", reinterpret_cast<void *>(free_word_list) },
                                 { "transcribe",
-                                  "(JLjava/lang/String;Ljava/lang/String;IJLjava/lang/String;J"
+                                  "(JLjava/lang/String;Ljava/lang/String;IJLjava/lang/String;JJ"
                                   "Lapp/malgyeol/core/engine/jni/PieceSink;)[D",
                                   reinterpret_cast<void *>(transcribe) },
                             });

@@ -53,6 +53,23 @@ class MigrationTest {
         return rows
     }
 
+    /** 표마다 열과 행. 그 뒤에 표에 붙은 열은 보지 않고 견줄 수 있다. */
+    private class Tables(val columns: Map<String, String>, val rows: Map<String, List<List<String?>>>)
+
+    private suspend fun SQLiteConnection.tables(names: List<String>): Tables {
+        val columns = names.associateWith { table -> rows("PRAGMA table_info(`$table`)").joinToString { "`${it[1]}`" } }
+        return Tables(columns, select(columns))
+    }
+
+    private suspend fun SQLiteConnection.select(columns: Map<String, String>): Map<String, List<List<String?>>> =
+        columns.mapValues { (table, names) -> rows("SELECT $names FROM `$table`") }
+
+    /** 옛 앱이 적은 것이 하나도 바뀌지 않았고 가리키는 곳이 없는 행도 없다. */
+    private suspend fun assertKept(file: File, before: Tables) = sql(file) { connection ->
+        assertThat(connection.select(before.columns)).isEqualTo(before.rows)
+        assertThat(connection.rows("PRAGMA foreign_key_check")).isEmpty()
+    }
+
     private val version1 = listOf(
         "INSERT INTO folders VALUES (1, '회사', 0)",
         "INSERT INTO recordings VALUES ('a', '회의', 5, 60000, 100, 'SAVED', NULL, 0, 1, 1, 48000, 1, '마이크', NULL)",
@@ -75,10 +92,10 @@ class MigrationTest {
             "folders", "recordings", "markers", "recording_gaps", "processing_runs", "transcript_pieces", "words", "speaker_activity",
             "speakers", "word_speakers",
         )
-        val before = mutableMapOf<String, List<List<String?>>>()
+        lateinit var before: Tables
         create(file, version = 1) { connection ->
             for (it in version1) connection.execSQL(it)
-            for (table in kept) before[table] = connection.rows("SELECT * FROM $table")
+            before = connection.tables(kept)
         }
 
         val database = open(file)
@@ -104,10 +121,7 @@ class MigrationTest {
         assertThat(transcripts.observe("a").first().lines[1].text).isEqualTo("둘")
         database.close()
 
-        sql(file) { connection ->
-            for (table in kept) assertThat(connection.rows("SELECT * FROM $table")).isEqualTo(before[table])
-            assertThat(connection.rows("PRAGMA foreign_key_check")).isEmpty()
-        }
+        assertKept(file, before)
     }
 
     /** 버전 1 과 같은 녹음에, 고쳐 쓴 글과 나눈 줄과 사람이 만든 화자를 더했다. */
@@ -126,13 +140,11 @@ class MigrationTest {
     @Test
     fun `버전 2 의 발화마다 원문이 채워지고 나머지는 그대로다`() = runTest {
         val file = File(folder.root, "old.db")
-        val before = mutableMapOf<String, List<List<String?>>>()
-        suspend fun SQLiteConnection.all(): Map<String, List<List<String?>>> = rows("SELECT name FROM sqlite_master WHERE type = 'table'")
-            .map { it[0]!! }.filterNot { it.startsWith("sqlite_") || it.startsWith("room_") || it == "android_metadata" }
-            .associateWith { table -> rows("SELECT ${if (table == "utterances") UTTERANCE_2 else "*"} FROM $table") }
+        lateinit var before: Tables
         create(file, version = 2) { connection ->
             for (it in version2) connection.execSQL(it)
-            before += connection.all()
+            val all = connection.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { it[0]!! }
+            before = connection.tables(all.filterNot { it.startsWith("sqlite_") || it.startsWith("room_") || it == "android_metadata" })
         }
 
         val database = open(file)
@@ -148,15 +160,46 @@ class MigrationTest {
         assertThat(transcripts.observeSpeakerCounts().first()).containsExactly("a", 3)
         database.close()
 
-        sql(file) { connection ->
-            assertThat(connection.all()).isEqualTo(before)
-            assertThat(connection.rows("PRAGMA foreign_key_check")).isEmpty()
+        assertKept(file, before)
+    }
+
+    /** 버전 3 은 버전 2 에 발화의 원문이 붙은 것이다. */
+    private val version3 = version2 + listOf(
+        "UPDATE utterances SET original_text = '하나 둘 셋' WHERE id = 1",
+        "INSERT INTO dictionary_terms VALUES (2, '$DECOMPOSED', 1), (3, '하나뿐', NULL)",
+        "INSERT INTO dictionary_aliases VALUES (2, '말껼'), (2, '$DECOMPOSED 앱'), (2, '말결 앱')",
+    )
+
+    @Test
+    fun `버전 3 의 용어 사전이 자주 쓰는 단어로 모두 남는다`() = runTest {
+        val file = File(folder.root, "old.db")
+        val kept = listOf("transcript_pieces", "words", "speakers", "word_speakers", "utterances", "edits", "utterance_edits")
+        lateinit var before: Tables
+        create(file, version = 3) { connection ->
+            for (it in version3) connection.execSQL(it)
+            before = connection.tables(kept)
         }
+
+        val database = open(file)
+        val recordings = RecordingRepository(database, ProcessSession("시험"), RecordingFiles(folder.root), Dispatchers.IO)
+        val dictionary = DictionaryRepository(database, recordings) { it.length > 1 }
+        assertThat(dictionary.observe().first().map { Triple(it.text, it.heard.toSet(), it.folderId) }).containsExactly(
+            Triple("Figma", setOf("피그마"), null), Triple("말결", setOf("말껼", "말결 앱"), 1L), Triple("하나뿐", emptySet<String>(), null),
+        )
+        // 다음 전사부터 쓰인다. 하던 전사는 단어 없이 만들던 것이라 적어 둔 단어장이 없다.
+        assertThat(dictionary.listedFor("a").map { it.text }).containsExactly("말결", "Figma", "하나뿐")
+        val processing = ProcessingRepository(database)
+        assertThat(processing.observeRun(1).first()!!.usesWords).isTrue()
+        assertThat(processing.savedWords(1)).isEmpty()
+        assertThat(TranscriptRepository(database).observe("a").first().lines.flatMap { it.changes }).isEmpty()
+        database.close()
+
+        assertKept(file, before)
     }
 
     @Test
     fun `올라온 DB 와 새로 만든 DB 의 표가 같다`() = runTest {
-        val olds = listOf(1, 2).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
+        val olds = listOf(1, 2, 3).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
         val shapes = (olds + File(folder.root, "new.db")).map { file ->
             open(file).run { transcripts().pieces("a"); close() }
             sql(file) { connection ->
@@ -175,6 +218,9 @@ class MigrationTest {
     }
 
     private companion object {
+        /** 풀어쓴(NFD) 「말결」. */
+        const val DECOMPOSED = "\u1106\u1161\u11AF\u1100\u1167\u11AF"
+
         /** 버전 2 의 utterances 가 가진 열. */
         const val UTTERANCE_2 = "id, run_id, first_word, last_word, piece, start_ms, end_ms, speaker_id, " +
             "edited_text, edited_speaker_set, edited_speaker_id, split_from"

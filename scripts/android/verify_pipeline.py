@@ -4,7 +4,7 @@
 # ///
 """설치된 디버그 앱으로 녹음 하나를 끝까지 처리하고, 같은 소리를 이 컴퓨터의 도구로 돌린 결과와 견준다.
 
-    uv run scripts/android/verify_pipeline.py -s <serial> [--kill] [--controls] [--language en] [--keep <폴더>] a.wav [b.wav ...]
+    uv run scripts/android/verify_pipeline.py -s <serial> [--kill] [--controls] [--language en] [--words <단어.tsv>] [--keep <폴더>] a.wav [b.wav ...]
 
 WAV 여러 개는 0.8초씩 띄워 잇는다. 48kHz 로 올려 앱의 녹음 자리에 두므로 앱의 표본율 변환까지 거친다.
 이 컴퓨터의 도구에는 앱이 실제로 엔진에 넣은 16kHz 파일을 꺼내 준다.
@@ -17,6 +17,9 @@ scripts/asr/build_android.sh 가 만든 mg-asr 을 같은 기기에서 같은 16
 
   --language  모델이 같은 말을 되풀이해 토막으로 다시 푸는 조각은 한국어 자료에서 아직 못 찾았다. 그 길을 지나게 하려면
               bench/asr/tests/test_repeat.py 의 AMI 구간을 en 으로 돌린다.
+
+  --words     자주 쓰는 단어를 등록해 두고 전사한다. 한 줄에 단어 하나, 발음은 탭으로 나눠 뒤에 쓴다(mg-asr --words 와 같은 꼴).
+              --kill 과 함께 쓰면 전사하는 도중에 단어장을 비워, 이어서 해도 시작할 때의 단어를 끝까지 쓰는지도 본다.
 
 앱의 자료(app.malgyeol.debug)를 비운다. 에뮬레이터에서만 쓴다. 전사한 글은 --keep 폴더에만 남긴다.
 필요한 것: 이 저장소의 PC 빌드(cmake --build native/build/host), scripts/align/test.sh 가 만든 라이브러리.
@@ -39,6 +42,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import soxr
@@ -207,6 +211,32 @@ def install_models(device: Device) -> None:
             device.write(Path(draft.name), f"{folder}/receipt.json")
 
 
+class Choice(NamedTuple):
+    language: str
+    words: Path | None
+
+    def terms(self) -> list[list[str]]:
+        return [line.split("\t") for line in self.words.read_text().splitlines() if line] if self.words else []
+
+
+def write_dictionary(device: Device, terms: list[list[str]]) -> None:
+    """앱을 끈 채로 단어장을 이것만 든 것으로 바꾼다."""
+    def quoted(text: str) -> str:
+        return "'" + text.replace("'", "''") + "'"
+
+    sql = ["DELETE FROM dictionary_terms;"]
+    for i, (text, *readings) in enumerate(terms, 1):
+        sql.append(f"INSERT INTO dictionary_terms (id, text) VALUES ({i}, {quoted(text)});")
+        sql += [f"INSERT INTO dictionary_aliases (term_id, text) VALUES ({i}, {quoted(reading)});" for reading in readings]
+    with tempfile.NamedTemporaryFile("w") as draft:
+        # 외래 키를 켜야 지운 단어의 발음도 함께 지워진다.
+        draft.write("\n".join(["PRAGMA foreign_keys = ON;", "BEGIN;", *sql, "COMMIT;"]))
+        draft.flush()
+        device.write(Path(draft.name), "cache/words.sql")
+    device.app(f"sqlite3 {DATABASE} < cache/words.sql; rm cache/words.sql")
+    assert device.query("select count(*) from dictionary_terms") == [[str(len(terms))]]
+
+
 def seed_recording(device: Device, recording: Path) -> None:
     """녹음 파일만 둔다. 앱을 열면 복구가 목록에 올린다."""
     device.stop()
@@ -329,6 +359,12 @@ def read_result(path: Path) -> dict:
         "words": db.execute(
             "select text, start_ms, end_ms, piece from words where run_id = ? order by ordinal", (asr,)
         ).fetchall(),
+        "changes": db.execute(
+            "select first_word, last_word - first_word + 1, original, substr(p.text, text_start + 1, text_end - text_start), word"
+            " from word_changes c join transcript_pieces p on p.run_id = c.run_id and p.ordinal = c.piece"
+            " where c.run_id = ? order by c.ordinal", (asr,),
+        ).fetchall(),
+        "snapshots": db.execute("select count(*) from run_words").fetchone()[0],
         "speakers": db.execute(
             f"select {slot.format('speaker_id')}, confidence, is_uncertain, is_overlapped, {slot.format('other_speaker_id')}"
             " from word_speakers where run_id = ? order by word", (asr,),
@@ -344,9 +380,10 @@ def read_result(path: Path) -> dict:
 # ---- 견주기 ----
 
 
-def run_on_pc(speech: Path, folder: Path, language: str) -> dict:
+def run_on_pc(speech: Path, folder: Path, choice: Choice) -> dict:
+    listed = ["--words", choice.words] if choice.words else []
     said = subprocess.run(
-        [TOOLS / "asr/mg-asr", "--model", ASR_MODEL, "--backend", "cpu", "--language", language, "--pieces", speech],
+        [TOOLS / "asr/mg-asr", "--model", ASR_MODEL, "--backend", "cpu", "--language", choice.language, *listed, "--pieces", speech],
         check=True, capture_output=True, text=True,
     )
     result = json.loads(said.stdout.strip().splitlines()[-1])
@@ -401,7 +438,7 @@ class Checks:
         print(f"  {'같음' if ok else '다름'}  {name}{'  ' + detail if detail else ''}", flush=True)
 
 
-def compare_with_pc(checks: Checks, app: dict, pc: dict) -> None:
+def compare_with_pc(checks: Checks, app: dict, pc: dict, terms: list[list[str]]) -> None:
     said = pc["asr"]
     ours, theirs = [w[:3] for w in app["words"]], [tuple(w) for w in said["words"]]
     text = " ".join(piece[2].strip() for piece in app["pieces"] if piece[2].strip())
@@ -423,6 +460,13 @@ def compare_with_pc(checks: Checks, app: dict, pc: dict) -> None:
         f"단어 {len(ours)}개 가운데 {max(len(ours), len(theirs)) - len(pairs)}개가 다름, 같은 단어의 시각 차이 최대 {drift}ms",
     )
 
+    changes = [
+        (change["first_word"], change["word_count"], change["original"], change["text"], terms[change["list_index"]][0])
+        for change in said.get("changes", [])
+    ]
+    checks.check("자주 쓰는 단어로 바꾼 곳", changes == app["changes"], f"{len(changes)}군데")
+    checks.check("끝난 뒤에 남지 않는 단어장 사본", app["snapshots"] == 0)
+
     probabilities = pc["probabilities"]
     same_shape = probabilities.shape == app["probabilities"].shape
     gap = float(np.abs(probabilities - app["probabilities"]).max()) if same_shape else float("nan")
@@ -439,6 +483,7 @@ def compare_with_pc(checks: Checks, app: dict, pc: dict) -> None:
 def compare_runs(checks: Checks, whole: dict, resumed: dict) -> None:
     for key, name in (
         ("runs", "엔진 기록"), ("pieces", "조각"), ("words", "단어와 시각"), ("speakers", "단어의 화자"), ("utterances", "발화"),
+        ("changes", "자주 쓰는 단어로 바꾼 곳"),
     ):
         checks.check(name, whole[key] == resumed[key], "" if whole[key] == resumed[key] else f"{whole[key]} != {resumed[key]}"[:400])
     a, b = whole["probabilities"], resumed["probabilities"]
@@ -449,38 +494,44 @@ def compare_runs(checks: Checks, whole: dict, resumed: dict) -> None:
 # ---- 흐름 ----
 
 
-def start(device: Device, recording: Path, language: str) -> Progress:
+def start(device: Device, recording: Path, choice: Choice) -> Progress:
     """녹음을 두고 전사를 시작한다. 앱에는 언어를 고르는 자리가 없어, 한국어가 아니면 막 시작한 처리의 언어를 바꿔 잇는다."""
     seed_recording(device, recording)
-    press(device, "전사 시작")
-    if language != "ko":
+    if choice.words:
         device.stop()
-        letters = ",".join(str(ord(letter)) for letter in language)  # 따옴표가 이미 두 겹이라 글자 번호로 적는다
+        write_dictionary(device, choice.terms())
+        device.open()
+        device.tap("되살린 녹음")
+    press(device, "전사 시작")
+    if choice.language != "ko":
+        device.stop()
+        letters = ",".join(str(ord(letter)) for letter in choice.language)  # 따옴표가 이미 두 겹이라 글자 번호로 적는다
         device.app(f'sqlite3 {DATABASE} "update processing_runs set language = char({letters})"')
-        assert device.query("select distinct language from processing_runs") == [[language]]
+        assert device.query("select distinct language from processing_runs") == [[choice.language]]
         device.open()
         device.sleep()
     return Progress(device)
 
 
-def process_whole(device: Device, recording: Path, folder: Path, language: str) -> tuple[dict, Progress]:
-    progress = start(device, recording, language)
+def process_whole(device: Device, recording: Path, folder: Path, choice: Choice) -> tuple[dict, Progress]:
+    progress = start(device, recording, choice)
     pull_speech(device, progress, folder / "speech16k.wav")
     progress.wait(is_done, "끝")
     return dump(device, folder / "whole"), progress
 
 
-def process_with_kills(device: Device, recording: Path, folder: Path, language: str) -> dict:
-    progress = start(device, recording, language)
+def process_with_kills(device: Device, recording: Path, folder: Path, choice: Choice) -> dict:
+    progress = start(device, recording, choice)
 
     def samples(stage: str):
         return lambda runs: runs.get(stage, ("", 0, ""))[1]
 
-    def reopen(what: str, is_there) -> None:
+    def reopen(what: str, is_there, while_closed=lambda: None) -> None:
         before = progress.look()
         device.stop()
         if not is_there(before):
             sys.exit(f"{what}에 죽이려 했으나 이미 지나갔다: {before}. 더 긴 소리로 한다.")
+        while_closed()
         device.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
         device.open()
         time.sleep(3)
@@ -492,7 +543,7 @@ def process_with_kills(device: Device, recording: Path, folder: Path, language: 
     time.sleep(1)
     reopen("첫 조각이 끝나기 전", lambda runs: said(runs) == 0)
     progress.wait(lambda runs: said(runs) > 0, "전사 첫 조각")
-    reopen("전사 도중", lambda runs: runs["TRANSCRIBE"][0] == "RUNNING")
+    reopen("전사 도중", lambda runs: runs["TRANSCRIBE"][0] == "RUNNING", while_closed=lambda: write_dictionary(device, []))
 
     reached = said(progress.look())
     progress.wait(lambda runs: said(runs) > reached or runs["TRANSCRIBE"][0] == "DONE", "전사 다음 조각")
@@ -521,7 +572,7 @@ def process_with_kills(device: Device, recording: Path, folder: Path, language: 
     return dump(device, folder / "resumed")
 
 
-def process_with_controls(device: Device, recording: Path, folder: Path, _language: str) -> dict:
+def process_with_controls(device: Device, recording: Path, folder: Path, _choice: Choice) -> dict:
     """뜨거울 때, 사용자가 멈출 때, 시스템이 정한 시간을 다 썼을 때 쉬고 잇는지 본다."""
     seed_recording(device, recording)
     progress = Progress(device)
@@ -601,11 +652,13 @@ def main() -> None:
     parser.add_argument("--kill", action="store_true")
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--language", default="ko")
+    parser.add_argument("--words", type=Path)
     parser.add_argument("--keep", type=Path)
     parser.add_argument("audio", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.controls and args.language != "ko":
-        parser.error("--controls 는 한국어로만 한다")
+    choice = Choice(args.language, args.words)
+    if args.controls and choice != Choice("ko", None):
+        parser.error("--controls 는 한국어로, 단어 없이만 한다")
 
     device = Device(args.serial)
     checks = Checks()
@@ -617,20 +670,20 @@ def main() -> None:
         install_models(device)
 
         print(f"== 한 번에 처리 ({seconds:.1f}초 녹음)", flush=True)
-        whole, progress = process_whole(device, recording, folder, args.language)
+        whole, progress = process_whole(device, recording, folder, choice)
         for run in whole["runs"]:
             stage, spent, peak = run[0], progress.spent.get(run[0], 0), progress.peak.get(run[0], {})
             print(f"  {stage}: {run[1:8]}")
             print(f"    약 {spent:.0f}초, 엔진 메모리 최대 " + ", ".join(f"{k} {v // 1024}MB" for k, v in sorted(peak.items())))
         print("== 이 컴퓨터의 도구와 견주기", flush=True)
-        compare_with_pc(checks, whole, run_on_pc(folder / "speech16k.wav", folder, args.language))
+        compare_with_pc(checks, whole, run_on_pc(folder / "speech16k.wav", folder, choice), choice.terms())
         for wanted, title, process in (
             (args.kill, "죽이고 이어서 처리", process_with_kills),
             (args.controls, "쉬고 멈추며 처리", process_with_controls),
         ):
             if wanted:
                 print(f"== {title}", flush=True)
-                resumed = process(device, recording, folder, args.language)
+                resumed = process(device, recording, folder, choice)
                 print("== 한 번에 처리한 것과 견주기", flush=True)
                 compare_runs(checks, whole, resumed)
     print("통과" if checks.failed == 0 else f"다른 것 {checks.failed}가지")

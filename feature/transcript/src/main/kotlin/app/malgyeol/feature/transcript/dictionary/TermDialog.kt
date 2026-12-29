@@ -14,13 +14,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.Term
+import app.malgyeol.core.database.model.TermRefusal
+import app.malgyeol.core.database.model.toTermText
 import app.malgyeol.core.ui.AppDialog
 import app.malgyeol.core.ui.AppMenu
 import app.malgyeol.core.ui.AppTextField
@@ -30,15 +34,21 @@ import app.malgyeol.core.ui.MenuItem
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.feature.transcript.R
+import kotlinx.coroutines.launch
 import app.malgyeol.core.ui.R as UiR
 
-/** 용어 하나를 넣거나 고친다. [onDelete] 가 null 이면 새 용어다. */
+/**
+ * 단어 하나를 넣거나 고친다.
+ *
+ * @param onSave 넣지 못했으면 그 까닭을 돌려준다. 그때는 창을 닫지 않는다.
+ * @param onDelete null 이면 새 단어다.
+ */
 @Composable
 internal fun TermDialog(
     term: Term,
     folders: List<Folder>,
     currentFolderId: Long?,
-    onSave: (Term) -> Unit,
+    onSave: suspend (Term) -> TermRefusal?,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -46,6 +56,9 @@ internal fun TermDialog(
     var heard by rememberSaveable { mutableStateOf(term.heard.joinToString("\n")) }
     var folderId by rememberSaveable { mutableStateOf(term.folderId) }
     var isDeleting by rememberSaveable { mutableStateOf(false) }
+    var refusal by remember(text, heard) { mutableStateOf<TermRefusal?>(null) }
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
     if (isDeleting && onDelete != null) {
         DestructiveDialog(
             stringResource(R.string.dictionary_delete_title), stringResource(R.string.dictionary_delete_body, term.text),
@@ -56,17 +69,35 @@ internal fun TermDialog(
     val heardList = heard.lines().filter(String::isNotBlank)
     AppDialog(
         stringResource(if (onDelete == null) R.string.dictionary_add else R.string.dictionary_edit), onDismiss,
-        confirm = DialogAction(stringResource(UiR.string.ui_save), text.isNotBlank() && heardList.isNotEmpty()) {
-            onSave(Term(term.id, text, heardList, folderId))
-            onDismiss()
+        confirm = DialogAction(stringResource(UiR.string.ui_save), text.isNotBlank()) {
+            scope.launch {
+                refusal = onSave(Term(term.id, text, heardList, folderId))
+                if (refusal == null) onDismiss()
+            }
         },
         dismiss = cancelAction(onDismiss),
     ) {
         Column(Modifier.padding(horizontal = SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AppTextField(text, { text = it }, Modifier.fillMaxWidth(), label = stringResource(R.string.dictionary_term), singleLine = true)
+            // 발음이 모자란 것과 넘치는 것은 발음 칸에, 나머지는 단어 칸에 알린다.
+            val isAboutHeard = refusal?.let { it.reason == TermRefusal.Reason.TOO_MANY_READINGS || it.text != text.toTermText() }
+            AppTextField(
+                text, { text = it }, Modifier.fillMaxWidth(),
+                label = stringResource(R.string.dictionary_term),
+                error = refusal?.takeIf { isAboutHeard == false }?.let { resources.whyRefused(it.reason) },
+                singleLine = true,
+            )
             AppTextField(
                 heard, { heard = it }, Modifier.fillMaxWidth(),
-                label = stringResource(R.string.dictionary_heard), help = stringResource(R.string.dictionary_heard_help), minLines = 2,
+                label = stringResource(R.string.dictionary_heard),
+                help = when {
+                    heardList.isNotEmpty() && text.isNotBlank() -> stringResource(R.string.dictionary_heard_effect, heardList.first().trim(), text.trim())
+                    text.needsReading() -> stringResource(R.string.dictionary_heard_wanted)
+                    else -> stringResource(R.string.dictionary_heard_help)
+                },
+                error = refusal?.takeIf { isAboutHeard == true }?.let {
+                    if (it.reason == TermRefusal.Reason.TOO_MANY_READINGS) resources.whyRefused(it.reason) else resources.refusalText(it)
+                },
+                minLines = 2,
             )
             if (folders.isNotEmpty()) FolderPicker(folderId, folders, currentFolderId) { folderId = it }
             if (onDelete != null) {

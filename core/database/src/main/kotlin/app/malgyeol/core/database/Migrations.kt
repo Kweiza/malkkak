@@ -3,6 +3,7 @@ package app.malgyeol.core.database
 import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
+import app.malgyeol.core.database.model.toTermText
 
 /**
  * 1 → 2: 고친 것을 원본과 따로 두고, 고치기를 묶음으로 기록하고, 용어 사전을 더한다.
@@ -99,6 +100,57 @@ internal val MIGRATION_2_3 = object : Migration(2, 3) {
             ) END, '')
         """,
     )
+}
+
+/**
+ * 3 → 4: 용어 사전을 자주 쓰는 단어로 합친다. 표는 그대로 쓰고, 엔진이 완성형 한글만 알아보므로 적힌 꼴만 맞춘다.
+ *
+ * 전사마다 단어장을 쓸지, 시작할 때의 단어장, 바꿔 적은 자리도 적기 시작한다. 하던 전사는 단어 없이 만들던 것이라
+ * 적어 둔 단어장이 없고, 그대로 이어진다.
+ */
+internal val MIGRATION_3_4 = object : Migration(3, 4) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execAll(STATEMENTS)
+        connection.rewrite("SELECT `id`, `text` FROM `dictionary_terms`") { id, _, new ->
+            run("UPDATE `dictionary_terms` SET `text` = ? WHERE `id` = ?", new, id)
+        }
+        connection.rewrite("SELECT `term_id`, `text` FROM `dictionary_aliases`") { id, old, new ->
+            // 완성형으로 적은 같은 말이 이미 있으면 하나만 남는다.
+            run("INSERT OR IGNORE INTO `dictionary_aliases` (`term_id`, `text`) VALUES (?, ?)", id, new)
+            run("DELETE FROM `dictionary_aliases` WHERE `term_id` = ? AND `text` = ?", id, old)
+        }
+    }
+
+    private val STATEMENTS = listOf(
+        "ALTER TABLE `processing_runs` ADD COLUMN `uses_words` INTEGER NOT NULL DEFAULT 1",
+        """
+        CREATE TABLE `run_words` (`run_id` INTEGER NOT NULL, `words` TEXT NOT NULL, PRIMARY KEY(`run_id`),
+        FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+        """,
+        """
+        CREATE TABLE `word_changes` (`run_id` INTEGER NOT NULL, `ordinal` INTEGER NOT NULL, `piece` INTEGER NOT NULL,
+        `text_start` INTEGER NOT NULL, `text_end` INTEGER NOT NULL, `first_word` INTEGER, `last_word` INTEGER,
+        `word` TEXT NOT NULL, `original` TEXT NOT NULL, `score_gap` REAL NOT NULL, PRIMARY KEY(`run_id`, `ordinal`),
+        FOREIGN KEY(`run_id`, `piece`) REFERENCES `transcript_pieces`(`run_id`, `ordinal`) ON UPDATE NO ACTION ON DELETE CASCADE )
+        """,
+        "CREATE INDEX `index_word_changes_run_id_piece` ON `word_changes` (`run_id`, `piece`)",
+    )
+}
+
+/** [query] 가 준 (번호, 글) 가운데 꼴이 달라질 것만 [write] 로 고친다. */
+private fun SQLiteConnection.rewrite(query: String, write: SQLiteConnection.(id: Long, old: String, new: String) -> Unit) {
+    val rows = prepare(query).use { row -> buildList { while (row.step()) add(row.getLong(0) to row.getText(1)) } }
+    for ((id, old) in rows) {
+        val new = old.toTermText()
+        if (new != old && new.isNotEmpty()) write(id, old, new)
+    }
+}
+
+private fun SQLiteConnection.run(sql: String, vararg values: Any) = prepare(sql).use { statement ->
+    values.forEachIndexed { i, value ->
+        if (value is Long) statement.bindLong(i + 1, value) else statement.bindText(i + 1, value as String)
+    }
+    statement.step()
 }
 
 private fun SQLiteConnection.execAll(statements: List<String>) = statements.forEach { execSQL(it.trimIndent()) }

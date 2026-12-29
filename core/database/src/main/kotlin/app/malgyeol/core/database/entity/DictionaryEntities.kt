@@ -6,7 +6,7 @@ import androidx.room3.ForeignKey
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
-/** 용어 사전의 바른 말. [folderId] 가 있으면 그 폴더의 녹음에만 쓴다. 폴더를 지워도 용어는 남아 모든 녹음에 쓰인다. */
+/** 자주 쓰는 단어. [folderId] 가 있으면 그 폴더의 녹음에만 쓴다. 폴더를 지워도 단어는 남아 모든 녹음에 쓰인다. */
 @Entity(
     tableName = "dictionary_terms",
     foreignKeys = [
@@ -25,7 +25,7 @@ data class DictionaryTermEntity(
     @ColumnInfo(name = "folder_id") val folderId: Long?,
 )
 
-/** 받아 적은 글에 바른 말 대신 적히는 말. */
+/** 단어의 발음이거나, 받아 적은 글에 단어 대신 적히는 말. 둘은 쓰임이 같아 가르지 않는다. */
 @Entity(
     tableName = "dictionary_aliases",
     primaryKeys = ["term_id", "text"],

@@ -2,7 +2,6 @@ package app.malgyeol.feature.transcript
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +24,7 @@ import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.processing.StartChoice
 import app.malgyeol.core.processing.label
 import app.malgyeol.core.processing.message
 import app.malgyeol.core.processing.title
@@ -36,18 +36,24 @@ import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.ProgressLine
 import app.malgyeol.core.ui.SheetPadding
+import app.malgyeol.core.ui.SwitchRow
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.core.ui.tabular
 
-/** 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 빠짐없이 끝난 뒤에는 없다. */
+/**
+ * 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 빠짐없이 끝난 뒤에는 없다.
+ *
+ * @param wordCount 이 녹음을 전사할 때 쓸 자주 쓰는 단어의 수.
+ */
 @Composable
 internal fun ProcessingPanel(
     status: ProcessingStatus,
     hasModel: Boolean,
     hasSpeakerModel: Boolean,
     defaultStyle: TranscriptStyle,
-    onStart: (TranscriptStyle) -> Unit,
+    wordCount: Int,
+    onStart: (StartChoice) -> Unit,
     onStop: () -> Unit,
     onResume: () -> Unit,
     onSeparateSpeakers: () -> Unit,
@@ -57,7 +63,7 @@ internal fun ProcessingPanel(
     Panel {
         Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
-                ProcessingStatus.None -> if (hasModel) StartForm(defaultStyle, onStart) else MissingModel(onOpenModels)
+                ProcessingStatus.None -> if (hasModel) StartForm(defaultStyle, wordCount, onStart) else MissingModel(onOpenModels)
                 is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onOpenModels)
                 is ProcessingStatus.Done -> MissingSpeakers(hasSpeakerModel, onSeparateSpeakers, onOpenModels)
             }
@@ -87,16 +93,24 @@ private fun MissingSpeakers(hasModel: Boolean, onSeparate: () -> Unit, onOpenMod
 }
 
 @Composable
-private fun StartForm(defaultStyle: TranscriptStyle, onStart: (TranscriptStyle) -> Unit) {
-    var style by rememberSaveable(defaultStyle) { mutableStateOf(defaultStyle) }
+private fun StartForm(defaultStyle: TranscriptStyle, wordCount: Int, onStart: (StartChoice) -> Unit) {
+    var choice by rememberSaveable(defaultStyle) { mutableStateOf(StartChoice(defaultStyle)) }
     TitleAndDescription(stringResource(R.string.transcript_waiting_title), stringResource(R.string.transcript_waiting_body))
-    StylePicker(style) { style = it }
-    Button({ onStart(style) }, WideButton) { Text(stringResource(R.string.transcript_start)) }
+    StartOptions(choice, wordCount) { choice = it }
+    Button({ onStart(choice) }, WideButton) { Text(stringResource(R.string.transcript_start)) }
 }
 
+/** 전사할 때마다 고르는 것. 등록한 단어가 없으면 단어를 쓸지 묻지 않는다. */
 @Composable
-private fun StylePicker(chosen: TranscriptStyle, onChoose: (TranscriptStyle) -> Unit) =
-    ChoiceRow(TranscriptStyle.entries, chosen, { stringResource(it.label()) }, onChoose)
+private fun StartOptions(choice: StartChoice, wordCount: Int, onChange: (StartChoice) -> Unit) {
+    ChoiceRow(TranscriptStyle.entries, choice.style, { stringResource(it.label()) }, { onChange(choice.copy(style = it)) })
+    if (wordCount > 0) {
+        SwitchRow(
+            stringResource(R.string.transcript_use_words), stringResource(R.string.transcript_use_words_body, wordCount),
+            choice.usesWords, inset = 0.dp,
+        ) { onChange(choice.copy(usesWords = it)) }
+    }
+}
 
 @Composable
 private fun Progress(
@@ -135,15 +149,15 @@ private fun Progress(
 
 /** 다시 하면 지금 결과가 지워진다. 방식을 바꾸려고 다시 하는 일이 많아 여기서 함께 고른다. */
 @Composable
-internal fun RestartDialog(defaultStyle: TranscriptStyle, onRestart: (TranscriptStyle) -> Unit, onDismiss: () -> Unit) {
-    var style by rememberSaveable(defaultStyle) { mutableStateOf(defaultStyle) }
+internal fun RestartDialog(defaultStyle: TranscriptStyle, wordCount: Int, onRestart: (StartChoice) -> Unit, onDismiss: () -> Unit) {
+    var choice by rememberSaveable(defaultStyle) { mutableStateOf(StartChoice(defaultStyle)) }
     AppDialog(
         stringResource(R.string.transcript_restart_title), onDismiss,
-        confirm = DialogAction(stringResource(R.string.transcript_restart_action), isDestructive = true) { onRestart(style); onDismiss() },
+        confirm = DialogAction(stringResource(R.string.transcript_restart_action), isDestructive = true) { onRestart(choice); onDismiss() },
         dismiss = cancelAction(onDismiss),
     ) {
         DialogText(stringResource(R.string.transcript_restart_body))
-        Box(Modifier.padding(start = SheetPadding, top = 16.dp, end = SheetPadding)) { StylePicker(style) { style = it } }
+        Column(Modifier.padding(start = SheetPadding, top = 16.dp, end = SheetPadding)) { StartOptions(choice, wordCount) { choice = it } }
     }
 }
 

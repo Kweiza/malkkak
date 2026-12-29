@@ -1,5 +1,7 @@
 package app.malgyeol.core.database.model
 
+import app.malgyeol.core.common.text.tidy
+
 /** 고친 기록 하나. 되돌려도 기록은 남는다. */
 data class TranscriptEdit(val id: Long, val createdAt: Long, val isUndone: Boolean, val change: EditChange)
 
@@ -7,8 +9,11 @@ sealed interface EditChange {
     /** 사람이 글을 고쳤다. */
     data class Text(val change: TextChange) : EditChange
 
-    /** 용어 사전의 규칙으로 바꿨다. */
+    /** 자주 쓰는 단어를 전사한 글에서 찾아 바꿨다. */
     data class Terms(val changes: List<TextChange>) : EditChange
+
+    /** 받아 적을 때 자주 쓰는 단어로 바꿔 적은 곳을 원래 들린 말로 되돌렸다. */
+    data class Reverted(val changes: List<TextChange>) : EditChange
 
     /** 발화의 화자를 바꿨다. [to] 가 null 이면 「화자 모름」이다. */
     data class Speakers(val lines: List<LinePlace>, val to: Speaker?) : EditChange
@@ -32,6 +37,7 @@ val EditChange.lines: List<LinePlace>
     get() = when (this) {
         is EditChange.Text -> listOf(change.line)
         is EditChange.Terms -> changes.map { it.line }
+        is EditChange.Reverted -> changes.map { it.line }
         is EditChange.Speakers -> lines
         is EditChange.Split -> listOf(line)
         is EditChange.Rename, is EditChange.Merge, is EditChange.Unmerge -> emptyList()
@@ -67,3 +73,11 @@ data class LineSplit(
     val firstText: String,
     val secondText: String,
 )
+
+/** [pick] 이 고른 곳을 원래 들린 말로 되돌린 글. 이미 되돌린 곳은 그대로 둔다. */
+fun List<TranscriptLine>.reverting(pick: (LineChange) -> Boolean): List<TextChange> = mapNotNull { line ->
+    val picked = if (line.isEditable) line.changes.filter { !it.isReverted && pick(it) } else emptyList()
+    if (picked.isEmpty()) return@mapNotNull null
+    val after = picked.sortedByDescending { it.start }.fold(line.text) { text, change -> text.replaceRange(change.start, change.end, change.original) }
+    TextChange(LinePlace(line.id, line.startMillis), line.text, after.tidy())
+}

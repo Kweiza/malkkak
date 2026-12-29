@@ -1,0 +1,84 @@
+package app.malgyeol.e2e
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** 설정에서 자주 쓰는 단어를 넣고, 고치고, 찾고, 지운다. 받지 않는 말은 앱에 든 엔진이 가린다. */
+@RunWith(AndroidJUnit4::class)
+class WordListFlowTest {
+    private val app = MalgyeolRobot()
+
+    @Before
+    fun setUp() {
+        app.prepare()
+        app.launch()
+        app.tapDescription("설정")
+        app.scrollToText("자주 쓰는 단어")
+        app.tapText("자주 쓰는 단어")
+    }
+
+    @After
+    fun tearDown() = app.forceStop()
+
+    @Test
+    fun 받지_않는_말은_그_칸에서_까닭을_알린다() {
+        app.tapText("단어 넣기")
+        app.seeText("소리 나는 대로 한 줄에 하나씩 적으세요. 없어도 돼요.")
+        app.typeText("system", field = 0)
+        app.seeText("영어 단어는 발음도 적어야 잘 알아들어요. 한 줄에 하나씩 적으세요.")
+        app.typeText("아", field = 1)
+        app.tapText("저장")
+        app.seeText("‘아’: $TOO_SHORT")
+        app.typeText("아", field = 0)
+        app.typeText("시스템", field = 1)
+        app.tapText("저장")
+        app.seeText(TOO_SHORT)
+        app.typeText("가".repeat(41), field = 0)
+        app.tapText("저장")
+        app.seeText("너무 길어요. 한글로 40자까지 적을 수 있어요.")
+        app.typeText("system", field = 0)
+        app.typeText((1..9).joinToString("\n") { "시스템$it" }, field = 1)
+        app.tapText("저장")
+        app.seeText("발음은 단어마다 8개까지 넣을 수 있어요.")
+        app.typeText("시스템", field = 1)
+        app.tapText("저장")
+        app.seeText("단어 1개")
+        app.seeText("시스템")
+        app.device.pressBack()
+        app.scrollToText("넣어 둔 단어 1개")
+    }
+
+    @Test
+    fun 여러_개를_붙여_넣고_찾아서_지운다() {
+        app.tapDescription("더 보기")
+        app.tapText("여러 개 붙여 넣기")
+        app.typeText("Figma, 피그마, 픽마\n클로바노트\n아\nGitHub, 아")
+        app.tapText("단어 4개 넣기")
+        app.seeText("단어 3개를 넣었어요")
+        app.see(By.textContains("넣지 못한 말이 있어요.\n‘아’: $TOO_SHORT\n\n넣지 못한 말은 붙여 넣는 칸에 남겨 뒀어요."))
+        app.tapText("확인")
+        app.seeText("단어 3개")
+        app.seeText("피그마, 픽마")
+        app.seeText("발음을 적으면 더 잘 알아들어요")
+
+        app.tapDescription("단어나 발음 찾기")
+        app.typeText("클로바 노트")
+        app.gone(By.text("Figma"))
+        app.tapText("클로바노트")
+        app.seeText("단어 고치기")
+        app.tapText("삭제")
+        app.seeText("단어를 지울까요?")
+        app.tapText("삭제")
+        app.seeText("찾는 단어가 없어요.")
+        app.tapDescription("뒤로")
+        app.seeText("단어 2개")
+    }
+
+    private companion object {
+        const val TOO_SHORT = "소리로 알아듣기에 너무 짧아요. 한글, 영문, 숫자로 더 길게 적어 주세요."
+    }
+}

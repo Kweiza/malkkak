@@ -18,6 +18,9 @@ class Spoken(val slot: Int, vararg val words: Pair<Int, String>, val isUncertain
     }
 }
 
+/** 받아 적을 때 자주 쓰는 단어 [term] 으로 바꿔 적은 낱말. [line] 과 [word] 는 줄과, 그 줄 안에서의 순번이다(0 부터). */
+class Reworded(val line: Int, val word: Int, val term: String, val heard: String)
+
 /** 전사하지 못한 구간. */
 class Unheard(val startMillis: Int, val endMillis: Int) : SeedLine
 
@@ -31,6 +34,7 @@ fun transcriptStatements(
     lines: List<SeedLine>,
     version: Int = LATEST,
     names: Map<Int, String> = emptyMap(),
+    changes: List<Reworded> = emptyList(),
 ): List<String> = buildList {
     add(
         "INSERT INTO processing_runs (id, recording_id, stage, state, processed_samples, total_samples, idle_starts, created_at, updated_at) " +
@@ -61,6 +65,15 @@ fun transcriptStatements(
             }
         }
     }
+    changes.forEachIndexed { i, change ->
+        val line = lines[change.line] as Spoken
+        val start = line.words.take(change.word).sumOf { it.second.length + 1 }
+        val word = lines.take(change.line).filterIsInstance<Spoken>().sumOf { it.words.size } + change.word
+        add(
+            "INSERT INTO word_changes VALUES (1, $i, ${change.line}, $start, ${start + line.words[change.word].second.length}, " +
+                "$word, $word, ${change.term.quoted()}, ${change.heard.quoted()}, 1.0)",
+        )
+    }
 }
 
 private fun pieceOf(ordinal: Int, startMillis: Int, endMillis: Int, text: String, isFailed: Boolean) =
@@ -74,7 +87,14 @@ fun String?.quoted(): String = if (this == null) "NULL" else "'${replace("'", "'
  *
  * [version] 버전의 앱이 만든 것과 같은 DB 를 새로 만들므로 앱을 열기 전에 부른다. [then] 은 전사를 넣은 뒤에 실행한다.
  */
-fun MalgyeolRobot.seedRecording(title: String, seconds: Int, lines: List<SeedLine>, version: Int = LATEST, then: List<String> = emptyList()) {
+fun MalgyeolRobot.seedRecording(
+    title: String,
+    seconds: Int,
+    lines: List<SeedLine>,
+    version: Int = LATEST,
+    then: List<String> = emptyList(),
+    changes: List<Reworded> = emptyList(),
+) {
     val bytes = seconds * 1000 * SAMPLES_PER_MILLI * 2
     val audio = "files/recordings/$RECORDING/audio.wav"
     writeAppFile(audio, wavHeader(bytes))
@@ -82,7 +102,7 @@ fun MalgyeolRobot.seedRecording(title: String, seconds: Int, lines: List<SeedLin
     shell("run-as $packageName truncate -s ${WAV_HEADER_BYTES + bytes} $audio")
     val recording = "INSERT INTO recordings VALUES ('$RECORDING', ${title.quoted()}, 1766970000000, ${seconds * 1000}, " +
         "${WAV_HEADER_BYTES + bytes}, 'SAVED', NULL, 0, 0, NULL, 16000, 1, NULL, NULL)"
-    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines, version) + then)
+    sql(schemaStatements(testAsset("$SCHEMAS/$version.json")) + recording + transcriptStatements(RECORDING, lines, version, changes = changes) + then)
 }
 
 private fun wavHeader(dataBytes: Int): ByteArray =
@@ -93,7 +113,7 @@ private fun wavHeader(dataBytes: Int): ByteArray =
         .array()
 
 /** 지금 앱의 DB 버전. */
-const val LATEST = 3
+const val LATEST = 4
 
 private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
 private const val RECORDING = "seeded"

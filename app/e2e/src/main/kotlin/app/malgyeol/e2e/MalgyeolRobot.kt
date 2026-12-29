@@ -298,6 +298,13 @@ class MalgyeolRobot {
         device.click(place.centerX().toInt(), place.centerY().toInt())
     }
 
+    /** TalkBack 이 읽어 주는 작업 가운데 [label] 을 한다. */
+    fun performAccessibilityAction(label: String) {
+        fun AccessibilityNodeInfo.wanted() = actionList.find { it.label?.toString() == label }
+        val target = node("「$label」 작업") { it.wanted() != null }
+        check(target.performAction(checkNotNull(target.wanted()).id)) { "「$label」 작업이 듣지 않는다" }
+    }
+
     /** 고치는 중인 글에서 [word] 바로 앞에 커서를 둔다. */
     fun placeCursorBefore(word: String) {
         val input = node("입력창") { it.isEditable }

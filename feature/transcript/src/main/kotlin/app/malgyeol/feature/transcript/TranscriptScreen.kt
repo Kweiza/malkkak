@@ -67,7 +67,7 @@ import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.database.model.lines
 import app.malgyeol.core.database.model.person
-import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.processing.StartChoice
 import app.malgyeol.core.processing.speakerCountText
 import app.malgyeol.core.ui.ActionChip
 import app.malgyeol.core.ui.BackButton
@@ -83,6 +83,7 @@ import app.malgyeol.core.ui.ScrolledUnder
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.feature.transcript.dictionary.DictionaryScreen
+import app.malgyeol.feature.transcript.dictionary.OpenRecording
 import app.malgyeol.feature.transcript.playback.RepeatRange
 import kotlinx.coroutines.launch
 import app.malgyeol.core.ui.R as UiR
@@ -128,7 +129,7 @@ fun TranscriptRoute(recordingId: String, found: FoundPlace?, onClose: () -> Unit
             edits = openedLine.let { id -> if (id == null) edits else edits.filter { edit -> edit.change.lines.any { it.lineId == id } } },
             snackbar, viewModel::undo, back,
         )
-        Opened.DICTIONARY -> DictionaryScreen(page?.lines.orEmpty(), shown?.recording?.folderId, viewModel::replaceTerms, back)
+        Opened.DICTIONARY -> DictionaryScreen(OpenRecording(page?.lines.orEmpty(), shown?.recording?.folderId, viewModel::replaceTerms), back)
     }
 }
 
@@ -157,17 +158,20 @@ private fun ReadingScreen(
     val hasSpeakerModel by viewModel.hasSpeakerModel.collectAsStateWithLifecycle()
     val wantsSpeakers by viewModel.wantsSpeakers.collectAsStateWithLifecycle()
     val defaultStyle by viewModel.defaultStyle.collectAsStateWithLifecycle()
+    val wordCount by viewModel.wordCount.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val matches by viewModel.matches.collectAsStateWithLifecycle()
     val arrival by viewModel.arrival.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     var isRestarting by rememberSaveable { mutableStateOf(false) }
     val isSeparatingAsked by viewModel.isSeparatingAsked.collectAsStateWithLifecycle()
-    var startingWithoutSpeakers by rememberSaveable { mutableStateOf<TranscriptStyle?>(null) }
+    var startingWithoutSpeakers by rememberSaveable { mutableStateOf<StartChoice?>(null) }
     var isSplitExplained by rememberSaveable { mutableStateOf(false) }
     var isSpeakersOpen by rememberSaveable { mutableStateOf(false) }
     var deletingMemo by rememberSaveable { mutableStateOf<Long?>(null) }
     var sheetLine by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openedWord by rememberSaveable { mutableStateOf<Int?>(null) }
+    var wordsOf by rememberSaveable { mutableStateOf<String?>(null) }
     var pickingFor by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var movedTo by rememberSaveable(query) { mutableStateOf<Int?>(null) }
     // 찾아 들어온 자리에서 이어 찾는다.
@@ -197,7 +201,7 @@ private fun ReadingScreen(
             viewModel.player.playFrom(millis)
         }
     }
-    val start = { style: TranscriptStyle -> if (wantsSpeakers && hasSpeakerModel == false) startingWithoutSpeakers = style else viewModel.transcribe(style) }
+    val start = { choice: StartChoice -> if (wantsSpeakers && hasSpeakerModel == false) startingWithoutSpeakers = choice else viewModel.transcribe(choice) }
     LaunchedEffect(arrival) {
         val match = arrival?.takeIf { !viewModel.hasArrived } ?: return@LaunchedEffect
         val row = rows.getOrNull(match.row) ?: return@LaunchedEffect
@@ -274,6 +278,8 @@ private fun ReadingScreen(
                     viewModel.selection.value =
                         now.copy(lineIds = if (line.id in now.lineIds) now.lineIds - line.id else now.lineIds + line.id)
                 },
+                onWord = { openedWord = it.id },
+                onWords = { wordsOf = it.key },
             )
             val shownMatches = if (query == null) listOfNotNull(arrival) else matches
             val marks = LineMarks(
@@ -303,6 +309,7 @@ private fun ReadingScreen(
                                 hasModel = hasModel ?: return@Column,
                                 hasSpeakerModel = hasSpeakerModel ?: return@Column,
                                 defaultStyle = defaultStyle,
+                                wordCount = wordCount,
                                 onStart = start,
                                 onStop = viewModel::stopProcessing,
                                 onResume = viewModel::resumeProcessing,
@@ -346,9 +353,9 @@ private fun ReadingScreen(
         }
     }
 
-    if (isRestarting) RestartDialog(defaultStyle, onRestart = start, onDismiss = { isRestarting = false })
-    startingWithoutSpeakers?.let { style ->
-        NoSpeakerModelDialog(onStart = { viewModel.transcribe(style) }, onOpenModels, onDismiss = { startingWithoutSpeakers = null })
+    if (isRestarting) RestartDialog(defaultStyle, wordCount, onRestart = start, onDismiss = { isRestarting = false })
+    startingWithoutSpeakers?.let { choice ->
+        NoSpeakerModelDialog(onStart = { viewModel.transcribe(choice) }, onOpenModels, onDismiss = { startingWithoutSpeakers = null })
     }
     if (isSeparatingAsked) {
         DestructiveDialog(
@@ -382,6 +389,16 @@ private fun ReadingScreen(
             canRestore = pickingFor.any { page.line(it)?.isSpeakerEdited == true },
             onPick = { viewModel.setSpeaker(pickingFor, it); viewModel.selection.value = null },
             onDismiss = { pickingFor = emptySet() },
+        )
+    }
+    page.rows.find { it.key == wordsOf }?.let { row ->
+        WordsSheet(row, onChoose = { openedWord = it.id }, onDismiss = { wordsOf = null })
+    }
+    openedWord?.let { id ->
+        val (row, word) = page.rows.firstNotNullOfOrNull { row -> row.words.find { it.change.id == id }?.let { row to it } } ?: return@let
+        WordSheet(
+            row, word, page.countOf(word.change.word), canEdit = page.isEditable && row.line.isEditable && !isWorking,
+            onPlay = { playFrom(row.startOf(word.start)) }, onRevert = viewModel::revertWords, onDismiss = { openedWord = null },
         )
     }
     val line = page.line(sheetLine) ?: return
@@ -467,6 +484,7 @@ private val DoneKind.message: Int
     get() = when (this) {
         DoneKind.TEXT -> R.string.transcript_done_text
         DoneKind.TERMS -> R.string.transcript_done_terms
+        DoneKind.REVERTED -> R.string.transcript_done_reverted
         DoneKind.SPEAKER -> R.string.transcript_done_speaker
         DoneKind.SPLIT -> R.string.transcript_done_split
         DoneKind.RENAME -> R.string.transcript_done_rename

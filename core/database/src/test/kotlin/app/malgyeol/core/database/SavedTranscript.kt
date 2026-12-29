@@ -11,6 +11,7 @@ import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.RecognizedWord
 import app.malgyeol.core.inference.SpokenUtterance
 import app.malgyeol.core.inference.TranscriptPiece
+import app.malgyeol.core.inference.WordChange
 import app.malgyeol.core.inference.WordSpeaker
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -24,14 +25,14 @@ internal data class Said(val slot: Int?, val text: String)
 internal fun plainSpeaker(slot: Int?) = WordSpeaker(slot, 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null)
 
 /** 녹음 행을 만들고 전사까지 끝낸다. 단어는 1초마다 하나씩이다. 화자는 아직 나누지 않았다. */
-internal suspend fun MalgyeolDatabase.saveText(id: String, lines: List<Said>, title: String = id, options: TranscriptOptions = TranscriptOptions()) {
+internal suspend fun MalgyeolDatabase.saveText(id: String, lines: List<Said>, title: String = id, options: TranscriptOptions = TranscriptOptions(), changes: List<Heard> = emptyList()) {
     RecordingRepository(this, ProcessSession("시험"), RecordingFiles(File("없음")), Dispatchers.IO)
         .begin(NewRecording(id, title, 0, null, 48_000, 1))
     val processing = ProcessingRepository(this)
     val words = lines.flatMap { it.text.split(' ') }.mapIndexed { i, text -> RecognizedWord(text, i * 1_000L, i * 1_000L + 800) }
     processing.enqueue(id, options, now = 0)
     val run = checkNotNull(processing().run(id, RunStage.TRANSCRIBE))
-    processing.savePieces(run.id, listOf(TranscriptPiece(0, 160_000, words.joinToString(" ") { it.text }, words)), 160_000, now = 1)
+    processing.savePieces(run.id, listOf(pieceOf(words, changes)), 160_000, now = 1)
     if (options.hasSpeakers) processing.finishTranscription(run.id, CPU, now = 2)
     else processing.finishDiarization(run, CPU, attributionOf(lines), now = 2)
 }
@@ -41,12 +42,25 @@ internal suspend fun MalgyeolDatabase.saveTranscript(
     id: String,
     lines: List<Said>,
     title: String = id,
+    changes: List<Heard> = emptyList(),
     speakerOf: (word: Int, slot: Int?) -> WordSpeaker = { _, slot -> plainSpeaker(slot) },
 ) {
-    saveText(id, lines, title)
+    saveText(id, lines, title, changes = changes)
     val processing = ProcessingRepository(this)
     processing.finishDiarization(checkNotNull(processing().run(id, RunStage.DIARIZE)), CPU, attributionOf(lines, speakerOf), now = 3)
 }
+
+/** [first] 번째 단어부터 [count] 개는 원래 [original] 로 들린 것을 [word] 로 바꿔 적은 것이다. */
+internal data class Heard(val first: Int, val count: Int, val word: String, val original: String)
+
+private fun pieceOf(words: List<RecognizedWord>, changes: List<Heard>) = TranscriptPiece(
+    0, 160_000, words.joinToString(" ") { it.text }, words,
+    changes = changes.map { (first, count, word, original) ->
+        val start = words.take(first).sumOf { it.text.length + 1 }
+        val length = words.subList(first, first + count).sumOf { it.text.length + 1 } - 1
+        WordChange(word, original, start, start + length, first, count, scoreGap = -3f)
+    },
+)
 
 internal fun attributionOf(
     lines: List<Said>,

@@ -1,6 +1,7 @@
 package app.malgyeol.feature.transcript.dictionary
 
 import app.malgyeol.core.common.text.TermRule
+import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.TranscriptLine
 import com.google.common.truth.Truth.assertThat
@@ -19,6 +20,13 @@ class TermProposalsTest {
         assertThat(proposals[1].before + "[" + proposals[1].matched + "]" + proposals[1].after).isEqualTo("말껼은 [말껼]이다")
         assertThat(proposals.drop(1).toChanges().map { it.after }).containsExactly("말껼은 말결이다", "새 말결").inOrder()
         assertThat(emptyList<TermProposal>().toChanges()).isEmpty()
+    }
+
+    @Test
+    fun `받아 적을 때 바꾼 자리와 거기서 되돌린 자리는 다시 권하지 않는다`() {
+        fun change(start: Int, isReverted: Boolean) = LineChange(start, "말결", "말껼", "말껼", start, start + 2, isReverted)
+        val line = line(1, "말결 말껼 말껼").copy(changes = listOf(change(0, isReverted = false), change(3, isReverted = true)))
+        assertThat(listOf(line).proposals(rules + TermRule("말결", "MalGyeol")).map { it.match.start }).containsExactly(6)
     }
 
     @Test

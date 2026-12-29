@@ -7,6 +7,7 @@ import app.malgyeol.core.audio.PcmFormat
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingRepository
@@ -16,6 +17,7 @@ import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.Attribution
 import app.malgyeol.core.inference.ComputeDevice
@@ -25,6 +27,7 @@ import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.EngineReport
+import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.RecognizedWord
@@ -77,6 +80,7 @@ class RecordingProcessorTest {
     private val recordings by lazy { RecordingRepository(database, ProcessSession("시험"), files, Dispatchers.IO) }
     private val processing by lazy { ProcessingRepository(database) }
     private val transcripts by lazy { TranscriptRepository(database) }
+    private val dictionary by lazy { DictionaryRepository(database, recordings, { it.length > 1 }) }
 
     private val log = CopyOnWriteArrayList<String>()
     private val speech = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("asr.gguf"), "asr", "r1", "q8_0", "aaa"))
@@ -100,7 +104,7 @@ class RecordingProcessorTest {
 
     /** 앱을 새로 켠 것과 같다. 상태는 DB 와 파일에만 있다. */
     private fun processor() = RecordingProcessor(
-        processing,
+        processing, dictionary,
         object : VerifiedModels {
             override fun observe(role: ModelRole): Flow<VerifiedModel?> = if (role == ModelRole.TRANSCRIPTION) speech else voices
             override suspend fun find(role: ModelRole) = observe(role).first()
@@ -453,6 +457,68 @@ class RecordingProcessorTest {
         }
     }
 
+    private suspend fun register(word: String, vararg readings: String) = dictionary.save(Term(0, word, readings.toList(), null))
+
+    @Test
+    fun `도중에 단어장을 고쳐도 시작할 때의 단어로 끝까지 가고, 다음 전사부터 새 단어를 쓴다`() = runBlocking<Unit> {
+        register("Figma", "피그마")
+        enqueue("a")
+        transcriber.hangAfter = 2
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        withTimeout(20_000) { transcriber.hung.await() }
+        register("Jira")
+        process.cancelAndJoin()
+        transcriber.reset()
+        processing.requeueLeftBehind(now = 1)
+        processor().drain()
+        val figma = ListedWord("Figma", listOf("피그마"))
+        assertThat(transcriber.words).containsExactly(listOf(figma), listOf(figma)).inOrder()
+        assertThat(log.filter { it.startsWith("전사 열기") }).containsExactly("전사 열기 0", "전사 열기 32000").inOrder()
+        assertThat(processing.savedWords(1)).isEmpty() // 다 쓴 단어장은 남기지 않는다.
+
+        // 시작하기 전에 멈춰 둔 것은 아직 시작한 것이 아니다.
+        gate.value = PauseReason.CHARGER
+        enqueue("b")
+        processor().drain()
+        register("Slack")
+        gate.value = null
+        processing.resume("b", now = 2)
+        processor().drain()
+        assertThat(transcriber.words.last().map { it.text }).containsExactly("Figma", "Jira", "Slack")
+    }
+
+    @Test
+    fun `이어서 할 때 단어의 지문이 다르면 지금 단어장으로 처음부터 한다`() = runBlocking<Unit> {
+        register("Figma")
+        enqueue("a")
+        transcriber.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험")
+        processor().drain()
+        register("Jira")
+        transcriber.rules = 2 // 앱을 올려 엔진이 단어를 고르는 규칙이 바뀌었다.
+        processing.resume("a", now = 1)
+        processor().drain()
+        assertThat(log.filter { it.startsWith("전사 열기") }).containsExactly("전사 열기 0", "전사 열기 16000", "전사 열기 0").inOrder()
+        assertThat(transcriber.words.map { words -> words.map { it.text } })
+            .containsExactly(listOf("Figma"), listOf("Figma"), listOf("Figma", "Jira")).inOrder()
+        assertThat(transcripts.observe("a").first().lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
+    }
+
+    @Test
+    fun `단어를 쓰지 않기로 했거나 단어가 없으면 엔진에 아무것도 주지 않는다`() = runBlocking<Unit> {
+        enqueue("없음")
+        processor().drain()
+        val plain = processing.observeRun(1).first()!!.engine!!.settings
+        register("Figma")
+        enqueue("끔", TranscriptOptions(usesWords = false))
+        processor().drain()
+        enqueue("켬")
+        processor().drain()
+        assertThat(transcriber.words.map { it.size }).containsExactly(0, 0, 1).inOrder()
+        assertThat(processing.observeRun(3).first()!!.engine!!.settings).isEqualTo(plain)
+        assertThat(processing.observeRun(5).first()!!.engine!!.settings).isNotEqualTo(plain)
+        assertThat(result("끔")).isEqualTo(result("없음"))
+    }
+
     @Test
     fun `처리하는 도중에 녹음을 지워도 조용히 멈춘다`() = runBlocking<Unit> {
         enqueue("a")
@@ -480,7 +546,7 @@ class RecordingProcessorTest {
             hung = CompletableDeferred()
         }
 
-        protected fun <T> events(from: Long, total: Long, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
+        protected fun <T> events(from: Long, total: Long, settings: String = this.settings, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
             log += "$name 열기 $from"
             try {
                 emit(EngineEvent.Started(EngineReport("q8_0", "가짜", settings, "CPU")))
@@ -503,10 +569,14 @@ class RecordingProcessorTest {
 
     private inner class FakeTranscriber : FakeEngine("전사"), TranscriptionEngine {
         val devices = mutableListOf<ComputeDevice>()
+        val words = mutableListOf<List<ListedWord>>()
+        var rules = 1
 
         override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
             devices += request.device
-            return events(request.startSample, request.audio.totalSamples) { second ->
+            words += request.words
+            val settings = if (request.words.isEmpty()) settings else "$settings,words=$rules/${request.words}"
+            return events(request.startSample, request.audio.totalSamples, settings) { second ->
                 val end = (second + 1) * 16_000L
                 val word = RecognizedWord("w$second", second * 1_000L, second * 1_000L + 500)
                 EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end))

@@ -2,7 +2,6 @@ package app.malgyeol.core.engine
 
 import android.content.Context
 import android.os.RemoteException
-import android.os.SharedMemory
 import app.malgyeol.core.engine.ipc.ActivityMessage
 import app.malgyeol.core.engine.ipc.DiarizeCall
 import app.malgyeol.core.engine.ipc.IEngine
@@ -25,6 +24,8 @@ import app.malgyeol.core.inference.TranscriptPiece
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.TranscriptionEngine
 import app.malgyeol.core.inference.TranscriptionRequest
+import app.malgyeol.core.inference.WordChange
+import app.malgyeol.core.inference.toLines
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
@@ -39,6 +40,7 @@ internal class RemoteTranscriptionEngine @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) : TranscriptionEngine {
     override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> = remote(context) { engine, handoff ->
+        val words = request.words.takeIf { it.isNotEmpty() }?.toLines()?.encodeToByteArray()?.toSharedMemory("asr-words")
         val call = TranscribeCall().also {
             it.modelPath = request.model.file.path
             it.useGpu = request.device == ComputeDevice.GPU
@@ -46,11 +48,14 @@ internal class RemoteTranscriptionEngine @Inject constructor(
             it.language = request.language ?: "auto"
             it.isCleanStyle = request.style == TranscriptStyle.CLEAN
             it.startSample = request.startSample
+            it.words = words
         }
-        engine.transcribe(call, object : EngineCallback<List<TranscriptPiece>>(handoff) {
-            override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long) =
-                handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample)))
-        })
+        words.use {
+            engine.transcribe(call, object : EngineCallback<List<TranscriptPiece>>(handoff) {
+                override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long) =
+                    handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample)))
+            })
+        }
     }
 }
 
@@ -58,7 +63,7 @@ internal class RemoteDiarizationEngine @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) : DiarizationEngine {
     override fun diarize(request: DiarizationRequest): Flow<EngineEvent<SpeakerActivity>> = remote(context) { engine, handoff ->
-        val state = request.resumeFrom.engineState?.toSharedMemory()
+        val state = request.resumeFrom.engineState?.toSharedMemory("diar-resume")
         val call = DiarizeCall().also {
             it.modelPath = request.model.file.path
             it.audioPath = request.audio.file.path
@@ -124,6 +129,9 @@ private fun PieceMessage.toPiece() = TranscriptPiece(
     text = text,
     words = words.mapIndexed { i, word -> RecognizedWord(word, times[2 * i], times[2 * i + 1]) },
     isFailed = isFailed,
+    changes = changes.map {
+        WordChange(it.word, it.original, it.start, it.end, it.firstWord.takeIf { first -> first >= 0 }, it.wordCount, it.scoreGap)
+    },
 )
 
 private fun ActivityMessage.toChunk() = EngineEvent.Chunk(
@@ -131,18 +139,3 @@ private fun ActivityMessage.toChunk() = EngineEvent.Chunk(
     // 이 콜백이 돌아가면 엔진이 같은 메모리에 다음 상태를 쓴다. 그 전에 베낀다.
     resume = ResumePoint(nextSample, state.use { memory -> memory.readBytes(stateBytes) }),
 )
-
-private fun SharedMemory.readBytes(count: Int): ByteArray {
-    val mapped = mapReadOnly()
-    try {
-        return ByteArray(count).also(mapped::get)
-    } finally {
-        SharedMemory.unmap(mapped)
-    }
-}
-
-private fun ByteArray.toSharedMemory(): SharedMemory = SharedMemory.create("diar-resume", size).also {
-    val mapped = it.mapReadWrite()
-    mapped.put(this)
-    SharedMemory.unmap(mapped)
-}

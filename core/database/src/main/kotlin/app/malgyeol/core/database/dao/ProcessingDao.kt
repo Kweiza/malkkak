@@ -7,24 +7,26 @@ import androidx.room3.Transaction
 import androidx.room3.Upsert
 import app.malgyeol.core.database.entity.EngineStateEntity
 import app.malgyeol.core.database.entity.ProcessingRunEntity
+import app.malgyeol.core.database.entity.RunWordsEntity
 import app.malgyeol.core.database.entity.SpeakerActivityEntity
 import app.malgyeol.core.database.entity.SpeakerEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
+import app.malgyeol.core.database.entity.WordChangeEntity
 import app.malgyeol.core.database.entity.WordEntity
 import app.malgyeol.core.database.entity.WordSpeakerEntity
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.inference.ComputeDevice
 import kotlinx.coroutines.flow.Flow
 
-/** 받아 적은 구간 하나와 그 단어. */
-internal data class PieceRows(val piece: TranscriptPieceEntity, val words: List<WordEntity>)
+/** 받아 적은 구간 하나와 그 단어, 바꿔 적은 자리. 순번은 구간 안에서의 것이다. */
+internal data class PieceRows(val piece: TranscriptPieceEntity, val words: List<WordEntity>, val changes: List<WordChangeEntity>)
 
 /**
  * 처리 대기열과, 처리하면서 쌓는 결과.
  *
  * 결과와 「어디까지 했나」는 늘 한 트랜잭션에 들어간다. 앱이 언제 죽어도 둘이 어긋나지 않는다.
- * 단어와 확률을 고치는 함수는 두지 않는다. 지우는 길은 단계나 녹음을 통째로 지우는 것뿐이다.
+ * 단어와 바꿔 적은 자리, 확률을 고치는 함수는 두지 않는다. 지우는 길은 단계나 녹음을 통째로 지우는 것뿐이다.
  */
 @Dao
 internal interface ProcessingDao {
@@ -188,14 +190,23 @@ internal interface ProcessingDao {
         now: Long,
     ): Int
 
-    /** 구간과 단어의 순번은 여기서 정한다. */
+    /** 전사 전체에서의 순번은 여기서 정한다. */
     @Transaction
     suspend fun commitPieces(runId: Long, pieces: List<PieceRows>, nextSample: Long, now: Long) {
-        for ((piece, words) in pieces) {
+        for ((piece, words, changes) in pieces) {
             val ordinal = pieceCount(runId)
             val firstWord = wordCount(runId)
+            val firstChange = changeCount(runId)
             insertPiece(piece.copy(ordinal = ordinal))
             insertWords(words.mapIndexed { i, word -> word.copy(ordinal = firstWord + i, piece = ordinal) })
+            insertChanges(
+                changes.mapIndexed { i, change ->
+                    change.copy(
+                        ordinal = firstChange + i, piece = ordinal,
+                        firstWord = change.firstWord?.plus(firstWord), lastWord = change.lastWord?.plus(firstWord),
+                    )
+                },
+            )
         }
         advance(runId, nextSample, now)
     }
@@ -213,12 +224,14 @@ internal interface ProcessingDao {
         deletePieces(runId)
         deleteActivity(runId)
         deleteEngineState(runId)
+        deleteRunWords(runId)
         clearProgress(runId, now)
     }
 
     @Transaction
     suspend fun finish(runId: Long, device: ComputeDevice?, acceleratorShare: Double, now: Long) {
         deleteEngineState(runId)
+        deleteRunWords(runId)
         markDone(runId, device, acceleratorShare, now)
     }
 
@@ -252,6 +265,9 @@ internal interface ProcessingDao {
     @Query("SELECT state FROM engine_states WHERE run_id = :runId")
     suspend fun engineState(runId: Long): ByteArray?
 
+    @Query("SELECT words FROM run_words WHERE run_id = :runId")
+    suspend fun runWords(runId: Long): String?
+
     @Query("SELECT * FROM words WHERE run_id = :runId ORDER BY ordinal")
     suspend fun words(runId: Long): List<WordEntity>
 
@@ -283,6 +299,9 @@ internal interface ProcessingDao {
     @Query("SELECT COUNT(*) FROM words WHERE run_id = :runId")
     suspend fun wordCount(runId: Long): Int
 
+    @Query("SELECT COUNT(*) FROM word_changes WHERE run_id = :runId")
+    suspend fun changeCount(runId: Long): Int
+
     @Insert
     suspend fun insertPiece(piece: TranscriptPieceEntity)
 
@@ -290,10 +309,16 @@ internal interface ProcessingDao {
     suspend fun insertWords(words: List<WordEntity>)
 
     @Insert
+    suspend fun insertChanges(changes: List<WordChangeEntity>)
+
+    @Insert
     suspend fun insertActivity(activity: SpeakerActivityEntity)
 
     @Upsert
     suspend fun saveEngineState(state: EngineStateEntity)
+
+    @Upsert
+    suspend fun saveRunWords(words: RunWordsEntity)
 
     @Insert
     suspend fun insertSpeakers(speakers: List<SpeakerEntity>): List<Long>
@@ -339,4 +364,7 @@ internal interface ProcessingDao {
 
     @Query("DELETE FROM engine_states WHERE run_id = :runId")
     suspend fun deleteEngineState(runId: Long)
+
+    @Query("DELETE FROM run_words WHERE run_id = :runId")
+    suspend fun deleteRunWords(runId: Long)
 }

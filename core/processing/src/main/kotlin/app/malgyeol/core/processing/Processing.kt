@@ -11,11 +11,15 @@ import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.Serializable
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+/** 전사를 시작할 때마다 고르는 것. */
+data class StartChoice(val style: TranscriptStyle, val usesWords: Boolean = true) : Serializable
 
 /** 화면과 녹음기가 처리를 시키는 자리. 줄을 세우고 서비스를 깨울 뿐, 돌리는 것은 [ProcessingService] 와 [ChargingJob] 이다. */
 @Singleton
@@ -30,9 +34,10 @@ class Processing @Inject constructor(
     private val notifications: ProcessingNotification,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
-    /** 처음부터 전사한다. 앞서 만든 결과가 있으면 지운다. 방식 말고는 설정에서 고른 것을 쓴다. */
-    fun start(recordingId: String, style: TranscriptStyle) = submit {
-        repository.enqueue(recordingId, settings.defaults.first().copy(style = style).toOptions(), now())
+    /** 처음부터 전사한다. 앞서 만든 결과가 있으면 지운다. [choice] 에 없는 것은 설정에서 고른 것을 쓴다. */
+    fun start(recordingId: String, choice: StartChoice) = submit {
+        val options = settings.defaults.first().toOptions()
+        repository.enqueue(recordingId, options.copy(style = choice.style, usesWords = choice.usesWords), now())
     }
 
     /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 충전기를 기다린다. */

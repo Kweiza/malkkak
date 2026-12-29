@@ -1,7 +1,8 @@
-# 앱이 올리는 라이브러리 둘.
+# 앱이 올리는 라이브러리 셋.
 #
 #   malgyeol_engine       전사 + 화자 분리 + ggml 한 벌. 엔진 프로세스에서만 올린다.
 #   malgyeol_attribution  화자 배정. ggml 이 없고 가벼워 앱 본체에서 올린다.
+#   malgyeol_words        등록할 단어를 엔진이 받는지. 이것도 앱 본체에서 올린다.
 #
 # 엔진의 목적 파일을 이 안에 바로 넣는다. 엔진마다 있는 공유 라이브러리를 따로 실으면 ggml 이 두 벌이 된다.
 
@@ -33,3 +34,9 @@ target_compile_definitions(malgyeol_engine PRIVATE $<TARGET_PROPERTY:malgyeol_as
 
 mg_jni_library(malgyeol_attribution attribution_jni.cpp)
 target_link_libraries(malgyeol_attribution PRIVATE mg_align_core)
+
+# 전사 엔진과 같은 목적 파일을 넣되 런타임(transcribe, ggml)은 잇지 않는다. 단어를 보는 함수만 남고 나머지는
+# 링커가 지운다. 그 함수가 언젠가 런타임을 쓰게 되면 여기서 링크가 실패해 알 수 있다.
+mg_jni_library(malgyeol_words words_jni.cpp)
+target_sources(malgyeol_words PRIVATE $<TARGET_OBJECTS:mg_asr_objects>)
+target_include_directories(malgyeol_words PRIVATE ${_asr_dir}/include)

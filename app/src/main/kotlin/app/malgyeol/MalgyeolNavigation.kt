@@ -32,6 +32,7 @@ import app.malgyeol.feature.settings.models.ModelsRoute
 import app.malgyeol.feature.settings.storage.StorageRoute
 import app.malgyeol.feature.transcript.FoundPlace
 import app.malgyeol.feature.transcript.TranscriptRoute
+import app.malgyeol.feature.transcript.dictionary.DictionaryRoute
 import kotlinx.serialization.Serializable
 
 @Serializable private data object Home
@@ -43,6 +44,7 @@ import kotlinx.serialization.Serializable
 @Serializable private data class Export(val recordingId: String)
 @Serializable private data object Settings
 @Serializable private data object Models
+@Serializable private data object Words
 @Serializable private data object Storage
 @Serializable private data object Licenses
 @Serializable private data object Diagnostics
@@ -88,6 +90,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
             SettingsRoute(onClose = close, onOpen = { place ->
                 val route: Any = when (place) {
                     SettingsPlace.MODELS -> Models
+                    SettingsPlace.WORDS -> Words
                     SettingsPlace.STORAGE -> Storage
                     SettingsPlace.LICENSES -> Licenses
                     SettingsPlace.DIAGNOSTICS -> Diagnostics
@@ -96,6 +99,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
             })
         }
         composable<Models> { ModelsRoute(onClose = back) }
+        composable<Words> { DictionaryRoute(onClose = back) }
         composable<Storage> { StorageRoute(onClose = back, onOpenModels = openModels) }
         composable<Licenses> { LicensesRoute(onClose = back) }
         composable<Diagnostics> { DiagnosticsRoute(onClose = back, onBenchmark = { navigation.navigate(Speed) { launchSingleTop = true } }) }

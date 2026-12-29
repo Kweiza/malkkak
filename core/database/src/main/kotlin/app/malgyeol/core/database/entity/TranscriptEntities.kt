@@ -57,6 +57,8 @@ data class ProcessingRunEntity(
     val language: String? = null,
     /** 전사에만 있다. */
     val style: TranscriptStyle? = null,
+    /** 전사에만 있다. 받아 적을 때 자주 쓰는 단어를 쓰기로 했다. 무엇을 썼는지는 [RunWordsEntity] 에 있다. */
+    @ColumnInfo(name = "uses_words", defaultValue = "1") val usesWords: Boolean = true,
     @ColumnInfo(name = "requested_device") val requestedDevice: ComputeDevice? = null,
     /** 모델을 열기 전에는 null. */
     @Embedded(prefix = "engine_") val engine: EngineStamp? = null,
@@ -100,6 +102,24 @@ class EngineStateEntity(
     @PrimaryKey @ColumnInfo(name = "run_id") val runId: Long,
     val state: ByteArray,
 )
+
+/**
+ * 전사를 시작할 때의 단어장. 도중에 단어장을 고쳐도 끝까지 이것을 쓴다. 단계가 끝나면 지운다.
+ *
+ * [words] 는 [app.malgyeol.core.inference.toLines] 의 꼴이다.
+ */
+@Entity(
+    tableName = "run_words",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProcessingRunEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["run_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class RunWordsEntity(@PrimaryKey @ColumnInfo(name = "run_id") val runId: Long, val words: String)
 
 /**
  * 전사 엔진이 받아 적은 구간. 이어 붙이면 소리를 빈틈없이 덮는다. 글은 모델이 낸 그대로이고 고치지 않는다.
@@ -151,6 +171,42 @@ data class WordEntity(
     @ColumnInfo(name = "end_ms") val endMillis: Long,
     val text: String,
     @ColumnInfo(name = "time_source") val timeSource: WordTimeSource,
+)
+
+/**
+ * 엔진이 자주 쓰는 단어로 바꿔 적은 자리. [WordEntity] 와 구간의 글에는 바꾼 말이 들어 있고, 원래 들린 말은 여기에만 있다.
+ *
+ * 엔진이 낸 그대로이고 고치지 않는다. 사람이 되돌린 것은 발화의 교정에 적는다. 단어장을 나중에 고치거나 지워도 남도록
+ * 단어를 글로 적어 둔다.
+ */
+@Entity(
+    tableName = "word_changes",
+    primaryKeys = ["run_id", "ordinal"],
+    foreignKeys = [
+        ForeignKey(
+            entity = TranscriptPieceEntity::class,
+            parentColumns = ["run_id", "ordinal"],
+            childColumns = ["run_id", "piece"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("run_id", "piece")],
+)
+data class WordChangeEntity(
+    @ColumnInfo(name = "run_id") val runId: Long,
+    /** 전사 전체에서의 순번. */
+    val ordinal: Int,
+    val piece: Int,
+    /** 구간의 글에서의 자리. 끝은 넣지 않는다. */
+    @ColumnInfo(name = "text_start") val textStart: Int,
+    @ColumnInfo(name = "text_end") val textEnd: Int,
+    /** 바뀐 말의 첫 단어와 마지막 단어의 [WordEntity.ordinal]. 시각을 맞추지 못한 구간이면 null. */
+    @ColumnInfo(name = "first_word") val firstWord: Int?,
+    @ColumnInfo(name = "last_word") val lastWord: Int?,
+    /** 등록한 단어. */
+    val word: String,
+    val original: String,
+    @ColumnInfo(name = "score_gap") val scoreGap: Float,
 )
 
 /** 이어진 단어를 화면에 보이는 글로. */
@@ -260,7 +316,7 @@ data class WordSpeakerEntity(
     @ColumnInfo(name = "other_speaker_id") val otherSpeakerId: Long?,
 )
 
-/** 사람이나 용어 사전이 발화 하나에 덧쓴 것. 모델이 낸 것은 그대로 두고 여기에만 적는다. */
+/** 사람이 고치거나 자주 쓰는 단어로 바꾸며 발화 하나에 덧쓴 것. 모델이 낸 것은 그대로 두고 여기에만 적는다. */
 data class Correction(
     /** null 이면 원문 그대로다. 빈 글이면 지운 발화다. */
     val text: String? = null,

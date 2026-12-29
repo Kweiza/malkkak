@@ -152,7 +152,7 @@ class AutoTranscriptionTest {
     fun `직접 시작할 때도 설정의 언어와 화자 나누기를 쓴다`() = runBlocking<Unit> {
         settings.setDefaults(TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false))
         recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
-        processing.start("a", TranscriptStyle.CLEAN)
+        processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false))
         scope.coroutineContext.job.children.forEach { it.join() }
         val run = checkNotNull(repository.next())
         assertThat(run.language).isEqualTo("en")

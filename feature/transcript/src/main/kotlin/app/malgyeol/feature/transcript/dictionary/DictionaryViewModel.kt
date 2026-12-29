@@ -10,23 +10,30 @@ import app.malgyeol.core.database.DictionaryFormat
 import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Folder
+import app.malgyeol.core.database.model.ImportResult
+import app.malgyeol.core.database.model.PortableTerm
 import app.malgyeol.core.database.model.Term
+import app.malgyeol.core.database.model.TermRefusal
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 사전 파일을 주고받은 결과. */
+/** 여러 단어를 한꺼번에 주고받은 결과. */
 internal sealed interface FileNotice {
-    data class Imported(val count: Int) : FileNotice
+    /** @property isKept 넣지 못한 것을 붙여 넣는 칸에 남겨 두었다. */
+    data class Imported(val result: ImportResult, val isKept: Boolean) : FileNotice
     data object Unreadable : FileNotice
     data object Exported : FileNotice
     data object NotWritten : FileNotice
@@ -42,25 +49,42 @@ internal class DictionaryViewModel @Inject constructor(
 ) : ViewModel() {
     /** 읽기 전이면 null. */
     val terms: StateFlow<List<Term>?> = dictionary.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** 전사할 때 다 쓰이지는 않는 단어의 번호와 그 까닭. */
+    val unlisted: StateFlow<Map<Long, TermRefusal>> = dictionary.observeUnlisted()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
     val folders: StateFlow<List<Folder>> =
         recordings.observeFolders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val notice = MutableStateFlow<FileNotice?>(null)
 
-    fun save(term: Term) {
-        appScope.launch { dictionary.save(term) }
-    }
+    /** 붙여 넣는 중인 글. 얼마나 길지 몰라 화면의 저장 상태에 담지 않는다. */
+    val pasted = MutableStateFlow("")
+
+    /** 화면이 먼저 닫혀도 저장은 끝까지 한다. 넣지 못했으면 그 까닭을 돌려준다. */
+    suspend fun save(term: Term): TermRefusal? = appScope.async { dictionary.save(term) }.await()
 
     fun delete(id: Long) {
         appScope.launch { dictionary.delete(id) }
     }
 
+    fun importPasted(terms: List<PortableTerm>) {
+        pasted.value = ""
+        appScope.launch {
+            val result = import(terms)
+            val isKept = pasted.compareAndSet("", terms.refusedText(result.refusals)) && pasted.value.isNotEmpty()
+            notice.value = FileNotice.Imported(result, isKept)
+        }
+    }
+
     fun importFrom(uri: Uri) {
         appScope.launch {
             val terms = withContext(io) { read(uri) }?.let(DictionaryFormat::readAny)
-            if (terms != null) dictionary.import(terms, System.currentTimeMillis())
-            notice.value = if (terms == null) FileNotice.Unreadable else FileNotice.Imported(terms.size)
+            notice.value = if (terms.isNullOrEmpty()) FileNotice.Unreadable else FileNotice.Imported(import(terms), isKept = false)
         }
     }
+
+    private suspend fun import(terms: List<PortableTerm>): ImportResult = dictionary.import(terms, System.currentTimeMillis())
 
     fun exportTo(uri: Uri, format: DictionaryFormat) {
         appScope.launch {

@@ -1,5 +1,6 @@
 package app.malgyeol.feature.transcript
 
+import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.LineWord
 import app.malgyeol.core.database.model.Speaker
@@ -48,6 +49,21 @@ class TranscriptPageTest {
         }
         val endless = page(line(1, 0, List(200) { "말" }.joinToString(" "))).rows
         assertThat(endless.map { it.spans.size }).containsExactly(80, 80, 40).inOrder()
+    }
+
+    @Test
+    fun `바꿔 적은 단어를 칸 안의 자리로 옮기고 되돌린 것은 뺀다`() {
+        val text = List(60) { if (it == 39) "여기." else if (it == 40) "system" else "말" }.joinToString(" ")
+        fun change(id: Int, word: String, shown: String, isReverted: Boolean = false) =
+            text.indexOf(shown).let { LineChange(id, word, "들린 말", "들린 말", it, it + shown.length, isReverted) }
+        val changes = listOf(change(0, "여기. system", "여기. system"), change(1, "system", "system"), change(2, "말", "말", isReverted = true))
+        val page = page(line(1, 0, text).copy(changes = changes))
+        assertThat(page.rows.flatMap { row -> row.words.map { Triple(row.part, row.text.substring(it.start, it.end), it.change.id) } }).containsExactly(
+            Triple(0, "여기.", 0), Triple(1, "system", 0), Triple(1, "system", 1),
+        ).inOrder()
+        assertThat(page.countOf("여기. system")).isEqualTo(1)
+        assertThat(page.countOf("말")).isEqualTo(0)
+        assertThat(page(line(1, 0, "말")).hasWords).isFalse()
     }
 
     @Test

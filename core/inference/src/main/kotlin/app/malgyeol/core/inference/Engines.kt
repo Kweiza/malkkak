@@ -48,7 +48,10 @@ enum class TranscriptStyle {
     CLEAN,
 }
 
-/** @property language null 이면 자동으로 알아낸다. */
+/**
+ * @property language null 이면 자동으로 알아낸다.
+ * @property words 받아 적을 때 알아듣게 할 단어. 이어서 할 때도 앞과 같은 것을 준다. 다르면 [EngineReport.settings] 가 달라진다.
+ */
 data class TranscriptionRequest(
     val model: VerifiedModel,
     val device: ComputeDevice,
@@ -56,6 +59,7 @@ data class TranscriptionRequest(
     val language: String? = "ko",
     val style: TranscriptStyle = TranscriptStyle.VERBATIM,
     val startSample: Long = 0,
+    val words: List<ListedWord> = emptyList(),
 )
 
 /**
@@ -70,6 +74,26 @@ data class TranscriptPiece(
     val words: List<RecognizedWord>,
     /** 모델이 같은 말만 되풀이해 전사하지 못했다. [text] 는 비어 있다. */
     val isFailed: Boolean = false,
+    /** 차례대로이고 겹치지 않는다. */
+    val changes: List<WordChange> = emptyList(),
+)
+
+/**
+ * 등록한 단어로 바꿔 적은 자리. [TranscriptPiece.text] 의 [start] 부터 [end] 앞까지이고, 거기에 [original] 을 놓으면
+ * 단어를 등록하지 않았을 때의 글이 된다. 조사와 문장부호까지 낱말 단위다.
+ *
+ * @property word 등록한 단어.
+ * @property firstWord [TranscriptPiece.words] 에서의 자리. 시각을 맞추지 못했거나 띄어 쓰지 않는 글이면 null.
+ * @property scoreGap 모델이 매긴 두 글의 점수 차이(자연로그). 작을수록 원래 말을 더 믿었다는 뜻이다.
+ */
+data class WordChange(
+    val word: String,
+    val original: String,
+    val start: Int,
+    val end: Int,
+    val firstWord: Int?,
+    val wordCount: Int,
+    val scoreGap: Float,
 )
 
 /** 모델이 들은 그대로의 단어. 다듬은 글은 여기 넣지 않는다. */

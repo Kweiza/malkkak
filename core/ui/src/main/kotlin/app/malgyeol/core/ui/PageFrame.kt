@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
  * 제목과 뒤로 가기가 있는 화면 틀.
  *
  * @param isScrolled 글이 위쪽 막대 밑으로 지나가고 있다.
+ * @param search 있으면 제목 자리에 놓는 찾기 칸.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -22,11 +23,12 @@ fun PageFrame(
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
     snackbar: @Composable () -> Unit = {},
+    search: (@Composable () -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) = Scaffold(
     topBar = {
         ScrolledUnder(isScrolled) {
-            TopAppBar(title = { Text(title) }, navigationIcon = { BackButton(onClose) }, actions = actions)
+            TopAppBar(title = { if (search != null) search() else Text(title) }, navigationIcon = { BackButton(onClose) }, actions = actions)
         }
     },
     bottomBar = bottomBar,

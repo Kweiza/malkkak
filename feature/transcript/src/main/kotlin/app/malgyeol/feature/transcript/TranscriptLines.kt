@@ -29,8 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -38,8 +40,10 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -51,6 +55,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.common.clockText
+import app.malgyeol.core.database.model.LineChange
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.Speaker
 import app.malgyeol.core.database.model.TranscriptLine
@@ -69,6 +74,10 @@ internal class LineActions(
     val onMore: (TranscriptLine) -> Unit,
     /** 길게 눌러 고르기를 시작하거나, 고르는 중에 눌러 넣고 뺀다. */
     val onToggle: (TranscriptLine) -> Unit,
+    /** 자주 쓰는 단어로 바꿔 적은 곳을 눌렀다. */
+    val onWord: (LineChange) -> Unit,
+    /** 칸에 든 바꿔 적은 곳을 모두 본다. 글 속의 낱말을 따로 누를 수 없는 TalkBack 에서 쓴다. */
+    val onWords: (TranscriptRow) -> Unit,
 )
 
 /** 글 위에 덧그리는 것. 여기의 값이 바뀌면 글을 다시 짜지 않고 다시 그리기만 한다. */
@@ -97,6 +106,8 @@ internal fun LineRow(
         true -> R.string.transcript_select_remove
         false -> R.string.transcript_select_add
     }
+    // 이름이 같은 작업은 첫째 것만 불리고 서른둘부터는 앱이 튕긴다. 낱말마다 달지 않고 하나로 묶는다.
+    val showWords = stringResource(R.string.transcript_words_shown, row.words.size)
     PanelSlice(isFirst, isLast, color = if (isSelected == true) colors.primaryContainer else colors.panel, hasDivider = false) {
         Box {
             Row(
@@ -108,6 +119,9 @@ internal fun LineRow(
                         onClick = { if (isSelected == null) actions.onPlayFrom(row.startMillis) else actions.onToggle(line) },
                     )
                     .semantics {
+                        if (isSelected == null && row.words.isNotEmpty()) {
+                            customActions = listOf(CustomAccessibilityAction(showWords) { actions.onWords(row); true })
+                        }
                         if (isSelected != null) {
                             role = Role.Checkbox
                             toggleableState = ToggleableState(isSelected)
@@ -237,12 +251,18 @@ private fun LineText(
                 val now = marks.playing.value?.takeIf { it.row == index }?.span ?: return@drawBehind
                 row.spans.getOrNull(now)?.let { mark(result, it.start, it.end, colors.tertiaryContainer) }
             }
+            .drawBehind {
+                val result = layout?.takeIf { it.layoutInput.text.text == row.text } ?: return@drawBehind
+                for (word in row.words) dots(result, word.start, word.end, colors.onSurfaceVariant)
+            }
             .semantics { if (hasDim) stateDescription = uncertain }
             .pointerInput(row, isSelecting, canEdit) {
                 detectTapGestures(
                     onLongPress = { if (canEdit) current.onToggle(row.line) },
                     onTap = { tap ->
                         if (isSelecting) return@detectTapGestures current.onToggle(row.line)
+                        val word = layout?.let { shown -> row.words.find { word -> shown.boxes(word.start, word.end, margin = 4.dp.toPx()).any { tap in it } } }
+                        if (word != null) return@detectTapGestures current.onWord(word.change)
                         current.onPlayFrom(layout?.getOffsetForPosition(tap)?.let(row::startOf) ?: row.startMillis)
                     },
                 )
@@ -259,16 +279,27 @@ internal fun TranscriptRow.startOf(offset: Int): Long {
 }
 
 private fun DrawScope.mark(layout: TextLayoutResult, start: Int, end: Int, color: Color) {
-    if (start >= end || end > layout.layoutInput.text.length) return
-    val margin = 2.dp.toPx()
-    for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
-        val from = maxOf(start, layout.getLineStart(line))
-        val to = minOf(end, layout.getLineEnd(line, visibleEnd = true))
-        if (from >= to) continue
-        val left = layout.getBoundingBox(from).left - margin
-        val right = layout.getBoundingBox(to - 1).right + margin
-        val top = layout.getLineTop(line)
-        drawRoundRect(color, Offset(left, top), Size(right - left, layout.getLineBottom(line) - top), CornerRadius(6.dp.toPx()))
+    for (box in layout.boxes(start, end, margin = 2.dp.toPx())) drawRoundRect(color, box.topLeft, box.size, CornerRadius(6.dp.toPx()))
+}
+
+/** 글자 아래의 점선. 함께 말한 부분의 밑줄과 모양이 다르고, 둘이 겹쳐도 보이게 그보다 아래에 긋는다. */
+private fun DrawScope.dots(layout: TextLayoutResult, start: Int, end: Int, color: Color) {
+    val dot = 2.dp.toPx()
+    val effect = PathEffect.dashPathEffect(floatArrayOf(0f, dot * 2))
+    for (box in layout.boxes(start, end)) {
+        val y = box.bottom - dot
+        drawLine(color, Offset(box.left + dot / 2, y), Offset(box.right, y), dot, StrokeCap.Round, effect)
+    }
+}
+
+/** [start] 부터 [end] 앞까지가 놓인 자리. 줄이 바뀌면 줄마다 하나씩이다. */
+private fun TextLayoutResult.boxes(start: Int, end: Int, margin: Float = 0f): List<Rect> {
+    if (start >= end || end > layoutInput.text.length) return emptyList()
+    return (getLineForOffset(start)..getLineForOffset(end - 1)).mapNotNull { line ->
+        val from = maxOf(start, getLineStart(line))
+        val to = minOf(end, getLineEnd(line, visibleEnd = true))
+        if (from >= to) null
+        else Rect(getBoundingBox(from).left - margin, getLineTop(line), getBoundingBox(to - 1).right + margin, getLineBottom(line))
     }
 }
 
@@ -276,6 +307,7 @@ private fun DrawScope.mark(layout: TextLayoutResult, start: Int, end: Int, color
 @Composable
 internal fun Legend(page: TranscriptPage) {
     val notes = listOfNotNull(
+        R.string.transcript_legend_words.takeIf { page.hasWords },
         R.string.transcript_legend_uncertain.takeIf { page.hasUncertain },
         R.string.transcript_legend_overlapped.takeIf { page.hasOverlap },
     )

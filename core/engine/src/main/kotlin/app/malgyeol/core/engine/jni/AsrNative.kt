@@ -5,6 +5,9 @@ internal interface PieceSink {
     /** @param times 단어마다 시작, 끝(ms) */
     fun onPiece(beginSample: Long, endSample: Long, text: String, words: Array<String>, times: LongArray, isFailed: Boolean)
 
+    /** 바로 앞 구간에서 등록한 단어로 바꿔 적은 자리. 시각을 맞추지 못했으면 [firstWord] 가 음수다. */
+    fun onWordChange(word: String, original: String, start: Int, end: Int, firstWord: Int, wordCount: Int, scoreGap: Float)
+
     /** 앞의 구간들까지가 한 묶음이다. 이어서 할 수 있는 자리는 여기뿐이다. */
     fun onChunkEnd(nextSample: Long)
 }
@@ -31,6 +34,13 @@ internal object AsrNative {
     external fun cancel(token: Long)
     external fun freeToken(token: Long)
 
+    /** @param lines 한 줄에 단어 하나, 탭 뒤로 발음. 표준 UTF-8. 쓸 수 없는 것이 하나라도 있으면 던진다. */
+    external fun newWordList(lines: ByteArray): Long
+
+    /** 단어와 발음, 고르는 규칙이 같으면 같다. */
+    external fun fingerprint(words: Long): String
+    external fun freeWordList(words: Long)
+
     /** CPU 에서 돈 노드 수, 가속기에서 돈 노드 수, 행렬곱 가운데 가속기의 몫 */
     external fun transcribe(
         engine: Long,
@@ -39,6 +49,7 @@ internal object AsrNative {
         style: Int,
         startSample: Long,
         scratchDir: String,
+        words: Long,
         token: Long,
         sink: PieceSink,
     ): DoubleArray

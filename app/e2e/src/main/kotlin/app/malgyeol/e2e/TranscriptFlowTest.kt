@@ -31,7 +31,7 @@ class TranscriptFlowTest {
     private fun openAgain() {
         app.launch()
         app.tapText(TITLE)
-        app.see(By.text("용어 사전"))
+        app.see(By.text("자주 쓰는 단어"))
     }
 
     private fun openLine(spokenTime: String, task: String) {
@@ -134,27 +134,77 @@ class TranscriptFlowTest {
     }
 
     @Test
-    fun 용어_사전으로_고른_곳을_한_번에_바꾸고_되돌린다() {
+    fun 단어를_넣으면_이_녹음도_바꿀지_묻고_한_번에_바꾸고_되돌린다() {
         open()
-        app.tapText("용어 사전")
-        app.tapText("용어 넣기")
+        app.tapText("자주 쓰는 단어")
+        app.tapText("단어 넣기")
         app.typeText("대시보드", field = 0)
         app.typeText("대시보도", field = 1)
         app.tapText("저장")
-        app.tapText("바꿀 곳 2군데 보기")
+        app.seeText("이 녹음도 바꿀까요?")
+        app.tapText("바꿀 곳 보기")
         app.tapText("2군데 바꾸기")
-        app.seeText("용어를 바꿨어요.")
+        app.seeText("단어를 바꿨어요.")
         app.seeText(EDITED)
         app.scrollToText("대시보드 확인했습니다")
 
         app.scrollBackTo(By.text("고친 기록"))
         app.tapText("고친 기록")
-        app.seeText("용어 사전으로 2줄 바꿈")
+        app.seeText("자주 쓰는 단어로 2줄 바꿈")
         app.tapText("되돌리기")
         app.seeText("되돌림")
         app.device.pressBack()
         app.seeText(ORIGINAL)
         app.scrollToText(THIRD)
+    }
+
+    @Test
+    fun 단어로_바꿔_적은_곳을_눌러_들린_말을_보고_하나씩_또는_모두_되돌린다() {
+        val lines = listOf(
+            Spoken(0, 1000 to "이제", 1500 to "Figma를", 2000 to "봅니다"),
+            Spoken(1, 10_000 to "새", 10_500 to "Figma는", 11_000 to "좋아요"),
+        )
+        val (first, second) = lines.map { it.text }
+        app.seedRecording(TITLE, seconds = 30, lines, changes = listOf(Reworded(0, 1, "Figma", "피그마를"), Reworded(1, 1, "Figma", "픽마는")))
+        openAgain()
+        app.see(By.textStartsWith("점선을 그은 말은"))
+        app.tapWord(first, "Figma를")
+        app.seeText("원래 들린 말: 피그마를")
+        app.tapText("들린 말로 되돌리기")
+        app.seeText("원래 들린 말로 적었어요.")
+        app.seeText("이제 피그마를 봅니다")
+        app.seeText(second)
+        app.tapText("되돌리기")
+        app.seeText(first)
+
+        app.performAccessibilityAction("단어로 바꿔 적은 말 1곳 보기")
+        app.seeText("원래 들린 말: 피그마를")
+        app.tapText("Figma를")
+        app.seeText("들린 말로 되돌리기")
+        app.device.pressBack()
+        app.gone(By.text("들린 말로 되돌리기"))
+
+        app.tapWord(second, "Figma는")
+        app.seeText("원래 들린 말: 픽마는")
+        app.tapText("‘Figma’ 2군데 모두 되돌리기")
+        app.seeText("이제 피그마를 봅니다")
+        app.seeText("새 픽마는 좋아요")
+        app.gone(By.textStartsWith("점선을 그은 말은"))
+        app.tapText("원문")
+        app.seeText(first)
+        app.tapText("고친 글")
+
+        // 되돌린 자리를 이미 전사한 글의 바꾸기가 다시 권하지 않는다.
+        app.tapText("자주 쓰는 단어")
+        app.tapText("단어 넣기")
+        app.typeText("Figma", field = 0)
+        app.typeText("피그마", field = 1)
+        app.seeText("‘피그마’처럼 들린 말은 모두 ‘Figma’ 꼴로 적어요.")
+        app.tapText("저장")
+        app.seeText("이 녹음에는 바꿀 곳이 없어요.")
+        app.device.pressBack()
+        app.tapText("고친 기록")
+        app.seeText("단어로 바꿔 적은 말을 2줄에서 되돌림")
     }
 
     @Test
@@ -261,7 +311,7 @@ class TranscriptFlowTest {
         app.seeText("박 팀장")
         app.seeText(byHand)
         app.tapText("고친 기록")
-        app.seeText("용어 사전으로 1줄 바꿈")
+        app.seeText("자주 쓰는 단어로 1줄 바꿈")
         app.tapText("되돌리기")
         app.seeText("되돌렸어요.")
         app.device.pressBack()

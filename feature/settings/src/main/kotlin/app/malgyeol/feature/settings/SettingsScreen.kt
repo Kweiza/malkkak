@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.settings.CaptureSettings
 import app.malgyeol.core.audio.settings.VoiceProcessing
+import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
@@ -52,17 +53,21 @@ import kotlinx.coroutines.launch
 /** 앱 모듈만 아는 값. 화면은 이것으로 어느 판인지 보여 준다. */
 data class AppEdition(val versionName: String, val canUseNetwork: Boolean)
 
-/** @property missing 지금 고른 대로 전사하는 데 모자란 모델. 하나라도 없으면 저절로 전사하지 못한다. */
-data class TranscriptionChoices(val auto: AutoTranscription, val defaults: TranscriptDefaults, val missing: ModelRole?)
+/**
+ * @property missing 지금 고른 대로 전사하는 데 모자란 모델. 하나라도 없으면 저절로 전사하지 못한다.
+ * @property wordCount 등록한 자주 쓰는 단어의 수.
+ */
+data class TranscriptionChoices(val auto: AutoTranscription, val defaults: TranscriptDefaults, val missing: ModelRole?, val wordCount: Int)
 
 /** 설정에서 여는 화면. */
-enum class SettingsPlace { MODELS, STORAGE, LICENSES, DIAGNOSTICS }
+enum class SettingsPlace { MODELS, WORDS, STORAGE, LICENSES, DIAGNOSTICS }
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settings: CaptureSettings,
     private val processingSettings: ProcessingSettings,
     models: VerifiedModels,
+    dictionary: DictionaryRepository,
     val lock: AppLock,
     val edition: AppEdition,
 ) : ViewModel() {
@@ -74,7 +79,10 @@ class SettingsViewModel @Inject constructor(
         processingSettings.autoTranscription,
         processingSettings.defaults,
         combine(ModelRole.entries.map { role -> models.observe(role).map { role to it } }) { it.toMap() },
-    ) { auto, defaults, installed -> TranscriptionChoices(auto, defaults, defaults.neededModels.firstOrNull { installed[it] == null }) }
+        dictionary.observe(),
+    ) { auto, defaults, installed, words ->
+        TranscriptionChoices(auto, defaults, defaults.neededModels.firstOrNull { installed[it] == null }, words.size)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun update(processing: VoiceProcessing) {
@@ -98,7 +106,7 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
         // 자주 바꾸는 것부터 놓는다. 읽기 전에 아래 것만 먼저 그리면 곧 밀려 내려간다.
         val shown = transcription ?: return@SettingsPage
         SectionTitle(stringResource(R.string.settings_section_transcription))
-        Transcription(shown, viewModel::update, viewModel::update, onOpenModels = { onOpen(SettingsPlace.MODELS) })
+        Transcription(shown, viewModel::update, viewModel::update, onOpen)
         SectionTitle(stringResource(R.string.settings_section_processing))
         Capture(processing, viewModel::update)
         SectionTitle(stringResource(R.string.settings_section_privacy))
@@ -150,9 +158,9 @@ private fun Transcription(
     choices: TranscriptionChoices,
     onAuto: (AutoTranscription) -> Unit,
     onDefaults: (TranscriptDefaults) -> Unit,
-    onOpenModels: () -> Unit,
+    onOpen: (SettingsPlace) -> Unit,
 ) {
-    val (auto, defaults, missing) = choices
+    val (auto, defaults, missing, wordCount) = choices
     var isPickingLanguage by rememberSaveable { mutableStateOf(false) }
     Panel {
         val installed = when (missing) {
@@ -160,7 +168,7 @@ private fun Transcription(
             ModelRole.TRANSCRIPTION -> R.string.settings_models_missing
             ModelRole.DIARIZATION -> R.string.settings_models_missing_speakers
         }
-        LinkRow(stringResource(R.string.settings_models_title), stringResource(installed), onOpenModels)
+        LinkRow(stringResource(R.string.settings_models_title), stringResource(installed)) { onOpen(SettingsPlace.MODELS) }
         PanelDivider()
         WideRow {
             val body = when (missing) {
@@ -184,6 +192,11 @@ private fun Transcription(
         SwitchRow(
             stringResource(R.string.settings_speakers_title), stringResource(R.string.settings_speakers_body), defaults.hasSpeakers,
         ) { onDefaults(defaults.copy(hasSpeakers = it)) }
+        PanelDivider()
+        LinkRow(
+            stringResource(R.string.settings_words_title),
+            if (wordCount == 0) stringResource(R.string.settings_words_none) else stringResource(R.string.settings_words_count, wordCount),
+        ) { onOpen(SettingsPlace.WORDS) }
     }
     Note(stringResource(R.string.settings_transcription_note))
     if (isPickingLanguage) {

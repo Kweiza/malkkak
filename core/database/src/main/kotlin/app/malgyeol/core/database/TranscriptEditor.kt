@@ -25,10 +25,16 @@ class TranscriptEditor @Inject constructor(database: MalgyeolDatabase) {
     suspend fun setText(lineId: Long, text: String?, now: Long): Long? =
         dao.correct(EditKind.TEXT, listOf(lineId), now) { it.withText(text) }
 
-    /** 용어를 바꾼 글을 한꺼번에 적는다. 고르는 사이에 글이 바뀐 줄은 건너뛴다. */
-    suspend fun replaceTerms(changes: List<TextChange>, now: Long): Long? {
+    /** 전사한 글에서 찾은 자주 쓰는 단어를 바꾼다. */
+    suspend fun replaceTerms(changes: List<TextChange>, now: Long): Long? = replace(EditKind.DICTIONARY, changes, now)
+
+    /** 받아 적을 때 자주 쓰는 단어로 바꿔 적은 곳을 원래 들린 말로 되돌린다. */
+    suspend fun revertWords(changes: List<TextChange>, now: Long): Long? = replace(EditKind.WORD_REVERT, changes, now)
+
+    /** 여러 줄의 글을 한꺼번에 적는다. 고르는 사이에 글이 바뀐 줄은 건너뛴다. */
+    private suspend fun replace(kind: EditKind, changes: List<TextChange>, now: Long): Long? {
         val byLine = changes.associateBy { it.line.lineId }
-        return dao.correct(EditKind.DICTIONARY, byLine.keys, now) { row ->
+        return dao.correct(kind, byLine.keys, now) { row ->
             val change = byLine.getValue(row.id)
             if ((row.correction.text ?: row.originalText) == change.before) row.withText(change.after) else row.correction
         }

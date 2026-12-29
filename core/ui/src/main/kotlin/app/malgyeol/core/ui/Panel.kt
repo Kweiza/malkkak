@@ -128,13 +128,18 @@ fun Note(text: String) {
 
 /** 제목, 설명, 스위치 한 줄. 줄 전체가 눌린다. */
 @Composable
-fun SwitchRow(title: String, description: String, isOn: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, description: String, isOn: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchRow(title, description, isOn, PanelPadding, onChange)
+
+/** @param inset 글이 시작하는 자리. 이미 여백을 준 자리 안에서는 0 을 준다. */
+@Composable
+fun SwitchRow(title: String, description: String, isOn: Boolean, inset: Dp, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .toggleable(value = isOn, role = Role.Switch, onValueChange = onChange)
             .heightIn(min = 72.dp)
-            .padding(horizontal = PanelPadding, vertical = 14.dp),
+            .padding(horizontal = inset, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

@@ -3,9 +3,11 @@ package app.malgyeol.core.database
 import app.malgyeol.core.database.dao.PieceRows
 import app.malgyeol.core.database.entity.EngineStateEntity
 import app.malgyeol.core.database.entity.ProcessingRunEntity
+import app.malgyeol.core.database.entity.RunWordsEntity
 import app.malgyeol.core.database.entity.SpeakerActivityEntity
 import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
+import app.malgyeol.core.database.entity.WordChangeEntity
 import app.malgyeol.core.database.entity.WordEntity
 import app.malgyeol.core.database.entity.WordSpeakerEntity
 import app.malgyeol.core.database.entity.toText
@@ -20,6 +22,7 @@ import app.malgyeol.core.inference.Attribution
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineReport
+import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.RecognizedWord
 import app.malgyeol.core.inference.ResumePoint
@@ -27,6 +30,8 @@ import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeechAudio
 import app.malgyeol.core.inference.TranscriptPiece
 import app.malgyeol.core.inference.VerifiedModel
+import app.malgyeol.core.inference.toLines
+import app.malgyeol.core.inference.toListedWords
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
@@ -67,7 +72,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
         dao.replaceRuns(
             recordingId,
             listOfNotNull(
-                run(RunStage.TRANSCRIBE).copy(language = options.language, style = options.style),
+                run(RunStage.TRANSCRIBE).copy(language = options.language, style = options.style, usesWords = options.usesWords),
                 run(RunStage.DIARIZE).takeIf { options.hasSpeakers },
             ),
         )
@@ -123,6 +128,13 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
 
     suspend fun resumePoint(run: ProcessingRunEntity) = ResumePoint(run.processedSamples, dao.engineState(run.id))
 
+    /** 이 단계를 시작할 때의 단어장. 이어서 할 때 다시 읽는다. */
+    suspend fun saveWords(runId: Long, words: List<ListedWord>) =
+        if (words.isEmpty()) dao.deleteRunWords(runId) else dao.saveRunWords(RunWordsEntity(runId, words.toLines()))
+
+    /** [saveWords] 로 적어 둔 것. */
+    suspend fun savedWords(runId: Long): List<ListedWord> = dao.runWords(runId).orEmpty().toListedWords()
+
     /** [pieces] 와 이어 갈 자리는 함께 남거나 함께 없다. */
     suspend fun savePieces(runId: Long, pieces: List<TranscriptPiece>, nextSample: Long, now: Long) = dao.commitPieces(
         runId,
@@ -136,6 +148,13 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
                     WordEntity(
                         runId, ordinal = 0, piece = 0, startMillis = it.startMillis, endMillis = it.endMillis,
                         text = it.text, timeSource = WordTimeSource.ALIGNER,
+                    )
+                },
+                piece.changes.map {
+                    WordChangeEntity(
+                        runId, ordinal = 0, piece = 0, textStart = it.start, textEnd = it.end,
+                        firstWord = it.firstWord, lastWord = it.firstWord?.let { first -> first + it.wordCount - 1 },
+                        word = it.word, original = it.original, scoreGap = it.scoreGap,
                     )
                 },
             )

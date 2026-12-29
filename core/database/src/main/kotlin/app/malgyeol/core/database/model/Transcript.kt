@@ -5,7 +5,7 @@ enum class TranscriptVersion {
     /** 모델이 낸 그대로. 사람이 고친 글과 화자, 나눈 줄, 합친 화자를 모두 빼고 본다. 화자에게 붙인 이름만 남는다. */
     ORIGINAL,
 
-    /** 사람과 용어 사전이 고친 것까지. */
+    /** 사람이 고친 것과 자주 쓰는 단어로 바꾼 것까지. */
     CORRECTED,
 }
 
@@ -36,6 +36,8 @@ data class TranscriptLine(
     val originalText: String = text,
     /** 화자를 모델이 아니라 사람이 정했다. */
     val isSpeakerEdited: Boolean = false,
+    /** 받아 적을 때 자주 쓰는 단어로 바꿔 적은 곳. 차례대로다. 사람이 다르게 고쳐 없어진 것은 빠진다. */
+    val changes: List<LineChange> = emptyList(),
 ) {
     val isTextEdited: Boolean get() = text != originalText
 
@@ -45,6 +47,25 @@ data class TranscriptLine(
     /** 화자를 나누기 전의 줄은 받아 적은 구간일 뿐이라 고친 것을 붙여 둘 자리가 없다. */
     val isEditable: Boolean get() = speaker != LineSpeaker.Pending
 }
+
+/**
+ * 엔진이 자주 쓰는 단어로 바꿔 적은 곳. 줄의 [TranscriptLine.text] 에서 [start] 부터 [end] 앞까지다.
+ *
+ * @property id 전사 안에서의 순번. 말하는 사람이 바뀌는 자리에 걸쳤으면 두 줄이 같은 것을 나눠 가진다.
+ * @property word 등록한 단어.
+ * @property heard 단어를 등록하지 않았으면 나왔을 말.
+ * @property original 되돌릴 때 이 줄의 그 자리에 놓을 글. 두 줄이 나눠 가졌을 때만 [heard] 와 다르다.
+ * @property isReverted 사람이 이미 원래 들린 말로 되돌렸다.
+ */
+data class LineChange(
+    val id: Int,
+    val word: String,
+    val heard: String,
+    val original: String,
+    val start: Int,
+    val end: Int,
+    val isReverted: Boolean = false,
+)
 
 data class LineWord(
     val text: String,
