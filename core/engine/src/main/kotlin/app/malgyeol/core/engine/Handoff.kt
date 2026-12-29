@@ -25,7 +25,9 @@ internal class Handoff<T> {
     private val isAbandoned = CompletableDeferred<Unit>()
 
     /** 엔진이 모델을 내리고 멈췄거나 죽었다. 이 뒤로는 아무것도 오지 않는다. */
-    val hasStopped = CompletableDeferred<Unit>()
+    @Volatile
+    var hasStopped = false
+        private set
 
     /** 처리될 때까지 부른 스레드를 막는다. 받는 쪽이 떠났으면 false. */
     fun deliver(event: EngineEvent<T>): Boolean = runBlocking {
@@ -42,14 +44,14 @@ internal class Handoff<T> {
 
     /** 엔진이 끝까지 갔다. */
     fun finish(event: EngineEvent.Finished) {
-        hasStopped.complete(Unit)
+        hasStopped = true
         deliver(event)
         deliveries.close()
     }
 
     /** 엔진이 멈췄다. [cause] 가 null 이면 취소다. */
     fun stop(cause: Throwable?) {
-        hasStopped.complete(Unit)
+        hasStopped = true
         deliveries.close(cause)
     }
 

@@ -15,12 +15,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-/** 조각과 조각 사이에서 쉬어야 하는지. */
+/** 지금 계산해도 되는지. */
 interface ProcessingGate {
     /**
      * 쉬어야 할 까닭. 계속해도 되면 null. 모으기 시작하면 지금 값부터 나온다.
      *
-     * [PauseReason.CHARGER] 는 여기서 기다리지 말고 물러나라는 뜻이다. 기다리는 동안에도 배터리를 쓴다.
+     * - [PauseReason.RECORDING]: 하던 조각을 버리고 엔진을 곧바로 놓는다.
+     * - [PauseReason.HEAT]: 하던 조각까지 마치고 엔진을 띄운 채 기다린다.
+     * - [PauseReason.CHARGER]: 하던 조각까지 마치고, 기다리지 말고 물러난다. 기다리는 동안에도 배터리를 쓴다.
      */
     val blockedBy: Flow<PauseReason?>
 }

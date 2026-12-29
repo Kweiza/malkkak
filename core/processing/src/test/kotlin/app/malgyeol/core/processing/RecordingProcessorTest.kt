@@ -53,6 +53,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -235,13 +236,134 @@ class RecordingProcessorTest {
         transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
         val process = launch(Dispatchers.Default) { processor().drain() }
         awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.HEAT) }
-        gate.value = PauseReason.RECORDING
-        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.RECORDING) }
         assertThat(transcriber.made).isEqualTo(2) // 쉬는 동안 다음 조각을 만들지 않았다
         gate.value = null
         withTimeout(20_000) { process.join() }
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
-        assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1)
+        assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1) // 잠깐 쉬는 것이라 모델을 내리지 않는다
+    }
+
+    @Test
+    fun `어느 조각을 풀고 있든 녹음이 시작되면 엔진을 놓고, 끝난 뒤 이은 결과가 한 번에 끝낸 것과 같다`() = runBlocking<Unit> {
+        enqueue("기준")
+        processor().drain()
+        val expected = result("기준")
+
+        for (stage in RunStage.entries) for (chunk in 0..4) {
+            val id = "$stage-$chunk"
+            enqueue(id)
+            val (engine, name) = if (stage == RunStage.TRANSCRIBE) transcriber to "전사" else diarizer to "분리"
+            engine.hangAfter = chunk // 이 조각은 저절로 끝나지 않는다. 끝나기를 기다리면 시험이 멈춘다.
+            log.clear()
+            val process = launch(Dispatchers.Default) { processor().drain() }
+            withTimeout(20_000) { engine.hung.await() }
+            gate.value = PauseReason.RECORDING
+            awaitStatus(id) { it == ProcessingStatus.Paused(stage, chunk / 5f, PauseReason.RECORDING) }
+            assertThat(log.last()).isEqualTo("$name 닫기")
+
+            engine.reset()
+            gate.value = null
+            withTimeout(20_000) { process.join() }
+            assertThat(status(id)).isEqualTo(ProcessingStatus.Done())
+            assertThat(log.filter { it.startsWith("$name 열기") })
+                .containsExactly("$name 열기 0", "$name 열기 ${chunk * 16_000L}").inOrder()
+            assertThat(result(id)).isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `조각을 저장하는 앞뒤로 녹음이 시작됐다 끝나기를 되풀이해도 결과가 같다`() = runBlocking<Unit> {
+        enqueue("기준")
+        processor().drain()
+        val expected = result("기준")
+
+        // 조각을 넘기는 바로 그때 녹음이 시작된다. 저장하기 전, 저장하는 도중, 저장한 뒤 어디에서 버려질지는 그때그때 다르다.
+        val blink = { _: Int -> launch(Dispatchers.Default) { gate.value = PauseReason.RECORDING; delay(2); gate.value = null }; Unit }
+        transcriber.onChunk = blink
+        diarizer.onChunk = blink
+        repeat(20) { round ->
+            enqueue("$round")
+            withTimeout(20_000) { launch(Dispatchers.Default) { processor().drain() }.join() }
+            assertThat(status("$round")).isEqualTo(ProcessingStatus.Done())
+            assertThat(result("$round")).isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `식기를 기다리는 동안 녹음이 시작돼도 엔진을 놓는다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.HEAT) }
+        gate.value = PauseReason.RECORDING
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.RECORDING) }
+        withTimeout(20_000) { while ("전사 닫기" !in log) delay(1) }
+        gate.value = null
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+        assertThat(log[2]).isEqualTo("전사 열기 32000")
+    }
+
+    @Test
+    fun `쉬는 중에 끼어든 녹음이 곧바로 끝나도 멈춘 채로 남지 않는다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        transcriber.onClose = { gate.value = null } // 엔진을 놓는 사이에 녹음도 끝나고 기기도 식었다
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.HEAT) }
+        gate.value = PauseReason.RECORDING
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+    }
+
+    @Test
+    fun `녹음하는 동안에 시작한 처리는 녹음이 끝날 때까지 소리도 바꾸지 않고 엔진도 열지 않는다`() = runBlocking<Unit> {
+        enqueue("a")
+        gate.value = PauseReason.RECORDING
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0f, PauseReason.RECORDING) }
+        assertThat(files.speech("a").exists()).isFalse()
+        assertThat(log).isEmpty()
+        gate.value = null
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+    }
+
+    @Test
+    fun `녹음에 여러 번 비켜 준 것을 앱이 죽은 것으로 세지 않는다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.hangAfter = 0
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        repeat(5) {
+            withTimeout(20_000) { transcriber.hung.await() }
+            gate.value = PauseReason.RECORDING
+            awaitStatus("a") { it is ProcessingStatus.Paused }
+            transcriber.reset()
+            transcriber.hangAfter = 0
+            gate.value = null
+        }
+        withTimeout(20_000) { transcriber.hung.await() }
+        process.cancelAndJoin() // 다시 풀다가 앱이 죽었다
+        transcriber.reset()
+        processing.requeueLeftBehind(now = 1)
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Queued::class.java)
+        processor().drain()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+    }
+
+    @Test
+    fun `녹음에 비켜 준 동안 멈추기를 누르면 녹음이 끝나도 잇지 않는다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.hangAfter = 2
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        withTimeout(20_000) { transcriber.hung.await() }
+        gate.value = PauseReason.RECORDING
+        awaitStatus("a") { it is ProcessingStatus.Paused }
+        processing.cancel("a", now = 1)
+        withTimeout(20_000) { process.join() }
+        gate.value = null
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0.4f))
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
     }
 
     @Test
@@ -308,6 +430,21 @@ class RecordingProcessorTest {
         assertThat(settled.last()).isEqualTo(Settled.DONE)
         val lines = transcripts.observe("a").first().lines
         assertThat(lines.map { it.text to (it.speaker as LineSpeaker.Known).speaker.number }).isEqualTo(expected)
+    }
+
+    @Test
+    fun `화자 모델이 없어 글만 정리하는 일도 녹음하는 동안에는 하지 않는다`() = runBlocking<Unit> {
+        voices.value = null
+        enqueue("a")
+        processor().drain()
+        processing.requeueDiarization("a", now = 1)
+        gate.value = PauseReason.RECORDING
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        delay(300)
+        assertThat(status("a")).isNotInstanceOf(ProcessingStatus.Done::class.java)
+        gate.value = null
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done(isMissingSpeakers = true))
     }
 
     @Test
@@ -561,6 +698,7 @@ class RecordingProcessorTest {
         var hung = CompletableDeferred<Unit>()
         var failOnceWith: EngineException? = null
         var onChunk: (Int) -> Unit = {}
+        var onClose: () -> Unit = {}
         var made = 0
         var settings = "설정"
 
@@ -585,6 +723,7 @@ class RecordingProcessorTest {
                 }
             } finally {
                 log += "$name 닫기"
+                onClose()
             }
             emit(EngineEvent.Finished(Placement(ComputeDevice.CPU, 0.0)))
         }

@@ -58,7 +58,7 @@ class HandoffTest {
         handoff.stop(EngineException(EngineFailure.OUT_OF_MEMORY, "시험"))
         val thrown = assertThrows(EngineException::class.java) { runBlocking { handoff.events.toList() } }
         assertThat(thrown.failure).isEqualTo(EngineFailure.OUT_OF_MEMORY)
-        assertThat(handoff.hasStopped.isCompleted).isTrue()
+        assertThat(handoff.hasStopped).isTrue()
     }
 
     @Test

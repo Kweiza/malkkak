@@ -17,10 +17,7 @@ import app.malgyeol.core.inference.Placement
 import java.io.File
 
 internal class TranscribeJob(private val call: TranscribeCall, private val scratch: File) : EngineJob {
-    private val switch = CancelSwitch()
     private var phase = Phase.OPENING_MODEL
-
-    override fun cancel() = switch.cancel()
 
     override fun run(callback: IEngineCallback): Outcome = try {
         val backend = if (call.useGpu) AsrNative.BACKEND_VULKAN else AsrNative.BACKEND_CPU
@@ -51,16 +48,14 @@ internal class TranscribeJob(private val call: TranscribeCall, private val scrat
         if (!callback.onStarted(started)) return Outcome.Cancelled
 
         val token = AsrNative.newToken()
-        switch.arm { AsrNative.cancel(token) }
         try {
-            val sink = ChunkCollector { pieces, nextSample -> if (!callback.onPieces(pieces, nextSample)) switch.cancel() }
+            val sink = ChunkCollector { pieces, nextSample -> if (!callback.onPieces(pieces, nextSample)) AsrNative.cancel(token) }
             val style = if (call.isCleanStyle) AsrNative.STYLE_CLEAN else AsrNative.STYLE_VERBATIM
             val (cpu, accelerator, share) = AsrNative.transcribe(
                 engine, call.audioPath, call.language, style, call.startSample, scratch.path, words, token, sink,
             )
             return Outcome.Finished(Placement(deviceOf(cpu.toLong(), accelerator.toLong()), share))
         } finally {
-            switch.disarm()
             AsrNative.freeToken(token)
         }
     }

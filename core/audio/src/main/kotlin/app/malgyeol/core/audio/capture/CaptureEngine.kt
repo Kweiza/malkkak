@@ -49,8 +49,8 @@ class CaptureEngine(
 
     private sealed interface Message {
         class Pcm(val block: Block) : Message
-        class Gap(val lostMillis: Long, val reason: GapReason) : Message
-        data object End : Message
+        class Gap(val startedAt: Long, val lostMillis: Long, val reason: GapReason) : Message
+        class End(val at: Long) : Message
     }
 
     private val format: PcmFormat = writer.format
@@ -62,6 +62,7 @@ class CaptureEngine(
     private val controlChanged = controlLock.newCondition()
     private var isPaused = false
     private var isStopping = false
+    private var stopAskedAt = 0L
 
     @Volatile private var isSilencedBySystem = false
     private val currentSource = AtomicReference<PcmSource?>()
@@ -80,6 +81,9 @@ class CaptureEngine(
     @Volatile
     var positionMillis: Long = 0
         private set
+
+    /** 소리를 더 받지 않기로 한 때. 읽는 스레드만 만진다. */
+    private var endedAt = 0L
 
     private lateinit var readThread: Thread
     private lateinit var writeThread: Thread
@@ -106,7 +110,10 @@ class CaptureEngine(
     @Throws(IOException::class)
     fun stop(reason: StopReason): CaptureResult = synchronized(stopLock) {
         result ?: run {
-            updateControl { isStopping = true }
+            updateControl {
+                isStopping = true
+                stopAskedAt = nanoTime()
+            }
             readThread.join(READ_STOP_TIMEOUT_MILLIS)
             // 오디오 장치가 멎어 read 가 돌아오지 않는 경우에만 밖에서 풀어 준다.
             if (readThread.isAlive) {
@@ -151,7 +158,7 @@ class CaptureEngine(
             }
         } finally {
             closeSource()
-            filled.put(Message.End)
+            filled.put(Message.End(endedAt))
         }
     }
 
@@ -177,14 +184,16 @@ class CaptureEngine(
     private fun awaitRunnable(): Boolean {
         val pausedAt = nanoTime()
         controlLock.withLock {
+            endedAt = stopAskedAt
             if (isStopping) return false
             if (!isPaused) return true
             currentSource.get()?.stop()
             setPhase(CapturePhase.PAUSED)
             while (isPaused && !isStopping) controlChanged.await()
+            endedAt = pausedAt
             if (isStopping) return false
         }
-        filled.put(Message.Gap(millisSince(pausedAt), GapReason.USER_PAUSE))
+        filled.put(Message.Gap(pausedAt, millisSince(pausedAt), GapReason.USER_PAUSE))
         setPhase(CapturePhase.RECORDING)
         try {
             currentSource.get()?.start()
@@ -206,7 +215,7 @@ class CaptureEngine(
                 // 다음 차례에 다시 연다. 그동안 화면과 알림에는 끼어들기 상태로 보인다.
             }
         }
-        filled.put(Message.Gap(millisSince(lostAt), GapReason.DEVICE_LOST))
+        filled.put(Message.Gap(lostAt, millisSince(lostAt), GapReason.DEVICE_LOST))
     }
 
     private fun awaitReopen(): Boolean = controlLock.withLock {
@@ -224,8 +233,8 @@ class CaptureEngine(
                     sink.accept(message.block)
                     free.put(message.block)
                 }
-                is Message.Gap -> sink.gap(message.lostMillis, message.reason)
-                Message.End -> return sink.endSilence()
+                is Message.Gap -> sink.gap(message)
+                is Message.End -> return sink.end(message.at)
             }
         }
     }
@@ -245,16 +254,24 @@ class CaptureEngine(
             endSilence()
             if (!write(block)) return
 
-            val lost = drops.onFrames(block.readAt, frames)
-            if (lost > 0) listener.onGap(CaptureGap(positionMillis, lost, GapReason.OVERRUN))
+            drops.onFrames(block.readAt, frames)?.let(::report)
             waveform.add(block.pcm, block.byteCount, ::publish)
             if (block.readAt - lastSyncAt >= SYNC_INTERVAL_NANOS) sync(block.readAt)
         }
 
-        fun gap(lostMillis: Long, reason: GapReason) {
+        fun gap(gap: Message.Gap) {
+            end(gap.startedAt)
+            listener.onGap(CaptureGap(positionMillis, gap.lostMillis, gap.reason))
+        }
+
+        /** 이어지던 소리가 [at] 에서 끊긴다. */
+        fun end(at: Long) {
             endSilence()
-            drops.reset()
-            listener.onGap(CaptureGap(positionMillis, lostMillis, reason))
+            drops.end(at)?.let(::report)
+        }
+
+        private fun report(drop: Drop) {
+            listener.onGap(CaptureGap(positionMillis - format.framesToMillis(drop.framesAgo), drop.lostMillis, GapReason.OVERRUN))
         }
 
         private fun addSilence(millis: Long) {
@@ -267,9 +284,9 @@ class CaptureEngine(
             silencedMillis += millis
         }
 
-        fun endSilence() {
+        private fun endSilence() {
             if (silencedMillis == 0L) return
-            drops.reset()
+            drops.end()?.let(::report)
             listener.onGap(CaptureGap(positionMillis, silencedMillis, GapReason.SILENCED_BY_SYSTEM))
             silencedMillis = 0
             _status.update {

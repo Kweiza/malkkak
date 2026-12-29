@@ -8,8 +8,10 @@ import app.malgyeol.core.audio.wav.WavWriter
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -216,6 +218,75 @@ class CaptureEngineTest {
         val repaired = WavRepair.repair(wav, format)
         assertThat(repaired.frames).isAtLeast(4_800)
         assertContinuous(repaired.frames)
+    }
+
+    /** 블록마다 [script] 가 정한 만큼 시계가 간다. null 이면 멈출 때까지 아무것도 주지 않는다. */
+    private inner class ScriptedMicrophone(private val clock: AtomicLong, private val script: (block: Int) -> Long?) : PcmSource {
+        override val format = this@CaptureEngineTest.format
+        private var block = 0
+        private val stopped = CountDownLatch(1)
+
+        override fun start() = Unit
+        override fun read(buffer: ByteArray): Int {
+            val passed = script(block++)
+            if (passed == null) {
+                stopped.await()
+                throw PcmSourceException("멈췄다")
+            }
+            clock.addAndGet(passed * 1_000_000)
+            return buffer.size
+        }
+
+        override fun stop() = stopped.countDown()
+        override fun close() = Unit
+    }
+
+    private fun engine(clock: AtomicLong, script: (block: Int) -> Long?) = CaptureEngine(
+        { ScriptedMicrophone(clock, script) }, WavWriter.create(wav, format), { Long.MAX_VALUE / 1_000_000 }, listener,
+        nanoTime = clock::get,
+    )
+
+    @Test
+    fun `잃은 소리를 잃은 자리에 적고, 끝낼 때까지 오지 않은 것도 센다`() {
+        val clock = AtomicLong(1)
+        val engine = engine(clock) { block ->
+            when {
+                block == 50 -> 720 // 1초 자리에서 700ms 를 잃었다
+                block < 100 -> 20
+                else -> null
+            }
+        }.apply { start() }
+        waitUntil { engine.positionMillis == 2_000L }
+        clock.addAndGet(400_000_000) // 그 뒤로는 아무것도 오지 않았다
+        assertThat(engine.stop(StopReason.USER).durationMillis).isEqualTo(2_000)
+        assertThat(gaps).containsExactly(CaptureGap(1_000, 1_100, GapReason.OVERRUN))
+    }
+
+    @Test
+    fun `멈춘 채로 한참 있다 끝내도 잃은 것으로 세지 않는다`() {
+        val clock = AtomicLong(1)
+        val engine = engine(clock) { Thread.sleep(1); 20 }.apply { start() }
+        waitUntil { engine.positionMillis > 200 }
+        engine.pause()
+        waitUntil { engine.status.value.phase == CapturePhase.PAUSED }
+        clock.addAndGet(60_000_000_000)
+        engine.stop(StopReason.USER)
+        assertThat(gaps).isEmpty()
+    }
+
+    @Test
+    fun `멈췄다 이으면 멈춘 시간만 적는다`() {
+        val clock = AtomicLong(1)
+        val engine = engine(clock) { Thread.sleep(1); 20 }.apply { start() }
+        waitUntil { engine.positionMillis > 200 }
+        engine.pause()
+        waitUntil { engine.status.value.phase == CapturePhase.PAUSED }
+        val pausedAt = engine.positionMillis
+        clock.addAndGet(60_000_000_000)
+        engine.resume()
+        waitUntil { engine.positionMillis > pausedAt + 200 }
+        engine.stop(StopReason.USER)
+        assertThat(gaps.map { it.reason to it.lostMillis }).containsExactly(GapReason.USER_PAUSE to 60_000L)
     }
 
     @Test

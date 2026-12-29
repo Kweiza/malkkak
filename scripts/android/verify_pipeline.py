@@ -64,8 +64,10 @@ PRESET_OFFLINE = 0
 SPEAKERS = 8
 TIME_LIMIT_KEY = "media_processing_fgs_timeout_duration"
 DONE = "__done__"
+FAILED = "__failed__"
 ANIMATION = "animator_duration_scale"
 TRANSFER = "/data/local/tmp/malgyeol_transfer"
+LABEL = r' (?:text|content-desc)="([^"]+)"'
 
 
 # ---- 기기 ----
@@ -115,8 +117,14 @@ class Device:
         return self.adb_again("exec-out", f"run-as {PACKAGE} cat {path}")
 
     def query(self, sql: str) -> list[list[str]]:
-        out = self.app(f'sqlite3 -readonly {DATABASE} "{sql}"')
-        return [line.split("|") for line in out.splitlines() if line]
+        """읽지 못한 것을 빈 답으로 돌려주지 않는다. 앱이 쓰느라 잠깐 잠긴 것은 다시 묻는다."""
+        assert "'" not in sql, "run-as 에 넘기는 작은따옴표와 섞인다"
+        for _ in range(10):
+            out = self.app(f'sqlite3 -readonly {DATABASE} "{sql}" 2>&1 || echo {FAILED}')
+            if not out.endswith(FAILED):
+                return [line.split("|") for line in out.splitlines() if line]
+            time.sleep(1)
+        sys.exit(f"DB 를 읽지 못했다: {out}")
 
     def pid(self, name: str) -> str:
         return self.shell(f"pidof {name}")
@@ -133,9 +141,12 @@ class Device:
         """화면을 끈다. 사람이 쓰는 방식이기도 하고, 화면을 그리는 데 드는 CPU 도 아낀다."""
         self.shell("input keyevent KEYCODE_SLEEP")
 
+    def wake(self) -> None:
+        self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+
     def tap(self, text: str, timeout: float = 90) -> None:
         """글이 [text] 를 품은 것을 찾아 누른다."""
-        self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        self.wake()
         with self.without_animation():
             self.tap_when_seen(text, timeout)
 
@@ -150,20 +161,23 @@ class Device:
             self.shell(f"settings delete global {ANIMATION}" if before == "null" else f"settings put global {ANIMATION} {before}")
 
     def tap_when_seen(self, text: str, timeout: float) -> None:
+        x, y = self.locate(text, timeout)
+        time.sleep(0.5)  # 전환이 끝나기를 기다린다
+        # 두 번 누르면 바뀐 화면의 다른 단추가 눌린다. 다시 묻는 shell 을 쓰지 않는다.
+        self.adb("shell", f"input tap {x} {y}")
+
+    def locate(self, text: str, timeout: float) -> tuple[int, int]:
+        """글이나 읽어 주는 이름이 [text] 를 품은 것의 가운데."""
         deadline = time.time() + timeout
         seen: list[str] = []
         while time.time() < deadline:
-            self.shell("uiautomator dump /data/local/tmp/ui.xml")
-            screen = self.shell("cat /data/local/tmp/ui.xml")
-            seen = [t for t in re.findall(r'text="([^"]+)"', screen)]
+            # 읽지 못하면 앞서 읽은 것이 남는다. 지우고 읽는다.
+            screen = self.shell("cd /data/local/tmp; rm -f ui.xml; uiautomator dump ui.xml >/dev/null 2>&1; cat ui.xml 2>/dev/null")
+            seen = re.findall(LABEL, screen)
             for node in re.findall(r"<node [^>]+>", screen):
-                label = re.search(r' text="([^"]*)"', node)
-                if label and text in label.group(1):
+                if any(text in label for label in re.findall(LABEL, node)):
                     x0, y0, x1, y1 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
-                    time.sleep(0.5)  # 전환이 끝나기를 기다린다
-                    # 두 번 누르면 바뀐 화면의 다른 단추가 눌린다. 다시 묻는 shell 을 쓰지 않는다.
-                    self.adb("shell", f"input tap {(x0 + x1) // 2} {(y0 + y1) // 2}")
-                    return
+                    return (x0 + x1) // 2, (y0 + y1) // 2
             time.sleep(0.5)
         sys.exit(f"화면에서 「{text}」 를 찾지 못했다. 보이는 것: {seen}")
 
@@ -450,9 +464,9 @@ class Checks:
     def __init__(self):
         self.failed = 0
 
-    def check(self, name: str, ok: bool, detail: str = "") -> None:
+    def check(self, name: str, ok: bool, detail: str = "", words: tuple[str, str] = ("같음", "다름")) -> None:
         self.failed += not ok
-        print(f"  {'같음' if ok else '다름'}  {name}{'  ' + detail if detail else ''}", flush=True)
+        print(f"  {words[0] if ok else words[1]}  {name}{'  ' + detail if detail else ''}", flush=True)
 
 
 def compare_with_pc(checks: Checks, app: dict, pc: dict, terms: list[list[str]]) -> None:
@@ -498,12 +512,18 @@ def compare_with_pc(checks: Checks, app: dict, pc: dict, terms: list[list[str]])
     checks.check("발화", lines == [(u[0], u[1], u[4]) for u in app["utterances"]], f"{len(lines)}개")
 
 
+def difference(one: list, other: list) -> str:
+    """어디서 갈렸는지만 말한다. 전사한 글은 화면에도 남기지 않는다."""
+    first = next((i for i, (a, b) in enumerate(zip(one, other)) if a != b), min(len(one), len(other)))
+    return f"{len(one)}개와 {len(other)}개, {first}번째부터 다름"
+
+
 def compare_runs(checks: Checks, whole: dict, resumed: dict) -> None:
     for key, name in (
         ("runs", "엔진 기록"), ("pieces", "조각"), ("words", "단어와 시각"), ("speakers", "단어의 화자"), ("utterances", "발화"),
         ("changes", "자주 쓰는 단어로 바꾼 곳"),
     ):
-        checks.check(name, whole[key] == resumed[key], "" if whole[key] == resumed[key] else f"{whole[key]} != {resumed[key]}"[:400])
+        checks.check(name, whole[key] == resumed[key], "" if whole[key] == resumed[key] else difference(whole[key], resumed[key]))
     a, b = whole["probabilities"], resumed["probabilities"]
     gap = float(np.abs(a - b).max()) if a.shape == b.shape else float("nan")
     checks.check("화자 확률", gap == 0, f"{b.shape}, 차이 최대 {gap:.2e}")
@@ -550,7 +570,7 @@ def process_with_kills(device: Device, recording: Path, folder: Path, choice: Ch
         if not is_there(before):
             sys.exit(f"{what}에 죽이려 했으나 이미 지나갔다: {before}. 더 긴 소리로 한다.")
         while_closed()
-        device.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        device.wake()
         device.open()
         time.sleep(3)
         device.sleep()
@@ -613,7 +633,7 @@ def process_with_controls(device: Device, recording: Path, folder: Path, _choice
         return int(held.group(1)) // 1024 if held else 0
 
     def engine_working() -> None:
-        """모델을 다 열고 계산을 시작했다. 여는 동안에 멈추면 시스템이 엔진을 얼려, 다시 부를 때까지 파일이 붙어 있다."""
+        """모델을 다 열고 계산을 시작했다. 계산하는 도중에 멈추는 것을 보려고 기다린다."""
         for _ in range(180):
             if engine_memory("RssAnon") > 250:
                 return
@@ -621,9 +641,9 @@ def process_with_controls(device: Device, recording: Path, folder: Path, _choice
         sys.exit("엔진이 계산을 시작하지 않는다")
 
     def engine_stopped() -> None:
-        """모델을 내렸으면 프로세스가 남아 있어도 메모리는 비어 있다."""
+        """엔진 프로세스가 없어졌다."""
         for _ in range(60):
-            if engine_memory("RssFile") < 400:
+            if engine_memory("RssFile") == 0:
                 return
             time.sleep(1)
         sys.exit("멈춘 뒤에도 모델이 메모리에 있다")

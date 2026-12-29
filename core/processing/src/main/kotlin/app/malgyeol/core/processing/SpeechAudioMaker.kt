@@ -30,17 +30,26 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
      * @param maxSeconds 앞에서 이만큼만 쓴다.
      * @param checkActive 조각마다 불린다. 취소됐으면 예외를 던진다.
      */
-    fun make(source: File, target: File, maxSeconds: Int = Int.MAX_VALUE, checkActive: () -> Unit = {}): SpeechAudio = try {
-        WavReader(source).use { reader ->
+    fun make(source: File, target: File, maxSeconds: Int = Int.MAX_VALUE, checkActive: () -> Unit = {}): SpeechAudio =
+        read(source) { reader ->
             val frames = minOf(reader.frames, maxSeconds.toLong() * reader.format.sampleRateHz)
-            val resampler = Resampler(reader.format.sampleRateHz, SpeechAudio.SAMPLE_RATE_HZ)
+            val resampler = resampler(reader)
             val audio = SpeechAudio(target, resampler.outputFrames(frames))
             if (!audio.isComplete()) write(reader, frames, resampler, audio, checkActive)
             audio
         }
+
+    /** [make] 가 만들 소리. 파일은 아직 없을 수 있다. */
+    fun plan(source: File, target: File): SpeechAudio =
+        read(source) { reader -> SpeechAudio(target, resampler(reader).outputFrames(reader.frames)) }
+
+    private fun <T> read(source: File, use: (WavReader) -> T): T = try {
+        WavReader(source).use(use)
     } catch (e: IOException) {
         throw EngineException(EngineFailure.AUDIO_UNREADABLE, e.javaClass.simpleName, e)
     }
+
+    private fun resampler(reader: WavReader) = Resampler(reader.format.sampleRateHz, SpeechAudio.SAMPLE_RATE_HZ)
 
     /** [make] 가 만든 것과 만들다 만 것을 지운다. */
     fun discard(target: File) {

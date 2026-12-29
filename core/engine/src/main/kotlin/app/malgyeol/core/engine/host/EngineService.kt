@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 internal class EngineService : Service() {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "engine") }
 
-    @Volatile private var current: EngineJob? = null
+    @Volatile private var isWorking = false
 
     private val binder = object : IEngine.Stub() {
         override fun processId(): Int = Process.myPid()
@@ -29,16 +29,13 @@ internal class EngineService : Service() {
             start(TranscribeJob(call, scratch = cacheDir), callback)
 
         override fun diarize(call: DiarizeCall, callback: IEngineCallback) = start(DiarizeJob(call), callback)
-
-        override fun cancel() {
-            current?.cancel()
-        }
     }
 
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onUnbind(intent: Intent): Boolean {
-        current?.cancel()
+        // 본체가 일을 버렸거나 죽었다. 받을 곳 없는 계산이 녹음이나 다음 일과 CPU 를 다투지 않게 프로세스째 끝낸다.
+        if (isWorking) Process.killProcess(Process.myPid())
         return false
     }
 
@@ -48,10 +45,12 @@ internal class EngineService : Service() {
     }
 
     private fun start(job: EngineJob, callback: IEngineCallback) {
-        current = job
+        isWorking = true
         worker.execute {
             try {
-                when (val outcome = attempt(job, callback)) {
+                val outcome = attempt(job, callback)
+                isWorking = false
+                when (outcome) {
                     is Outcome.Finished -> outcome.placement.run {
                         callback.onFinished(device?.name, acceleratorShare)
                     }

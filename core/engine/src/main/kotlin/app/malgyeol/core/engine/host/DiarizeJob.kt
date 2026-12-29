@@ -21,10 +21,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal class DiarizeJob(private val call: DiarizeCall) : EngineJob {
-    private val switch = CancelSwitch()
-
-    override fun cancel() = switch.cancel()
-
     override fun run(callback: IEngineCallback): Outcome = try {
         val model = DiarNative.openModel(call.modelPath)
         try {
@@ -49,33 +45,32 @@ internal class DiarizeJob(private val call: DiarizeCall) : EngineJob {
         if (!callback.onStarted(started)) return Outcome.Cancelled
 
         val session = DiarNative.openSession(model, DiarNative.PRESET_OFFLINE, THREADS_DEFAULT)
-        switch.arm { DiarNative.cancel(session) }
         try {
             call.state?.use { state -> DiarNative.loadState(session, state.mapReadOnly(), state.size) }
             if (DiarNative.samplesAccepted(session) != call.startSample) {
                 return Outcome.Failed(EngineFailure.STATE_REJECTED, "이어 갈 자리가 저장된 상태와 다르다")
             }
-            ActivityOutbox(session, DiarNative.layout(model), callback).use { outbox -> feed(session, outbox) }
-            if (switch.wasCancelled) return Outcome.Cancelled
+            val isDone = ActivityOutbox(session, DiarNative.layout(model), callback).use { outbox -> feed(session, outbox) }
+            if (!isDone) return Outcome.Cancelled
             // 화자 분리 엔진에는 CPU 말고 다른 길이 없다. 잰 값이 아니라 만들어진 모양에서 아는 것이다.
             return Outcome.Finished(Placement(ComputeDevice.CPU, acceleratorShare = 0.0))
         } finally {
-            switch.disarm()
             DiarNative.closeSession(session)
         }
     }
 
-    private fun feed(session: Long, outbox: ActivityOutbox) {
+    /** 받는 쪽이 도중에 떠났으면 false. */
+    private fun feed(session: Long, outbox: ActivityOutbox): Boolean {
         PcmBlocks(File(call.audioPath), call.startSample, call.totalSamples).use { pcm ->
             while (true) {
                 val samples = pcm.next()
                 if (samples == 0) break
                 DiarNative.push(session, pcm.buffer, samples)
-                if (!outbox.deliver()) return switch.cancel()
+                if (!outbox.deliver()) return false
             }
         }
         DiarNative.flush(session)
-        if (!outbox.deliver()) switch.cancel()
+        return outbox.deliver()
     }
 
     private companion object {

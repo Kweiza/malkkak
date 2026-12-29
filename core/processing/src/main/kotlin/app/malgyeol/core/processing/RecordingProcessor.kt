@@ -92,35 +92,39 @@ class RecordingProcessor @Inject constructor(
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
     /** 줄이 빌 때까지 돌린다. 녹음 하나가 끝나거나 멈출 때마다 [onSettled] 를 부른다. 사용자가 취소한 것은 뺀다. */
-    suspend fun drain(onSettled: (recordingId: String, Settled) -> Unit = { _, _ -> }) = turn.mutex.withLock {
-        while (true) {
-            val run = repository.next() ?: break
-            process(run)
-            val settled = when (val status = repository.observeStatus(run.recordingId).first()) {
-                is ProcessingStatus.Done -> when {
-                    !status.isMissingSpeakers -> Settled.DONE
-                    // 모델이 있는데 나누지 않았으면 사용자가 그만둔 것이다. 알릴 일이 아니다.
-                    models.find(ModelRole.DIARIZATION) == null -> Settled.DONE_WITHOUT_SPEAKERS
-                    else -> null
-                }
-                is ProcessingStatus.Failed -> Settled.FAILED
-                is ProcessingStatus.Paused -> Settled.WAITS_FOR_CHARGER.takeIf { status.reason == PauseReason.CHARGER }
-                else -> null
+    suspend fun drain(onSettled: (recordingId: String, Settled) -> Unit = { _, _ -> }) = withContext(io) {
+        // 메인 스레드에서 돌지 않는다. 녹음이 시작되면 화면을 그리느라 바빠 엔진을 놓는 일이 늦어진다.
+        turn.mutex.withLock {
+            while (true) {
+                val run = repository.next() ?: break
+                process(run)
+                settled(run)?.let { onSettled(run.recordingId, it) }
             }
-            if (settled != null) onSettled(run.recordingId, settled)
         }
     }
 
-    private suspend fun process(run: ProcessingRunEntity) = coroutineScope {
-        val work = launch { attempt(run) }
-        val watcher = launch {
-            repository.observeRun(run.id).first { it == null || it.state == RunState.CANCELLED || it.state == RunState.SKIPPED }
-            work.cancel()
+    private suspend fun settled(run: ProcessingRunEntity): Settled? =
+        when (val status = repository.observeStatus(run.recordingId).first()) {
+            is ProcessingStatus.Done -> when {
+                !status.isMissingSpeakers -> Settled.DONE
+                // 모델이 있는데 나누지 않았으면 사용자가 그만둔 것이다. 알릴 일이 아니다.
+                models.find(ModelRole.DIARIZATION) == null -> Settled.DONE_WITHOUT_SPEAKERS
+                else -> null
+            }
+            is ProcessingStatus.Failed -> Settled.FAILED
+            is ProcessingStatus.Paused -> Settled.WAITS_FOR_CHARGER.takeIf { status.reason == PauseReason.CHARGER }
+            else -> null
         }
-        work.join()
-        watcher.cancel()
+
+    private suspend fun process(run: ProcessingRunEntity) {
+        runUntil({ awaitDropped(run.id) }) { attempt(run) }
         // 다음 단계가 같은 소리를 쓴다. 이 녹음에서 할 일이 더 없을 때만 지운다. 다시 만들 수 있다.
-        if (repository.next()?.recordingId != run.recordingId) withContext(io) { files.speech(run.recordingId).delete() }
+        if (repository.next()?.recordingId != run.recordingId) files.speech(run.recordingId).delete()
+    }
+
+    /** 사용자가 멈추거나 녹음을 지울 때까지 기다린다. */
+    private suspend fun awaitDropped(runId: Long) {
+        repository.observeRun(runId).first { it == null || it.state == RunState.CANCELLED || it.state == RunState.SKIPPED }
     }
 
     private suspend fun attempt(run: ProcessingRunEntity) {
@@ -140,41 +144,61 @@ class RecordingProcessor @Inject constructor(
         }
     }
 
+    /**
+     * 한 단계를 끝까지 한다. 녹음이 시작되면 하던 계산을 그 자리에서 버리고, 녹음이 끝난 뒤 저장한 자리부터 다시 한다.
+     *
+     * 조각이 끝나기를 기다리지 않는다. 그동안 녹음과 CPU 를 나눠 쓰면 녹음이 소리를 놓칠 수 있다.
+     */
     private suspend fun execute(run: ProcessingRunEntity) {
-        val role = when (run.stage) {
-            RunStage.TRANSCRIBE -> ModelRole.TRANSCRIPTION
-            RunStage.DIARIZE -> ModelRole.DIARIZATION
-        }
-        val model = models.find(role)
-        if (model == null) {
-            // 다 받아 적은 글을 실패로 끝내지 않는다. 화자는 모델을 설치한 뒤에 따로 나눌 수 있다.
-            if (run.stage == RunStage.DIARIZE) return skipSpeakers(run)
-            throw EngineException(EngineFailure.MODEL_MISSING, role.name)
-        }
-        val audio = withContext(io) {
-            val context = currentCoroutineContext()
-            maker.make(files.audio(run.recordingId), files.speech(run.recordingId), checkActive = context::ensureActive)
-        }
-        val canContinue = run.processedSamples > 0 && run.engine?.modelSha256 == model.sha256
-        val device = device(run, canContinue)
-        if (!repository.begin(run.id, device, audio, now())) return
-        rest(run.id)
+        val model = findModel(run) ?: return skipSpeakersOutsideRecording(run)
+        val planned = maker.plan(files.audio(run.recordingId), files.speech(run.recordingId))
+        if (!repository.begin(run.id, device(run, model), planned, now())) return
+        var isInterrupted = false
+        do {
+            rest(run.id, isInterrupted)
+            // 녹음이 끼어들기 직전에 끝났거나 쉬는 사이에 멈췄으면 더 할 일이 없다.
+            val current = repository.observeRun(run.id).first()?.takeIf { it.state == RunState.RUNNING } ?: return
+            isInterrupted = !runUntilRecording { advance(current) }
+        } while (isInterrupted)
+    }
 
+    /** 엔진은 쓰지 않지만 글 전체를 훑으므로 녹음에는 비켜 준다. 뜨겁거나 배터리가 모자라다고 다 받아 적은 글을 미루지는 않는다. */
+    private suspend fun skipSpeakersOutsideRecording(run: ProcessingRunEntity) {
+        do gate.blockedBy.first { it != PauseReason.RECORDING } while (!runUntilRecording { skipSpeakers(run) })
+    }
+
+    /** 녹음이 시작되면 [work] 를 버리고 false. */
+    private suspend fun runUntilRecording(work: suspend () -> Unit): Boolean =
+        runUntil({ gate.blockedBy.first { it == PauseReason.RECORDING } }, work)
+
+    /** 화자 나누기 모델만 없으면 null. 다 받아 적은 글을 실패로 끝내지 않는다. 화자는 모델을 설치한 뒤에 따로 나눌 수 있다. */
+    private suspend fun findModel(run: ProcessingRunEntity): VerifiedModel? {
+        val model = models.find(run.stage.role)
+        if (model == null && run.stage == RunStage.TRANSCRIBE) throw EngineException(EngineFailure.MODEL_MISSING, run.stage.role.name)
+        return model
+    }
+
+    /** 저장한 자리부터 끝까지 간다. 녹음을 기다리는 몇 시간 사이에 모델을 지우거나 바꿨을 수 있어 다시 찾는다. */
+    private suspend fun advance(run: ProcessingRunEntity) {
+        val model = findModel(run) ?: return skipSpeakers(run)
+        val device = checkNotNull(run.requestedDevice) { "시작하지 않은 단계다" }
+        val context = currentCoroutineContext()
+        val audio = maker.make(files.audio(run.recordingId), files.speech(run.recordingId), checkActive = context::ensureActive)
         try {
             try {
-                runStage(run, model, device, audio, if (canContinue) repository.resumePoint(run) else startOver(run))
+                runStage(run, model, device, audio, if (run.continuesWith(model)) repository.resumePoint(run) else startOver(run))
             } catch (_: StaleProgressException) {
                 runStage(run, model, device, audio, startOver(run))
             }
         } catch (e: EngineException) {
-            if (e.failure == EngineFailure.MODEL_UNUSABLE) models.reportUnusable(role, model)
+            if (e.failure == EngineFailure.MODEL_UNUSABLE) models.reportUnusable(run.stage.role, model)
             throw e
         }
     }
 
     /** 이어서 하는 것은 앞부분을 만든 장치에서 계속한다. 한 녹음에 두 장치의 결과를 섞지 않는다. */
-    private suspend fun device(run: ProcessingRunEntity, canContinue: Boolean): ComputeDevice = when (run.stage) {
-        RunStage.TRANSCRIBE -> run.requestedDevice.takeIf { canContinue } ?: settings.transcriptionDevice.first()
+    private suspend fun device(run: ProcessingRunEntity, model: VerifiedModel): ComputeDevice = when (run.stage) {
+        RunStage.TRANSCRIBE -> run.requestedDevice.takeIf { run.continuesWith(model) } ?: settings.transcriptionDevice.first()
         RunStage.DIARIZE -> ComputeDevice.CPU
     }
 
@@ -258,9 +282,13 @@ class RecordingProcessor @Inject constructor(
         return checkNotNull(placement) { "엔진이 끝을 알리지 않았다" }
     }
 
-    /** 뜨겁거나 녹음하는 동안 여기서 기다린다. 배터리가 모자라면 기다리지 않고 물러난다. */
-    private suspend fun rest(runId: Long) {
-        var hasPaused = false
+    /**
+     * 뜨겁거나 녹음하는 동안 여기서 기다린다. 배터리가 모자라면 기다리지 않고 물러난다.
+     *
+     * @param mayBePaused 쉬다가 끊긴 뒤다. 쉴 까닭이 그새 사라졌어도 쉰다고 적어 둔 것을 되돌린다.
+     */
+    private suspend fun rest(runId: Long, mayBePaused: Boolean = false) {
+        var hasPaused = mayBePaused
         gate.blockedBy.transformWhile { emit(it); it != null }.collect { reason ->
             if (reason == PauseReason.CHARGER) throw NeedsChargerException()
             if (reason != null) {
@@ -284,6 +312,28 @@ private class NeedsChargerException : Exception()
 
 /** 저장된 앞부분을 지금 엔진이 이어 갈 수 없다. 섞어 붙이지 않고 처음부터 다시 한다. */
 private class StaleProgressException : Exception()
+
+/** [signal] 이 먼저 돌아오면 [work] 를 그 자리에서 버린다. [work] 를 끝까지 했으면 true. */
+private suspend fun runUntil(signal: suspend () -> Unit, work: suspend () -> Unit): Boolean = coroutineScope {
+    val working = launch { work() }
+    val watching = launch {
+        signal()
+        working.cancel()
+    }
+    working.join()
+    watching.cancel()
+    !working.isCancelled
+}
+
+private val RunStage.role: ModelRole
+    get() = when (this) {
+        RunStage.TRANSCRIBE -> ModelRole.TRANSCRIPTION
+        RunStage.DIARIZE -> ModelRole.DIARIZATION
+    }
+
+/** 앞부분을 만든 모델과 같아 저장한 자리부터 이어도 된다. */
+private fun ProcessingRunEntity.continuesWith(model: VerifiedModel): Boolean =
+    processedSamples > 0 && engine?.modelSha256 == model.sha256
 
 private fun ProcessingRunEntity.isMadeBy(report: EngineReport): Boolean =
     engine?.run { precision == report.precision && runtime == report.runtime && settings == report.settings } == true

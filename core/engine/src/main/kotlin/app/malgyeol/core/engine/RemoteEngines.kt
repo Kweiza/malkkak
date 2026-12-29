@@ -28,13 +28,11 @@ import app.malgyeol.core.inference.WordChange
 import app.malgyeol.core.inference.toLines
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal class RemoteTranscriptionEngine @Inject constructor(
     @param:ApplicationContext private val context: Context,
@@ -79,7 +77,7 @@ internal class RemoteDiarizationEngine @Inject constructor(
     }
 }
 
-/** 엔진 프로세스에 묶고, 일을 하나 시키고, 멈춘 것을 확인한 뒤 푼다. */
+/** 엔진 프로세스에 묶고 일을 하나 시킨다. 모으는 쪽이 도중에 떠나면 프로세스를 끝내 계산을 곧바로 멈춘다. */
 private fun <T> remote(context: Context, start: (IEngine, Handoff<T>) -> Unit): Flow<EngineEvent<T>> = flow {
     val handoff = Handoff<T>()
     val connection = EngineConnection(context, onDied = { handoff.stop(it) })
@@ -93,17 +91,9 @@ private fun <T> remote(context: Context, start: (IEngine, Handoff<T>) -> Unit): 
         emitAll(handoff.events)
     } finally {
         handoff.abandon()
-        withContext(NonCancellable) {
-            if (!handoff.hasStopped.isCompleted && connection.cancel()) {
-                // 다음 단계가 다른 모델을 올리기 전에 이 모델이 내려가야 한다.
-                withTimeoutOrNull(STOP_TIMEOUT) { handoff.hasStopped.await() }
-            }
-            connection.close()
-        }
+        withContext(NonCancellable) { if (handoff.hasStopped) connection.close() else connection.kill() }
     }
 }
-
-private val STOP_TIMEOUT = 30.seconds
 
 private abstract class EngineCallback<T>(private val handoff: Handoff<T>) : IEngineCallback.Stub() {
     override fun onStarted(message: StartedMessage): Boolean = handoff.deliver(
