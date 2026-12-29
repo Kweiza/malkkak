@@ -35,7 +35,7 @@ bench score.py "공식 FP32=$out/official-fp32.jsonl" "공식 BF16=$out/official
     "공식 FP16=$out/official-fp16.jsonl" "F16=$out/native-F16-$backend.jsonl" "Q8=$out/native-Q8_0-$backend.jsonl" | tee "$out/score.md"
 [ -z "${LIMIT:-}" ] || exit 0
 
-bench make_longform.py "$out/official-fp32.jsonl" "$longform"
+bench make_longform.py "$out/official-bf16.jsonl" "$longform"
 ls "$longform"/*.wav >"$out/longform.list"
 official --list "$out/longform.list" --out "$out/longform-official.jsonl"
 for precision in F16 Q8_0; do

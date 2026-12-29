@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import soundfile
 
-from runs import HOME, fleurs_audio, load_fleurs, load_run
+from runs import HOME, Transcript, Utterance, fleurs_audio, load_fleurs, load_run
 
 RATE = 16000
 KEEP_MS = 50
@@ -71,6 +71,28 @@ def write_silences(out: Path) -> None:
     print(f"무음 파일 {len(signals)}개")
 
 
+def one_per_sentence(utterances: list[Utterance]) -> list[Utterance]:
+    """같은 문장이 두 번 나오면 되풀이 전사와 구별할 수 없으므로 문장마다 처음 것만 쓴다."""
+    sentences = {}
+    for utterance in utterances:
+        sentences.setdefault(utterance.sentence_id, utterance)
+    return list(sentences.values())
+
+
+def joinable(utterances: list[Utterance], short: dict[str, Transcript], split: str = "test") -> tuple[list, list]:
+    """write_joined 에 줄 토막들: 발화를 그대로 둔 것과, 말 앞뒤를 KEEP_MS 만 남기고 자른 것."""
+    whole, tight = [], []
+    for utterance in one_per_sentence([utterance for utterance in utterances if short[utterance.file].words]):
+        samples, rate = soundfile.read(fleurs_audio(utterance, split), dtype="float32")
+        assert rate == RATE and samples.ndim == 1
+        whole.append((utterance, samples, 0))
+        words = short[utterance.file].words
+        begin = max(0, words[0].start_ms - KEEP_MS) * RATE // 1000
+        end = min(len(samples), (words[-1].end_ms + KEEP_MS) * RATE // 1000)
+        tight.append((utterance, samples[begin:end], begin))
+    return whole, tight
+
+
 def main() -> None:
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
@@ -78,21 +100,7 @@ def main() -> None:
     out = Path(sys.argv[2]) if len(sys.argv) == 3 else HOME / "datasets/asr-longform"
     out.mkdir(parents=True, exist_ok=True)
 
-    # 같은 문장이 두 번 나오면 되풀이 전사와 구별할 수 없으므로 문장마다 하나만 쓴다
-    sentences = {}
-    for utterance in load_fleurs():
-        if short[utterance.file].words:
-            sentences.setdefault(utterance.sentence_id, utterance)
-    whole, tight = [], []
-    for utterance in sentences.values():
-        samples, rate = soundfile.read(fleurs_audio(utterance), dtype="float32")
-        assert rate == RATE and samples.ndim == 1
-        whole.append((utterance, samples, 0))
-        words = short[utterance.file].words
-        begin = max(0, words[0].start_ms - KEEP_MS) * RATE // 1000
-        end = min(len(samples), (words[-1].end_ms + KEEP_MS) * RATE // 1000)
-        tight.append((utterance, samples[begin:end], begin))
-
+    whole, tight = joinable(load_fleurs(), short)
     write_joined(out / "joined-12min.wav", whole, 12)
     write_joined(out / "joined-60min.wav", whole, None)
     write_joined(out / "tight-12min.wav", tight, 12)

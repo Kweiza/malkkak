@@ -40,7 +40,11 @@ def percent(value: float) -> str:
 def cer_difference(base: list[Counts], other: list[Counts]) -> tuple[float, float, float]:
     """CER 차이와 발화 단위 짝지은 부트스트랩 95% 구간."""
     length = np.array([counts.length for counts in base])
-    delta = np.array([b.errors - a.errors for a, b in zip(base, other, strict=True)])
+    return paired_difference(np.array([b.errors - a.errors for a, b in zip(base, other, strict=True)]), length)
+
+
+def paired_difference(delta: np.ndarray, length: np.ndarray) -> tuple[float, float, float]:
+    """묶음마다 늘어난 오류 수와 정답 길이에서, 오류율의 차이와 묶음을 다시 뽑은 95% 구간."""
     picks = np.random.default_rng(0).integers(0, len(delta), size=(BOOTSTRAP_ROUNDS, len(delta)))
     samples = delta[picks].sum(axis=1) / length[picks].sum(axis=1)
     low, high = np.percentile(samples, [2.5, 97.5])
