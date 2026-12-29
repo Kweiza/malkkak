@@ -1,0 +1,224 @@
+/*
+ * 말결 전사 엔진의 C ABI.
+ *
+ * Cohere Transcribe 2.0 (GGUF) 을 transcribe.cpp 로 돌린다. PC 명령줄 도구와
+ * Android JNI 가 같은 라이브러리를 쓴다.
+ *
+ *   mg_asr_engine * engine;
+ *   mg_asr_open("model.gguf", MG_ASR_BACKEND_CPU, 0, &engine);
+ *   mg_asr_params params = mg_asr_default_params();
+ *   mg_asr_result * result = NULL;
+ *   mg_asr_status status = mg_asr_transcribe_file(engine, "a.wav", &params, &result);
+ *   puts(mg_asr_result_text(result));
+ *   mg_asr_result_free(result);
+ *   mg_asr_close(engine);
+ *
+ * 긴 음성은 모델의 공식 규칙(35초 이하, 마지막 5초에서 가장 조용한 자리)으로
+ * 런타임이 직접 나눈다. 부르는 쪽에서 미리 자르지 않는다.
+ *
+ * 스레드: 엔진 하나는 전사를 한 번에 하나만 한다. 겹쳐 부르면 MG_ASR_BUSY 를
+ * 돌려준다. mg_asr_cancel 은 어느 스레드에서나 불러도 된다.
+ *
+ * 문자열은 모두 UTF-8 이다.
+ */
+#ifndef MALGYEOL_ASR_H
+#define MALGYEOL_ASR_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#if defined(_WIN32)
+#    define MG_ASR_API
+#else
+#    define MG_ASR_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct mg_asr_engine       mg_asr_engine;
+typedef struct mg_asr_result       mg_asr_result;
+typedef struct mg_asr_cancel_token mg_asr_cancel_token;
+
+typedef enum mg_asr_status {
+    MG_ASR_OK                  = 0,
+    MG_ASR_CANCELLED           = 1, /* 취소됨. 끝난 조각까지의 결과가 나온다. 하다 만 조각은 버린다 */
+    MG_ASR_TRUNCATED           = 2, /* 어느 조각이 출력 길이 한도에 걸렸다. 결과는 나온다 */
+    MG_ASR_INVALID_ARGUMENT    = 10,
+    MG_ASR_FILE_NOT_FOUND      = 11,
+    MG_ASR_IO_ERROR            = 12, /* 읽기 실패, 임시 파일을 못 만듦, 저장 공간 부족 */
+    MG_ASR_BAD_MODEL           = 13, /* GGUF 가 아니거나 Cohere Transcribe 2 가 아니다 */
+    MG_ASR_BACKEND_UNAVAILABLE = 14, /* 이 빌드나 기기에 그 backend 가 없다 */
+    MG_ASR_UNSUPPORTED_AUDIO   = 15, /* 16 kHz, 8채널 이하 WAV(PCM 16/24/32bit, float32)가 아니다 */
+    MG_ASR_OUT_OF_MEMORY       = 16,
+    MG_ASR_INFERENCE_FAILED    = 17,
+    MG_ASR_BUSY                = 18,
+    MG_ASR_UNSAFE_PRECISION    = 19 /* 이 backend 에서 틀린 답이 나온다고 알려진 정밀도 */
+} mg_asr_status;
+
+/*
+ * 고른 backend 를 못 쓰면 다른 것으로 바꾸지 않고 실패한다.
+ *
+ * Vulkan 은 양자화하지 않은 모델(F16)만 받는다. Adreno 750 에서 Q8_0 을 비롯한
+ * 양자화 행렬곱이 오답을 낸다는 보고(ggml-org/llama.cpp #29165)가 있다.
+ */
+typedef enum mg_asr_backend {
+    MG_ASR_BACKEND_CPU    = 1,
+    MG_ASR_BACKEND_VULKAN = 2,
+    MG_ASR_BACKEND_METAL  = 3
+} mg_asr_backend;
+
+typedef enum mg_asr_style {
+    MG_ASR_STYLE_VERBATIM = 0, /* 말한 그대로. 군말과 되풀이를 남긴다 */
+    MG_ASR_STYLE_CLEAN    = 1  /* 군말과 되풀이를 뺀다 */
+} mg_asr_style;
+
+typedef struct mg_asr_word {
+    const char * text;
+    int64_t      start_ms; /* 입력 전체의 처음부터 잰 시각, 10 ms 단위 */
+    int64_t      end_ms;
+} mg_asr_word;
+
+/* 런타임이 나눈 조각 하나(35초 이하). */
+typedef struct mg_asr_piece {
+    int32_t             index;
+    int32_t             count;
+    int64_t             begin_sample; /* 입력 전체의 처음부터 센 16 kHz 샘플 */
+    int64_t             end_sample;
+    int64_t             total_samples;
+    const char *        text;
+    const mg_asr_word * words; /* 시각을 못 맞춘 조각은 글만 있고 단어가 없다 */
+    int32_t             word_count;
+    bool                truncated;
+} mg_asr_piece;
+
+/*
+ * 조각이 끝날 때마다 전사 스레드에서 차례로 불린다. 진행률은
+ * end_sample / total_samples 다. 포인터는 부르는 동안만 유효하다.
+ */
+typedef void (*mg_asr_piece_callback)(const mg_asr_piece * piece, void * user_data);
+
+typedef struct mg_asr_params {
+    const char * language; /* "ko" 등 14개 언어 코드, 또는 "auto" */
+    mg_asr_style style;
+
+    /*
+     * 이어하기. 앞서 받은 조각의 end_sample 을 넣으면 거기서부터 전사한다.
+     * 나누는 규칙이 앞에서 뒤로만 가므로 처음부터 돌린 것과 같은 자리에서
+     * 나뉜다. 결과에는 이번에 돌린 조각만 들어 있고 시각은 입력 전체 기준이다.
+     * 마지막 조각의 end_sample 이면 할 일이 없으므로 빈 결과와 MG_ASR_OK 다.
+     */
+    int64_t start_sample;
+
+    /*
+     * mg_asr_transcribe_file 이 float32 로 푼 음성을 잠시 두는 폴더.
+     * 1시간에 약 230 MB. NULL 이면 시스템 임시 폴더(Android 에서는 꼭 준다).
+     */
+    const char * scratch_dir;
+
+    mg_asr_cancel_token * cancel; /* 없으면 NULL */
+    mg_asr_piece_callback on_piece;
+    void *                user_data;
+} mg_asr_params;
+
+typedef struct mg_asr_backend_info {
+    const char * backend; /* 실제로 쓰는 것: "cpu", "vulkan", "metal" */
+    const char * device_name;
+    const char * device_description;
+    bool         is_accelerator;
+    uint64_t     device_memory_bytes;
+    const char * model_variant;
+    const char * model_precision; /* GGUF 에 적힌 것: "f16", "q8_0" 등 */
+    const char * runtime; /* transcribe.cpp 판과 commit */
+} mg_asr_backend_info;
+
+/*
+ * 한 번 돌린 기록. nodes_* 는 그래프 연산이 실제로 돈 장치를 스케줄러에서 읽은
+ * 수다. mel 추출과 단어 정렬은 늘 CPU 에서 돌며 여기에 들어가지 않는다.
+ */
+typedef struct mg_asr_stats {
+    double  mel_ms;
+    double  encode_ms;
+    double  decode_ms;
+    double  total_ms;
+    int64_t nodes_cpu;
+    int64_t nodes_accelerator;
+    double  matmul_accelerator_ratio; /* 행렬곱 연산량 가운데 가속기 몫, 0~1 */
+} mg_asr_stats;
+
+typedef enum mg_asr_log_level {
+    MG_ASR_LOG_DEBUG = 0,
+    MG_ASR_LOG_INFO  = 1,
+    MG_ASR_LOG_WARN  = 2,
+    MG_ASR_LOG_ERROR = 3
+} mg_asr_log_level;
+
+typedef void (*mg_asr_log_callback)(mg_asr_log_level level, const char * message, void * user_data);
+
+/*
+ * 정하지 않으면 아무것도 남기지 않는다. 전사문은 어느 단계에서도 넘기지 않는다.
+ * 콜백은 잠금을 쥔 채 여러 스레드에서 불린다. 그 안에서 이 라이브러리를 부르지 않는다.
+ */
+MG_ASR_API void mg_asr_set_log_callback(mg_asr_log_callback callback, void * user_data);
+
+MG_ASR_API const char * mg_asr_status_message(mg_asr_status status);
+
+/* 이 빌드와 기기에서 실제로 고를 수 있는지. 모델을 열지 않는다. */
+MG_ASR_API bool mg_asr_backend_available(mg_asr_backend backend);
+
+/* n_threads 가 0 이면 런타임이 정한다. 실패하면 *out 은 NULL 이다. */
+MG_ASR_API mg_asr_status mg_asr_open(const char *     model_path,
+                                     mg_asr_backend   backend,
+                                     int32_t          n_threads,
+                                     mg_asr_engine ** out);
+/* 전사가 도는 동안에는 닫지 않는다. 취소하고 돌아온 뒤에 닫는다. */
+MG_ASR_API void          mg_asr_close(mg_asr_engine * engine);
+
+/* 문자열은 엔진을 닫을 때까지 유효하다. */
+MG_ASR_API mg_asr_status mg_asr_get_backend_info(const mg_asr_engine * engine, mg_asr_backend_info * out);
+
+/* language = "ko", style = verbatim, 나머지는 0. */
+MG_ASR_API mg_asr_params mg_asr_default_params(void);
+
+/*
+ * *out 은 MG_ASR_OK, MG_ASR_CANCELLED, MG_ASR_TRUNCATED 일 때 결과를 받고 그 밖에는
+ * NULL 이다. params 가 NULL 이면 기본값이다.
+ *
+ * pcm 은 16 kHz mono float32(-1~1)다. 엔진은 복사하지 않고 지금 돌리는 조각만
+ * 읽으므로 메모리 매핑한 파일을 그대로 넘겨도 된다.
+ */
+MG_ASR_API mg_asr_status mg_asr_transcribe_pcm(mg_asr_engine *       engine,
+                                               const float *         pcm,
+                                               int64_t               n_samples,
+                                               const mg_asr_params * params,
+                                               mg_asr_result **      out);
+
+/*
+ * 16 kHz WAV. 여러 채널은 평균을 낸다. 샘플레이트를 바꾸지 않는다.
+ * PCM 전체를 메모리에 올리지 않고 임시 파일에 풀어 매핑한다.
+ */
+MG_ASR_API mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
+                                                const char *          wav_path,
+                                                const mg_asr_params * params,
+                                                mg_asr_result **      out);
+
+/* 토큰 하나는 전사 한 번에 쓴다. 한 번 취소하면 되돌리지 않는다. */
+MG_ASR_API mg_asr_cancel_token * mg_asr_cancel_token_new(void);
+MG_ASR_API void                  mg_asr_cancel(mg_asr_cancel_token * token);
+MG_ASR_API void                  mg_asr_cancel_token_free(mg_asr_cancel_token * token);
+
+/* 돌려받은 포인터는 결과를 놓을 때까지 유효하다. 범위를 벗어나면 NULL 이다. */
+MG_ASR_API const char *         mg_asr_result_text(const mg_asr_result * result);
+MG_ASR_API int32_t              mg_asr_result_piece_count(const mg_asr_result * result);
+MG_ASR_API const mg_asr_piece * mg_asr_result_piece(const mg_asr_result * result, int32_t index);
+MG_ASR_API int32_t              mg_asr_result_word_count(const mg_asr_result * result);
+MG_ASR_API const mg_asr_word *  mg_asr_result_word(const mg_asr_result * result, int32_t index);
+MG_ASR_API mg_asr_stats         mg_asr_result_stats(const mg_asr_result * result);
+MG_ASR_API void                 mg_asr_result_free(mg_asr_result * result);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MALGYEOL_ASR_H */

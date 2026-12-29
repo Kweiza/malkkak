@@ -1,0 +1,80 @@
+{
+  "transcribe-cpp": {
+    "license": "MIT",
+    "url": "https://github.com/handy-computer/transcribe.cpp",
+    "commit": "fcdf11ce393741db1bf7a84c9d3b6d74c6684866",
+    "dest": "third_party/transcribe.cpp"
+  },
+  "vulkan-headers": {
+    "license": "Apache-2.0 OR MIT",
+    "url": "https://github.com/KhronosGroup/Vulkan-Headers",
+    "commit": "6802bb4733b63ed5efd3adb308a6c885ef180ea1",
+    "dest": "third_party/Vulkan-Headers"
+  },
+  "spirv-headers": {
+    "license": "MIT",
+    "url": "https://github.com/KhronosGroup/SPIRV-Headers",
+    "commit": "496543121ce6419f23d6fa5d7194ba66c36212d2",
+    "dest": "third_party/SPIRV-Headers"
+  },
+  "official-model": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
+    "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201",
+    "dest": "models/cohere-transcribe-2.0/official",
+    "files": {
+      "model.safetensors": "fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30",
+      "tests/audio/ko_kr-1670__row_000138.wav": "4a5d8cf7075f74f90019db1e1dee20ab26febc8b9dc810beb8f632f74f1743ae",
+      "tests/audio/ko_kr-1679__row_000071.wav": "e149b09d617316cbb525e2579bacb94e186ff732e54915af7fb42b64d22fed1e",
+      "README.md": "7767af78604a230f54d4743f21a3ec6b1ea5314ccbf5082b9a554877358b185a",
+      "config.json": "ef82fbeab78cb16d616784ca68a0b718c1fefde75bb22de1703fb7a9fa006a68",
+      "generation_config.json": "66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4",
+      "processor_config.json": "c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773",
+      "chat_template.jinja": "54a355aeca36937a3152140f93316847497717c68bdcbd534ec0db154812746c",
+      "special_tokens_map.json": "d385b32b139031cd70ae6d5010b6ad47803e4e5e672418a8e2a10353eddb09bf",
+      "tokenizer.json": "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5",
+      "tokenizer_config.json": "9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3",
+      "alignment_tokenizer/tokenizer.json": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587",
+      "alignment_tokenizer/tokenizer_config.json": "0c661b8af99274bf302673793b8e85ae90050d330a8be42cf121f61c64c75f68",
+      "tests/samples.json": "f02ad9be20851e401001b6888a99c61c57e8501ee2633519d53c672c80acee4b"
+    }
+  },
+  "gguf-f16": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "dest": "models/cohere-transcribe-2.0/gguf",
+    "files": {
+      "cohere-transcribe-2.0-F16.gguf": "f5a2c13d6c99ec4f86a9107c997b776bb025c934f4b517985b409b26e8bee3f2"
+    }
+  },
+  "gguf-q8": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "dest": "models/cohere-transcribe-2.0/gguf",
+    "files": {
+      "cohere-transcribe-2.0-Q8_0.gguf": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+    }
+  },
+  "gguf-bf16": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "dest": "models/cohere-transcribe-2.0/gguf",
+    "files": {
+      "cohere-transcribe-2.0-BF16.gguf": "d8d3d340370814d4b1d0cf768cb3a7ea9aa47902b978f9108d413a1714e5cd96"
+    }
+  },
+  "fleurs-ko": {
+    "license": "CC-BY-4.0",
+    "url": "https://huggingface.co/datasets/google/fleurs",
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "dest": "datasets/fleurs-ko_kr",
+    "flatten": true,
+    "files": {
+      "data/ko_kr/test.tsv": "cf2f7c8765f6203e3c46ef620d5e936d3f331b6e8865455557777dd1347517f5",
+      "data/ko_kr/audio/test.tar.gz": "3489e529f2aad18d3357b746c5f955941d258b79dc60d8a102d5bced2a223184"
+    }
+  }
+}

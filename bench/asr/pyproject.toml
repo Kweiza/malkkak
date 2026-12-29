@@ -1,0 +1,16 @@
+[project]
+name = "malgyeol-asr-bench"
+version = "0.1.0"
+description = "전사 정확도 지표와 긴 음성 시험"
+requires-python = ">=3.11"
+dependencies = ["numpy", "rapidfuzz", "soundfile"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

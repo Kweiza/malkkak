@@ -1,0 +1,73 @@
+# 전사 엔진
+
+Cohere Transcribe 2.0(2B)을 기기 안에서 돌리는 C++17 라이브러리다. 추론은 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)
+0.6.0(commit `fcdf11ce3937`)이 하고, 이 폴더는 그 위에 작은 C ABI(`include/malgyeol_asr.h`)를 얹는다.
+PC 명령줄 도구 `mg-asr` 와 Android JNI 가 같은 라이브러리를 쓴다. JNI 는 아직 없다.
+
+정확도는 [`docs/ACCURACY_REPORT.md`](../../docs/ACCURACY_REPORT.md)에 있다. S24 Ultra 에서 돌린 결과는 아직 없다.
+
+## 빌드와 실행
+
+```sh
+python3 scripts/asr/fetch_assets.py          # 모델 · 소스 · 평가 자료를 고정한 판으로 받고 SHA-256 확인
+
+cmake -S native/asr -B native/asr/build/host -G Ninja && cmake --build native/asr/build/host
+native/asr/build/host/mg-asr --model <모델.gguf> --backend metal 녹음.wav      # JSON 한 줄
+
+scripts/asr/build_android.sh vulkan          # arm64-v8a, CPU + Vulkan. 정렬과 기호까지 검사
+scripts/asr/build_android.sh cpu
+ADB_SERIAL=<기기> scripts/asr/run_on_device.sh vulkan <모델.gguf> <WAV 목록> <결과 폴더>
+```
+
+입력은 16 kHz WAV 다. 샘플레이트 변환은 하지 않고 `MG_ASR_UNSUPPORTED_AUDIO` 로 거절한다.
+
+## 시험
+
+```sh
+export MG_ASR_TEST_MODEL=<모델.gguf> MG_ASR_TEST_WAV=<20초 넘는 16 kHz WAV> MG_ASR_TEST_BACKEND=metal
+ctest --test-dir native/asr/build/host --output-on-failure
+cd bench/asr && uv run pytest
+```
+
+- `pcm_source`, `c_abi`: 모델 없이 돈다. WAV 읽기, 잘못된 인자, 닫힌 손잡이.
+- `model`: 조각이 빈틈없이 이어지는지, 취소와 이어하기가 처음부터 돌린 것과 같은지, 겹쳐 부르면 `BUSY` 인지.
+  환경변수가 없으면 건너뛴다.
+- `bench/asr/tests`: 지표 계산, 그리고 공식 저장소가 준 한국어 기대 결과(verbatim, clean)와 글이 같은지.
+
+## 부르는 쪽이 알아야 할 것
+
+- **미리 자르지 않는다.** 런타임이 공식 규칙으로 나눈다. 조각마다 `on_piece` 가 불린다. 진행률과 체크포인트는
+  여기서 얻고, 다시 시작할 때는 마지막 `end_sample` 을 `start_sample` 로 준다.
+- **취소**는 파일을 푸는 동안, 디코더 토큰 사이, 조각 사이에서 듣는다. encoder 가 도는 동안에는 기다린다. 하다 만
+  조각의 글은 버리므로 결과의 글은 늘 끝난 조각을 이은 것이다.
+- **메모리**: 파일은 float32 임시 파일로 풀어 매핑한다(1시간에 약 230 MB, `scratch_dir`). 만들자마자 이름을 지우므로
+  앱이 죽어도 남지 않는다. Android 에서는 `scratch_dir` 를 꼭 준다.
+- **backend 를 몰래 바꾸지 않는다.** 고른 것을 못 쓰면 실패한다. `mg_asr_stats` 의 노드 수와 행렬곱 비율은 스케줄러가
+  실제로 배치한 장치를 읽은 것이다.
+- **전사문은 로그 콜백에 넘기지 않는다.**
+
+## 정밀도와 backend
+
+| | F16 (4.34 GB) | Q8_0 (2.35 GB) |
+|---|---|---|
+| CPU | 못 쓴다. ggml 이 F32 로 올려 약 13 GB 를 쓴다 | 쓴다 |
+| Vulkan | 받는다. 기기에서는 미검증 | 엔진이 `MG_ASR_UNSAFE_PRECISION` 으로 거절한다 |
+| Metal (PC 검증용) | 쓴다 | 쓴다 |
+
+Vulkan 의 양자화 모델은 Adreno 750 에서 틀린 답을 낸다는 보고([llama.cpp #29165](https://github.com/ggml-org/llama.cpp/pull/29165))가
+있어 막았다. 단어 시각을 내는 CTC 헤드와 경계 헤드는 어느 파일에서나 F32 다. 공식 모델을 재 보면 CTC 헤드의 값이
+FP16 최댓값의 126%까지 커지므로 이 헤드는 F16 으로 바꾸면 안 된다.
+
+## 패치
+
+`cmake/TranscribeCpp.cmake` 가 고정한 commit 을 빌드 폴더에 따로 풀고 아래를 차례로 적용한다. 공용 체크아웃은 고치지 않는다.
+
+| 파일 | 까닭 |
+|---|---|
+| `0001-piece-callback-and-placement` | 조각이 끝날 때마다 알림, 중간부터 이어하기, 실제 연산 배치 읽기 |
+| `0002-vulkan-avoid-8bit-vectors` | Adreno 컴파일러가 8비트 벡터 셰이더를 틀리게 만든다(llama.cpp #30821). Android 에서만 켠다 |
+| `0003-vulkan-qualcomm-submit-cap` | 한 번에 너무 많이 제출하면 드라이버가 장치를 잃는다(#35596) |
+| `0004-vulkan-qualcomm-large-head-rows` | 행이 많은 출력 헤드의 행렬곱(#34727) |
+
+CPU 는 `armv8.2-a+dotprod+fp16` 으로 짓는다. i8mm 은 일부러 뺐다(켜면 ggml 이 tinyBLAS 를 빼 더 느려진다, transcribe.cpp #194).
+S24 Ultra 에서 두 판의 속도를 견준 적은 없다.

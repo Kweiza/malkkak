@@ -1,0 +1,231 @@
+// mg-asr: 전사 엔진의 PC 명령줄 도구. C ABI 만 쓴다.
+//
+// 파일마다 JSON 한 줄을 표준 출력에 쓴다. reference/asr/transcribe_official.py 와
+// 같은 칸을 쓰므로 bench/asr 가 둘을 똑같이 읽는다.
+#include "malgyeol_asr.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr const char * kUsage =
+    "쓰는 법: mg-asr --model <gguf> [옵션] <16kHz wav>...\n"
+    "  --backend cpu|metal|vulkan   기본 cpu\n"
+    "  --threads N                  기본 0(런타임이 정함)\n"
+    "  --language ko|...|auto       기본 ko\n"
+    "  --style verbatim|clean       기본 verbatim\n"
+    "  --list <파일>                한 줄에 WAV 경로 하나\n"
+    "  --start-sample N             이 샘플부터 이어서 전사\n"
+    "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
+    "  --pieces                     조각별 구간과 글도 쓴다\n"
+    "  --verbose                    런타임 로그를 표준 오류로\n";
+
+struct Options {
+    std::string              model;
+    std::string              language = "ko";
+    std::string              scratch;
+    mg_asr_backend           backend      = MG_ASR_BACKEND_CPU;
+    mg_asr_style             style        = MG_ASR_STYLE_VERBATIM;
+    int                      threads      = 0;
+    long long                start_sample = 0;
+    bool                     pieces       = false;
+    bool                     verbose      = false;
+    std::vector<std::string> files;
+};
+
+[[noreturn]] void usage_error(const std::string & message) {
+    std::fprintf(stderr, "%s\n\n%s", message.c_str(), kUsage);
+    std::exit(2);
+}
+
+void append_list(const std::string & path, std::vector<std::string> & files) {
+    std::ifstream in(path);
+    if (!in) {
+        usage_error("목록 파일을 못 연다: " + path);
+    }
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty()) {
+            files.push_back(line);
+        }
+    }
+}
+
+Options parse(int argc, char ** argv) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg   = argv[i];
+        const auto        value = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                usage_error(arg + " 에 값이 없다");
+            }
+            return argv[++i];
+        };
+        if (arg == "--model") {
+            options.model = value();
+        } else if (arg == "--backend") {
+            const std::string name = value();
+            if (name == "cpu") {
+                options.backend = MG_ASR_BACKEND_CPU;
+            } else if (name == "metal") {
+                options.backend = MG_ASR_BACKEND_METAL;
+            } else if (name == "vulkan") {
+                options.backend = MG_ASR_BACKEND_VULKAN;
+            } else {
+                usage_error("모르는 backend: " + name);
+            }
+        } else if (arg == "--threads") {
+            options.threads = std::atoi(value().c_str());
+        } else if (arg == "--language") {
+            options.language = value();
+        } else if (arg == "--style") {
+            const std::string name = value();
+            if (name != "verbatim" && name != "clean") {
+                usage_error("모르는 style: " + name);
+            }
+            options.style = name == "clean" ? MG_ASR_STYLE_CLEAN : MG_ASR_STYLE_VERBATIM;
+        } else if (arg == "--list") {
+            append_list(value(), options.files);
+        } else if (arg == "--start-sample") {
+            options.start_sample = std::atoll(value().c_str());
+        } else if (arg == "--scratch") {
+            options.scratch = value();
+        } else if (arg == "--pieces") {
+            options.pieces = true;
+        } else if (arg == "--verbose") {
+            options.verbose = true;
+        } else if (arg.rfind("--", 0) == 0) {
+            usage_error("모르는 옵션: " + arg);
+        } else {
+            options.files.push_back(arg);
+        }
+    }
+    if (options.model.empty() || options.files.empty()) {
+        usage_error("모델과 WAV 가 있어야 한다");
+    }
+    return options;
+}
+
+std::string quoted(const char * text) {
+    std::string out = "\"";
+    for (const char * p = text != nullptr ? text : ""; *p != '\0'; ++p) {
+        const auto c = static_cast<unsigned char>(*p);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += *p;
+        } else if (c < 0x20) {
+            char escaped[8];
+            std::snprintf(escaped, sizeof escaped, "\\u%04x", c);
+            out += escaped;
+        } else {
+            out += *p;
+        }
+    }
+    return out + "\"";
+}
+
+void print_result(const std::string &         file,
+                  mg_asr_status               status,
+                  const mg_asr_result *       result,
+                  const mg_asr_backend_info & info,
+                  const Options &             options) {
+    const int32_t        pieces   = mg_asr_result_piece_count(result);
+    const mg_asr_piece * last     = mg_asr_result_piece(result, pieces - 1);
+    const mg_asr_stats   stats    = mg_asr_result_stats(result);
+    const long long      duration = last != nullptr ? last->total_samples * 1000 / 16000 : 0;
+
+    const char * state = status == MG_ASR_OK ? "ok" : status == MG_ASR_CANCELLED ? "cancelled" : "truncated";
+    std::printf("{\"file\": %s, \"status\": \"%s\", \"duration_ms\": %lld, \"text\": %s, \"words\": [",
+                quoted(file.c_str()).c_str(), state, duration, quoted(mg_asr_result_text(result)).c_str());
+    for (int32_t i = 0; i < mg_asr_result_word_count(result); ++i) {
+        const mg_asr_word * word = mg_asr_result_word(result, i);
+        std::printf("%s[%s, %lld, %lld]", i > 0 ? ", " : "", quoted(word->text).c_str(),
+                    static_cast<long long>(word->start_ms), static_cast<long long>(word->end_ms));
+    }
+    std::printf("], \"piece_count\": %d, ", pieces);
+    if (options.pieces) {
+        std::printf("\"pieces\": [");
+        for (int32_t i = 0; i < pieces; ++i) {
+            const mg_asr_piece * piece = mg_asr_result_piece(result, i);
+            std::printf("%s{\"begin_sample\": %lld, \"end_sample\": %lld, \"word_count\": %d, \"text\": %s}",
+                        i > 0 ? ", " : "", static_cast<long long>(piece->begin_sample),
+                        static_cast<long long>(piece->end_sample), piece->word_count, quoted(piece->text).c_str());
+        }
+        std::printf("], ");
+    }
+    std::printf(
+        "\"elapsed_ms\": %.0f, \"mel_ms\": %.1f, \"encode_ms\": %.1f, \"decode_ms\": %.1f, "
+        "\"nodes_cpu\": %lld, \"nodes_accelerator\": %lld, \"matmul_accelerator_ratio\": %.6f, "
+        "\"engine\": {\"engine\": \"native\", \"runtime\": %s, \"model\": %s, \"precision\": %s, \"backend\": %s, \"device\": %s}}\n",
+        stats.total_ms, stats.mel_ms, stats.encode_ms, stats.decode_ms, static_cast<long long>(stats.nodes_cpu),
+        static_cast<long long>(stats.nodes_accelerator), stats.matmul_accelerator_ratio, quoted(info.runtime).c_str(),
+        quoted(options.model.substr(options.model.find_last_of('/') + 1).c_str()).c_str(), quoted(info.model_precision).c_str(),
+        quoted(info.backend).c_str(),
+        quoted(info.device_description).c_str());
+    std::fflush(stdout);
+}
+
+void print_log(mg_asr_log_level, const char * message, void *) {
+    std::fprintf(stderr, "%s", message);
+    if (message[0] != '\0' && message[std::strlen(message) - 1] != '\n') {
+        std::fputc('\n', stderr);
+    }
+}
+
+void print_progress(const mg_asr_piece * piece, void *) {
+    std::fprintf(stderr, "\r%d/%d 조각, %.0f%%", piece->index + 1, piece->count,
+                 100.0 * static_cast<double>(piece->end_sample) / static_cast<double>(piece->total_samples));
+    if (piece->index + 1 == piece->count) {
+        std::fputc('\n', stderr);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    const Options options = parse(argc, argv);
+    if (options.verbose) {
+        mg_asr_set_log_callback(print_log, nullptr);
+    }
+
+    mg_asr_engine *     engine  = nullptr;
+    const auto          started = std::chrono::steady_clock::now();
+    const mg_asr_status opened  = mg_asr_open(options.model.c_str(), options.backend, options.threads, &engine);
+    if (opened != MG_ASR_OK) {
+        std::fprintf(stderr, "모델을 못 열었다: %s\n", mg_asr_status_message(opened));
+        return 1;
+    }
+    mg_asr_backend_info info = {};
+    mg_asr_get_backend_info(engine, &info);
+    const std::chrono::duration<double> open_time = std::chrono::steady_clock::now() - started;
+    std::fprintf(stderr, "backend %s (%s), 가속기 %s, 모델 정밀도 %s, %s, 여는 데 %.1f초\n", info.backend,
+                 info.device_description, info.is_accelerator ? "예" : "아니오", info.model_precision, info.runtime,
+                 open_time.count());
+
+    mg_asr_params params = mg_asr_default_params();
+    params.language      = options.language.c_str();
+    params.style         = options.style;
+    params.start_sample  = options.start_sample;
+    params.scratch_dir   = options.scratch.empty() ? nullptr : options.scratch.c_str();
+    params.on_piece      = options.files.size() == 1 ? print_progress : nullptr;
+
+    int failures = 0;
+    for (const std::string & file : options.files) {
+        mg_asr_result *     result = nullptr;
+        const mg_asr_status status = mg_asr_transcribe_file(engine, file.c_str(), &params, &result);
+        if (result == nullptr) {
+            std::fprintf(stderr, "%s: %s\n", file.c_str(), mg_asr_status_message(status));
+            ++failures;
+            continue;
+        }
+        print_result(file, status, result, info, options);
+        mg_asr_result_free(result);
+    }
+    mg_asr_close(engine);
+    return failures == 0 ? 0 : 1;
+}
