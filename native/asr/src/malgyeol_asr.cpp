@@ -17,7 +17,6 @@
 #include <new>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #if defined(__ANDROID__) && defined(__aarch64__)
@@ -209,11 +208,9 @@ double elapsed_ms(std::chrono::steady_clock::time_point since) {
 
 // 전사 한 번이 도는 동안의 상태. 런타임 콜백의 user_data 로 넘어간다.
 struct Run {
-    const mg_asr_params &      params;
-    const transcribe_session * session;
-    int64_t                    total_samples;
-    mg_asr_result &            result;
-    transcribe_placement       placed = {};  // 앞 조각까지 돈 것
+    const mg_asr_params & params;
+    int64_t               total_samples;
+    mg_asr_result &       result;
 
     // 런타임이 다음에 부를 때까지 들고 있어야 하는 것
     std::vector<mg::WordCandidate>      candidates = {};
@@ -242,15 +239,6 @@ int32_t offer_words(const char * const * words, int32_t n_words, const transcrib
 double accelerator_ratio(const transcribe_placement & placement) {
     const double flops = placement.matmul_flops_cpu + placement.matmul_flops_accel;
     return flops > 0 ? placement.matmul_flops_accel / flops : 0.0;
-}
-
-// 지난번에 물은 뒤로 돈 것. 런타임은 전사를 시작한 때부터 더해 센다.
-transcribe_placement placed_since(Run & run) {
-    transcribe_placement now = {};
-    transcribe_get_placement(run.session, &now);
-    const transcribe_placement before = std::exchange(run.placed, now);
-    return { now.nodes_cpu - before.nodes_cpu, now.nodes_accel - before.nodes_accel,
-             now.matmul_flops_cpu - before.matmul_flops_cpu, now.matmul_flops_accel - before.matmul_flops_accel };
 }
 
 void collect_piece(const transcribe_piece * in, void * user_data) {
@@ -294,9 +282,8 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
         piece.recovered.push_back({ r.text_begin, r.text_end, r.first_word, r.n_words, piece.words[first].start_ms,
                                     piece.words[last].end_ms });
     }
-    const bool                 redone  = !piece.parts.empty();
-    const bool                 changed = !piece.changes.empty();
-    const transcribe_placement placed  = placed_since(run);
+    const bool redone  = !piece.parts.empty();
+    const bool changed = !piece.changes.empty();
     piece.view = { in->index,
                    in->n_pieces,
                    begin + in->begin_sample,
@@ -315,9 +302,9 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                    in->n_recovered,
                    in->n_reheard,
                    in->reheard_samples,
-                   placed.nodes_cpu,
-                   placed.nodes_accel,
-                   accelerator_ratio(placed) };
+                   in->placement->nodes_cpu,
+                   in->placement->nodes_accel,
+                   accelerator_ratio(*in->placement) };
     if (run.params.on_piece != nullptr) {
         run.params.on_piece(&piece.view, run.params.user_data);
     }
@@ -376,6 +363,11 @@ void finish_encoder(const mg_asr_engine & engine, mg_asr_result & result) {
     result.encoder.device = result.encoder_device.c_str();
 }
 
+void pass_step(int32_t n_decoded, int32_t n_pieces, void * user_data) {
+    const mg_asr_params & params = static_cast<const Run *>(user_data)->params;
+    params.on_step(n_decoded, n_pieces, params.user_data);
+}
+
 // 끝난 조각이 없는 결과.
 mg_asr_result * empty_result(mg_asr_engine & engine) {
     auto result = std::make_unique<mg_asr_result>();
@@ -423,7 +415,7 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
         return MG_ASR_OK;
     }
     auto result = std::make_unique<mg_asr_result>();
-    Run  run{ params, engine.session, n_samples, *result };
+    Run  run{ params, n_samples, *result };
 
     transcribe_run_params run_params;
     transcribe_run_params_init(&run_params);
@@ -439,6 +431,7 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
         transcribe_set_alternatives_callback(engine.session, offer_words, &run);
     }
     transcribe_set_rehear_missed(engine.session, params.rehear_missed);
+    transcribe_set_step_callback(engine.session, params.on_step != nullptr ? pass_step : nullptr, &run);
     const auto              started = std::chrono::steady_clock::now();
     const transcribe_status status  = transcribe_run(engine.session, pcm + params.start_sample,
                                                      static_cast<int>(n_samples - params.start_sample), &run_params);
@@ -446,6 +439,7 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
     transcribe_set_abort_callback(engine.session, nullptr, nullptr);
     transcribe_set_piece_callback(engine.session, nullptr, nullptr);
     transcribe_set_alternatives_callback(engine.session, nullptr, nullptr);
+    transcribe_set_step_callback(engine.session, nullptr, nullptr);
 
     const bool          failed = status == TRANSCRIBE_ERR_BACKEND && !engine.encoder.error.empty();
     const mg_asr_status mapped = failed ? MG_ASR_ENCODER_FAILED : from_runtime(status);

@@ -224,7 +224,7 @@ void on_terminate(int) {
     mg_asr_cancel(g_stop);
 }
 
-// 부르는 쪽이 쉬는 길은 on_piece 에서 돌아가지 않는 것이다. 앞서 돌던 묶음까지만 끝나고 새로 시작하지 않는다.
+// 부르는 쪽이 쉬는 길은 on_step 에서 돌아가지 않는 것이다. 앞서 돌던 묶음까지만 끝나고 새로 시작하지 않는다.
 void rest(Progress & progress) {
     const double began = uptime_seconds();
     bool         any   = false;
@@ -403,17 +403,17 @@ void print_log(mg_asr_log_level, const char * message, void *) {
     }
 }
 
-void on_piece(const mg_asr_piece * piece, void * user_data) {
+void on_piece(const mg_asr_piece *, void * user_data) {
     Progress & progress = *static_cast<Progress *>(user_data);
     progress.finished.push_back(uptime_seconds());
+}
+
+void on_step(int32_t decoded, int32_t piece_count, void * user_data) {
+    Progress & progress = *static_cast<Progress *>(user_data);
     if (progress.show) {
-        std::fprintf(stderr, "\r%d/%d 조각, %.0f%%", piece->index + 1, piece->count,
-                     100.0 * static_cast<double>(piece->end_sample) / static_cast<double>(piece->total_samples));
-        if (piece->index + 1 == piece->count) {
-            std::fputc('\n', stderr);
-        }
+        std::fprintf(stderr, "\r%d/%d 조각%s", decoded, piece_count, decoded == piece_count ? "\n" : "");
     }
-    if (piece->index + 1 < piece->count) {
+    if (decoded < piece_count) {
         rest(progress);
     }
 }
@@ -550,6 +550,7 @@ int main(int argc, char ** argv) {
     params.word_list     = words;
     params.rehear_missed = options.rehear;
     params.on_piece      = on_piece;
+    params.on_step       = on_step;
     params.cancel        = g_stop = mg_asr_cancel_token_new();
     std::signal(SIGTERM, on_terminate);
 

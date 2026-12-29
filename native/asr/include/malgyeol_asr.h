@@ -163,7 +163,7 @@ typedef struct mg_asr_piece {
     int64_t                  reheard_samples; /* 그 길이. NPU 에서는 길이보다 수가 시간을 정한다 */
 
     /*
-     * 이 조각의 그래프 연산이 실제로 돈 장치. 앞 조각을 넘긴 뒤로 돈 것을 mg_asr_stats 와 같은 법으로 센다.
+     * 이 조각을 풀고 빠진 말을 다시 들은 그래프 연산이 실제로 돈 장치. mg_asr_stats 와 같은 법으로 센다.
      * 결과를 저장하는 쪽은 조각과 함께 적는다. 끝에 한 번만 적으면 그 앞에서 죽었을 때 알 길이 없다.
      * 밖의 encoder(mg_asr_open_with_encoder)가 돌린 것은 들어 있지 않다. 묶음으로 앞서 돌아 조각의 것으로 셀 수 없다.
      * 그 길을 쓰면 이 수만 보고 CPU 에서 돌았다고 적지 않는다. mg_asr_encoder_report 를 함께 본다.
@@ -178,6 +178,15 @@ typedef struct mg_asr_piece {
  * end_sample / total_samples 다. 포인터는 부르는 동안만 유효하다.
  */
 typedef void (*mg_asr_piece_callback)(const mg_asr_piece * piece, void * user_data);
+
+/*
+ * 조각 하나를 풀 때마다, 그때까지 끝난 조각의 on_piece 뒤에 전사 스레드에서 불린다. decoded 는 푼 조각의
+ * 수, piece_count 는 모든 조각의 수다. 돌아가지 않는 동안에는 새 조각도 밖의 encoder 의 새 묶음도 시작하지
+ * 않으므로 기기가 뜨거울 때 쉴 자리다. 거의 늘 on_piece 와 같은 때지만, 밖의 encoder 에서 빠진 말을 다시
+ * 들으면(rehear_missed) on_piece 는 늦게 몰려 온다. 여기까지 풀었어도 on_piece 가 오지 않은 조각은 끝난
+ * 것이 아니다.
+ */
+typedef void (*mg_asr_step_callback)(int32_t decoded, int32_t piece_count, void * user_data);
 
 /*
  * 자주 쓰는 단어. 등록한 말이 음성에 나오면 등록한 꼴로 적히게 한다.
@@ -242,10 +251,15 @@ typedef struct mg_asr_params {
      * 같은 모델로 따로 다시 듣고, 거기서 나온 말을 빈 자리에 끼운다(mg_asr_piece.recovered).
      *   - 이미 받아 적은 말은 바꾸지 않는다. 다시 듣는 구간은 조각을 벗어나지 않고 18.1초를 넘지
      *     않으므로 이어하기, 취소, 밖의 encoder 는 끈 때와 똑같이 쓴다.
+     *   - 밖의 encoder 에서는 다시 들을 구간을 다음 묶음에 얹어 보낸다. 그 구간이 돌아올 때까지 그 조각과 뒤
+     *     조각의 on_piece 가 늦고, 그 전에 취소하거나 실패하면 그 조각들은 결과에 없다. 쉴 자리와
+     *     진행률은 on_step 으로 정한다.
      *   - 되찾은 말은 작게 들린 말이라 다른 말보다 자주 틀린다. 화면은 되찾은 말임을 보인다.
      *   - 이어하기는 앞서와 같은 값으로 한다.
      */
     bool rehear_missed;
+
+    mg_asr_step_callback on_step; /* 없으면 NULL. user_data 는 on_piece 와 같은 것이 온다 */
 } mg_asr_params;
 
 typedef struct mg_asr_backend_info {
@@ -277,13 +291,14 @@ typedef struct mg_asr_stats {
  * 밖에서 돌리는 encoder. 이 라이브러리가 못 다루는 장치(NPU)에 encoder 만 맡긴다. 음성 나누기,
  * mel, decoder, 단어 시각은 그대로 여기서 CPU 로 한다. mg_asr_open_with_encoder 에 넘긴다.
  *
- * 조각을 batch 개까지 모아 encode 를 부르고, 그 조각들을 받아 적는 동안 다음 묶음을 부른다.
+ * 조각을 batch 개까지 모아 encode 를 부르고, 그 조각들을 받아 적는 동안 다음 묶음을 부른다. 빠진 말을 다시
+ * 들으면 그 구간을 다음 묶음에 얹어 모두 batch 의 두 배까지 넘긴다.
  *   - encode 는 이 라이브러리의 다른 스레드에서 불리고 겹쳐 불리지 않는다.
- *   - 앞서 도는 것은 많아야 한 묶음이다. on_piece 에서 돌아가지 않고 쉬면 돌던 묶음까지만 끝나고
- *     새 묶음은 시작하지 않는다.
+ *   - 앞서 도는 것은 많아야 한 묶음이다. on_piece 나 on_step 에서 돌아가지 않고 쉬면 돌던 묶음까지만
+ *     끝나고 새 묶음은 시작하지 않는다.
  *   - 한도에 걸려 다시 푸는 토막도 encode 를 거친다.
  *
- * 실패하면 다른 장치로 바꾸지 않는다. 그 앞 묶음의 조각까지 받아 적은 결과와 함께
+ * 실패하면 다른 장치로 바꾸지 않는다. 그때까지 끝난 조각의 결과와 함께
  * MG_ASR_ENCODER_FAILED 를 돌려주고 까닭은 mg_asr_encoder_report.error 에 남는다. 이어 가려면
  * mg_asr_open 으로 CPU 엔진을 열어 마지막 조각의 end_sample 부터 전사한다(조각이 없으면 처음부터).
  */
@@ -310,7 +325,7 @@ typedef struct mg_asr_encoder_call {
 
 typedef struct mg_asr_encoder {
     const char * device; /* 실제로 도는 장치의 이름. 결과에 그대로 적힌다. 예: "npu" */
-    int32_t      batch;  /* 한 번에 넘길 조각 수의 한도, 1 이상 */
+    int32_t      batch;  /* 한 번에 넘길 조각 수의 한도, 1 이상. rehear_missed 를 켜면 이 두 배까지 온다 */
     bool         half;   /* 채우는 값이 IEEE FP16 이면 true, float32 면 false */
 
     /*

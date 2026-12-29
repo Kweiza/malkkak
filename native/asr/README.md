@@ -33,13 +33,13 @@ ctest --test-dir native/asr/build/host --output-on-failure
 cd bench/asr && uv run pytest
 ```
 
-`rehear` 와 `rehear_redone` 은 녹음이 따로 있어야 한다. `scripts/asr/evaluate_rehear.sh sets` 가 만드는
+이름이 `rehear` 로 시작하는 시험은 녹음이 따로 있어야 한다. `scripts/asr/evaluate_rehear.sh sets` 가 만드는
 `datasets/asr-runs/rehear/tune-faint.wav` 를 `MG_ASR_TEST_QUIET_WAV` 로 준다. 앞 70초만 쓴다.
 
 바쁜 컴퓨터에서 `cpu` 로 돌릴 때는 `MG_ASR_TEST_THREADS=4` 처럼 스레드를 줄인다. 코어보다 많으면 서로 기다리느라 몇 배 느려진다.
 
-- `pcm_source`, `word_list`, `missed`, `c_abi`: 모델 없이 돈다. WAV 읽기, 단어를 고르는 규칙, 다시 들을 곳을 고르고 되찾은 말을
-  끼우는 규칙, 잘못된 인자와 한도, 닫힌 손잡이.
+- `pcm_source`, `word_list`, `missed`, `host_batches`, `c_abi`: 모델 없이 돈다. WAV 읽기, 단어를 고르는 규칙, 다시 들을 곳을 고르고 되찾은 말을
+  끼우는 규칙, 밖의 encoder 에 무엇을 언제 묶어 보내는지, 잘못된 인자와 한도, 닫힌 손잡이.
 - `model`: 조각이 빈틈없이 이어지는지, 취소와 이어하기가 처음부터 돌린 것과 같은지, 겹쳐 부르면 `BUSY` 인지.
   자주 쓰는 단어로 바뀐 자리를 모두 되돌리면 등록하지 않은 글이 되는지도 본다. 환경변수가 없으면 건너뛴다.
 - `redo`: 출력 한도에 걸린 조각을 나눠 다시 푸는 길. 한도를 28 토큰으로 줄여 따로 빌드한 엔진으로, 다시 풀린 토막과
@@ -48,6 +48,8 @@ cd bench/asr && uv run pytest
   결과가 비트까지 같은지, 다시 푸는 토막도 거치는지, 쉬기, 취소, 실패한 자리부터 CPU 로 잇기가 되는지 본다. 환경변수는 `model` 과 같다.
 - `rehear`, `rehear_redone`: 빠진 말 다시 듣기. 되찾은 말을 빼면 끈 결과와 글, 단어, 시각이 같은지, 이어하기, 취소, 자주 쓰는 단어, 밖의
   encoder 와 함께 되는지 본다. 뒤의 것은 한도를 56 토큰으로 줄여, 나눠 다시 푼 토막 안에서도 되는지 본다.
+- `rehear_host`, `rehear_host_redone`: 그것을 밖의 encoder 에서 할 때. 다시 들을 구간이 다음 묶음에 얹혀 가는지(부르는 수), 그래도 모델의 encoder 를 쓴
+  엔진과 비트까지 같은지, 구간을 기다리던 조각이 실패와 취소에서 끝난 것으로 나오지 않는지, 거기서 이어 하면 처음부터 한 것과 같은지 본다.
 - `bench/asr/tests`: 지표 계산, 공식 저장소가 준 한국어 기대 결과(verbatim, clean)와 글이 같은지, 그리고 실제로
   되풀이하는 AMI 세 구간(`test_repeat.py`). AMI 녹음은 `scripts/diar/fetch_assets.sh ami` 로 받는다. 사람 음성에서 이름이 바뀌고
   되돌려지는지는 `test_word_list.py` 가 본다(`scripts/asr/fetch_assets.py fleurs-ko-train-dev`).
@@ -121,8 +123,12 @@ cd bench/asr && uv run pytest
   등록하지 않은 때의 글이 나온다.
 - **이어하기는 앞서와 같은 값으로 한다.** 다시 듣는 구간은 조각을 벗어나지 않으므로 이어 해도 처음부터 한 것과 같다.
 - **더 드는 시간**은 조각의 `reheard_count` 와 `reheard_samples` 로 안다. CPU 에서는 길이만큼 든다.
-- **밖의 encoder(NPU)에서는 아직 켜지 않는 것이 낫다.** 결과는 같지만, 다시 들을 곳이 있는 조각마다 `encode` 를 따로 한 번 부른다. 지금의 NPU
-  encoder 는 한 번 부를 때마다 모델 조각을 갈아 끼우느라 8 ~ 10초가 든다. 다시 들을 구간을 다음 묶음에 얹어 보내야 싸진다.
+- **밖의 encoder(NPU)에서는 다음 묶음에 얹어 보낸다.** NPU encoder 는 부를 때마다 모델 조각을 갈아 끼우느라 8 ~ 10초가 들어, 다시 들을 구간마다
+  따로 부르면 전체가 크게 느려진다. 그래서 `on_piece` 가 다르게 온다.
+  - 다시 들을 구간이 돌아올 때까지 그 조각과 뒤 조각의 `on_piece` 를 미뤘다가 차례대로 몰아서 부른다. 묶음 8 이면 많게는 열일곱 조각을 푸는 동안,
+    마지막 묶음이 떠난 뒤에는 끝까지 오지 않을 수 있다. 온 것은 늘 끝난 조각이라 그대로 저장하고 그 `end_sample` 부터 이어 하면 된다.
+  - 그 사이의 진행률과 쉬기는 `on_step` 으로 한다. 조각 하나를 풀 때마다 온다.
+  - 그 전에 취소하거나 encoder 가 실패하면 미뤄 둔 조각은 버린다. 이어 하면 다시 푼다.
 - **못 하는 것**: 3초보다 짧게 빠진 말, 다른 사람의 말과 겹쳐서 빠진 말, 따로 들어도 모델이 못 알아듣는 말.
 - 단어 시각을 못 맞춘 조각은 어디가 비었는지 몰라 건너뛴다.
 
@@ -132,8 +138,9 @@ cd bench/asr && uv run pytest
 다시 풀기는 이 엔진이 CPU 에서 그대로 하고, 파일에서 decoder 와 시각 헤드의 가중치만 올린다(Q8_0 에서 2.2 GB 가 아니라 0.24 GB).
 
 - **묶음**: 엔진이 음성 조각을 `batch` 개까지 모아 한 번에 넘긴다. decoder 가 앞 묶음을 푸는 동안 다음 묶음을 다른 스레드에서 미리 돌린다.
-  앞서 도는 것은 하나뿐이고 `encode` 를 겹쳐 부르지 않는다.
-- **쉬기**: `on_piece` 안에서 돌아가지 않으면 된다. 돌던 묶음까지만 끝나고 새 묶음은 시작하지 않는다.
+  앞서 도는 것은 하나뿐이고 `encode` 를 겹쳐 부르지 않는다. 빠진 말을 다시 들으면(`rehear_missed`) 그 구간을 다음 묶음에 얹어, 한 번에 `batch` 의
+  두 배까지 넘긴다. 녹음의 조각을 다 보낸 뒤에는 encoder 가 비는 대로 남은 구간만 넘긴다.
+- **쉬기**: `on_step`(또는 `on_piece`) 안에서 돌아가지 않으면 된다. 돌던 묶음까지만 끝나고 새 묶음은 시작하지 않는다.
 - **취소**: `encode` 에 넘어온 `should_stop` 이 참이 된다. 그것을 자주 물어야 취소가 빠르다.
 - **실패**: 다른 장치로 바꾸지 않는다. 끝난 조각까지의 결과와 함께 `MG_ASR_ENCODER_FAILED` 를 돌려준다. 이어 가려면 부르는 쪽이
   `mg_asr_open` 으로 CPU 엔진을 열어 마지막 `end_sample` 부터 전사한다. 명령줄의 `--npu-or-cpu` 가 그 보기다.

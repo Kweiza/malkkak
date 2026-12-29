@@ -7,13 +7,20 @@ many different labels of speech where a pause stays blank. With
 transcribe_set_rehear_missed on, those stretches go through the same model again
 by themselves, never beyond their piece, and the words found there are put in
 their place in the piece's text and words and listed in
-transcribe_piece.recovered. Works on a host encoder and on the spans of a piece
-that was decoded again. What a piece is made of and how a passage goes into it
-moved to piece.h. Off by default; then every result is the same to the bit.
+transcribe_piece.recovered. Works on the spans of a piece that was decoded again.
+What a piece is made of and how a passage goes into it moved to piece.h. Off by
+default; then every result is the same to the bit.
+
+On a host encoder a stretch does not get a batch of its own, which would cost far
+more than the stretch: HostEncoder takes spans while it runs and puts them on top
+of the next batch. A piece is reported once its stretches came back, and the
+pieces after it wait for it. As several may then come at once, a piece carries
+where its own graph nodes ran.
+
 Builds on 0001, 0005, 0006 and 0007.
 
 diff --git a/include/transcribe.h b/include/transcribe.h
-index e7ba17c..2181cd0 100644
+index e7ba17c..fc07a80 100644
 --- a/include/transcribe.h
 +++ b/include/transcribe.h
 @@ -1944,6 +1944,17 @@ struct transcribe_change {
@@ -34,7 +41,7 @@ index e7ba17c..2181cd0 100644
  /*
   * malgyeol patch: piece callback.
   *
-@@ -1979,6 +1990,12 @@ struct transcribe_piece {
+@@ -1979,6 +1990,19 @@ struct transcribe_piece {
      /* The alternatives taken, in order. NULL and 0 without any. */
      const struct transcribe_change * changes;
      int32_t                          n_changes;
@@ -44,10 +51,17 @@ index e7ba17c..2181cd0 100644
 +    int32_t                             n_recovered;
 +    int32_t                             n_reheard;       /* spans that went through the model again, recovered or not */
 +    int64_t                             reheard_samples; /* and their samples */
++
++    /*
++     * Where the graph nodes that made this piece ran, those of the spans heard
++     * again included. Pieces may be reported long after they were decoded and
++     * several at once, so the total of the run cannot be split at the reports.
++     */
++    const struct transcribe_placement * placement;
  };
  
  typedef void (*transcribe_piece_callback)(const struct transcribe_piece * piece, void * user_data);
-@@ -2020,6 +2037,26 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
+@@ -2020,6 +2044,46 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
                                                           transcribe_alternatives_callback cb,
                                                           void *                           user_data);
  
@@ -65,15 +79,55 @@ index e7ba17c..2181cd0 100644
 + * (transcribe_set_alternatives_callback) is not taken where it would reach
 + * across such a stretch or its end.
 + *
++ * With an encoder of the host (transcribe_set_encoder) the stretches wait for
++ * its next batch. Their piece and the ones after it are reported when they
++ * came back, so what was reported is always final and without a gap; a run that
++ * ends before that drops those pieces. transcribe_set_step_callback tells how
++ * far the decoder is.
++ *
 + * Off by default; then nothing else is computed and the result is the same to
 + * the bit. Needs word timestamps, and does nothing without them. Implemented by
 + * cohere_v2 (transcribe_run only).
 + */
 +TRANSCRIBE_API void transcribe_set_rehear_missed(struct transcribe_session * session, bool on);
 +
++/*
++ * malgyeol patch: step callback.
++ *
++ * Called on the calling thread each time a piece was decoded, after the piece
++ * callback of every piece that is done by then. While it does not return nothing
++ * new starts, neither a piece nor a batch of the host's encoder, so it is the
++ * place to rest. Implemented by cohere_v2 (transcribe_run only).
++ */
++typedef void (*transcribe_step_callback)(int32_t n_decoded, int32_t n_pieces, void * user_data);
++
++TRANSCRIBE_API void transcribe_set_step_callback(struct transcribe_session * session,
++                                                 transcribe_step_callback    cb,
++                                                 void *                      user_data);
++
  /*
   * malgyeol patch: an encoder run by the host, on hardware the library does not
   * drive.
+@@ -2029,7 +2093,9 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
+  * pieces into the encoder's outputs. It is called on a thread of its own, one
+  * call at a time, for the batch after the one being decoded, so at most one
+  * batch runs ahead of the piece callback. A piece that is decoded again in
+- * shorter spans asks for those the same way.
++ * shorter spans asks for those the same way. What is to be heard again
++ * (transcribe_set_rehear_missed) comes on top of the next batch, which grows to
++ * twice `batch` pieces at most. After the last one it is asked for by itself.
+  *
+  * Returning false fails the run with TRANSCRIBE_ERR_BACKEND, after the pieces
+  * already encoded were decoded and reported. The callback should poll
+@@ -2061,7 +2127,7 @@ typedef bool (*transcribe_encoder_callback)(const struct transcribe_encoder_piec
+ struct transcribe_encoder {
+     transcribe_encoder_callback encode; /* NULL: the model's own encoder */
+     void *                      user_data;
+-    int32_t                     batch;  /* most pieces per call, at least 1 */
++    int32_t                     batch;  /* most pieces per call, at least 1; twice that with what is heard again */
+     bool                        half;   /* outputs are IEEE half floats, not float */
+ };
+ 
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 5dbbd83..b972dcd 100644
 --- a/src/CMakeLists.txt
@@ -87,6 +141,265 @@ index 5dbbd83..b972dcd 100644
      arch/cohere_v2/text.cpp
      arch/cohere_v2/align.cpp
      arch/canary/model.cpp
+diff --git a/src/arch/cohere_v2/host_encoder.cpp b/src/arch/cohere_v2/host_encoder.cpp
+index 8f800aa..59fc2bb 100644
+--- a/src/arch/cohere_v2/host_encoder.cpp
++++ b/src/arch/cohere_v2/host_encoder.cpp
+@@ -24,16 +24,20 @@ std::vector<float> HostEncoded::read(Tensor which, bool half) const {
+     return out;
+ }
+ 
+-HostEncoder::HostEncoder(const transcribe_encoder & host,
+-                         int                        d_model,
+-                         size_t                     n_spans,
+-                         Features                   features,
+-                         HostLine &                 line) :
++HostEncoder::HostEncoder(const transcribe_encoder &     host,
++                         int                            d_model,
++                         const std::vector<ChunkSpan> & spans,
++                         Features                       features,
++                         HostLine &                     line) :
+     host_(host),
+     d_model_(static_cast<size_t>(d_model)),
+     features_(std::move(features)),
+     line_(line),
+-    spans_(n_spans) {}
++    n_spans_(spans.size()) {
++    for (const ChunkSpan & span : spans) {
++        add(span);
++    }
++}
+ 
+ HostEncoder::~HostEncoder() {
+     if (batch_.valid()) {
+@@ -42,45 +46,101 @@ HostEncoder::~HostEncoder() {
+     }
+ }
+ 
+-transcribe_status HostEncoder::take(size_t span, const std::function<bool()> & aborted, HostEncoded & out) {
+-    while (n_ready_ <= span) {
++void HostEncoder::add(const ChunkSpan & span) {
++    items_.emplace_back().span = span;
++}
++
++bool HostEncoder::due(size_t index) {
++    collect();
++    return failed_ || (items_[index].back && (n_spans_sent_ < n_spans_ || n_spans_taken_ == n_spans_));
++}
++
++transcribe_status HostEncoder::take(size_t index, const std::function<bool()> & aborted, HostEncoded & out) {
++    for (collect(); !items_[index].back && !failed_; collect()) {
+         if (!batch_.valid()) {
+             start_next();
+         }
+-        while (batch_.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+-            if (aborted()) {
+-                return TRANSCRIBE_ERR_ABORTED;
+-            }
++        if (batch_.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready && aborted()) {
++            return TRANSCRIBE_ERR_ABORTED;
+         }
+-        if (!batch_.get()) {
+-            return aborted() ? TRANSCRIBE_ERR_ABORTED : TRANSCRIBE_ERR_BACKEND;
++    }
++    if (!items_[index].back) {
++        if (thrown_) {
++            std::rethrow_exception(thrown_);
+         }
+-        n_ready_ = n_started_;
++        return aborted() ? TRANSCRIBE_ERR_ABORTED : TRANSCRIBE_ERR_BACKEND;
+     }
+-    if (!batch_.valid() && n_started_ < spans_.size()) {
+-        start_next();
++    if (index < n_spans_) {
++        n_spans_taken_ = index + 1;
+     }
+-    out = std::move(spans_[span]);
++    start_ahead(index);
++    out = std::move(items_[index].out);
+     return out.status;
+ }
+ 
++void HostEncoder::collect() {
++    if (!batch_.valid() || batch_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
++        return;
++    }
++    try {
++        failed_ = !batch_.get();
++    } catch (...) {
++        failed_ = true;
++        thrown_ = std::current_exception();
++    }
++    for (Item * item : in_flight_) {
++        item->back = !failed_;
++    }
++}
++
++// Keeps the host busy while span `index`, which was just taken, is decoded.
++void HostEncoder::start_ahead(size_t index) {
++    if (batch_.valid() || failed_) {
++        return;
++    }
++    if (n_spans_sent_ < n_spans_) {
++        // Not before its last batch is being decoded: one batch ahead is enough,
++        // and what is found until then can ride on it.
++        if (n_spans_taken_ > last_batch_at_) {
++            start_next();
++        }
++        return;
++    }
++    // The last span of the run is decoded long before a batch started now would
++    // be back, and what it adds can go along.
++    const bool last_span = index + 1 == n_spans_;
++    if (n_added_sent_ < items_.size() - n_spans_ && !last_span) {
++        start_next();
++    }
++}
++
+ void HostEncoder::start_next() {
+-    const size_t begin = n_started_;
+-    const size_t end   = std::min(spans_.size(), begin + static_cast<size_t>(std::max(1, host_.batch)));
+-    batch_             = std::async(std::launch::async, [this, begin, end] { return encode(begin, end); });
+-    n_started_         = end;
++    const auto   batch = static_cast<size_t>(std::max(1, host_.batch));
++    const size_t spans = std::min(n_spans_ - n_spans_sent_, batch);
++    const size_t added = std::min(items_.size() - n_spans_ - n_added_sent_, 2 * batch - spans);
++    if (spans > 0) {
++        last_batch_at_ = n_spans_sent_;
++    }
++    in_flight_.clear();
++    for (size_t i = 0; i < spans; ++i) {
++        in_flight_.push_back(&items_[n_spans_sent_++]);
++    }
++    for (size_t i = 0; i < added; ++i) {
++        in_flight_.push_back(&items_[n_spans_ + n_added_sent_++]);
++    }
++    batch_ = std::async(std::launch::async, [this] { return encode(in_flight_); });
+ }
+ 
+-bool HostEncoder::encode(size_t begin, size_t end) {
++bool HostEncoder::encode(const std::vector<Item *> & items) {
+     const std::lock_guard<std::mutex>     lock(line_.turn);
+     std::vector<transcribe_encoder_piece> pieces;
+     std::vector<HostEncoded *>            sent;
+-    for (size_t i = begin; i < end; ++i) {
++    for (Item * item : items) {
+         if (line_.stop) {
+             return false;
+         }
+-        HostEncoded & e = spans_[i];
+-        features_(i, e);
++        HostEncoded & e = item->out;
++        features_(item->span, e);
+         if (e.status != TRANSCRIBE_OK) {
+             continue;
+         }
+diff --git a/src/arch/cohere_v2/host_encoder.h b/src/arch/cohere_v2/host_encoder.h
+index 7c51a08..2f3a980 100644
+--- a/src/arch/cohere_v2/host_encoder.h
++++ b/src/arch/cohere_v2/host_encoder.h
+@@ -5,11 +5,14 @@
+ 
+ #pragma once
+ 
++#include "longform.h"
+ #include "transcribe.h"
+ 
+ #include <atomic>
+ #include <cstddef>
+ #include <cstdint>
++#include <deque>
++#include <exception>
+ #include <functional>
+ #include <future>
+ #include <mutex>
+@@ -45,13 +48,26 @@ struct HostLine {
+     std::atomic<bool> stop{ false };  // the run ended; every batch gives up
+ };
+ 
+-// The spans are taken in order. The batch of the first one is waited for; from
+-// then on the next batch runs while the spans before it are decoded.
++// Takes the spans of a run in order, `batch` at a time. The batch of the first
++// one is waited for; from then on the next batch runs while the spans before it
++// are decoded, and never more than that one.
++//
++// Changing batches costs the host far more than one more span in a batch. So a
++// span that decoding finds (add) rides on the next batch, on top of its own
++// spans, which stay the same batches as without it, up to twice `batch` in all.
++//
++// Once every span of the run was sent, the host would only idle, and the decoder
++// would wait for it at the end. So from then on what was added goes whenever the
++// host is idle, and what came back is left to be decoded during that wait.
+ class HostEncoder {
+   public:
+-    using Features = std::function<void(size_t span, HostEncoded & out)>;
++    using Features = std::function<void(const ChunkSpan & span, HostEncoded & out)>;
+ 
+-    HostEncoder(const transcribe_encoder & host, int d_model, size_t n_spans, Features features, HostLine & line);
++    HostEncoder(const transcribe_encoder &     host,
++                int                            d_model,
++                const std::vector<ChunkSpan> & spans,
++                Features                       features,
++                HostLine &                     line);
+     // A batch still in flight means that the run ended early. Tells every batch
+     // of the run to stop (this one may be waiting for its turn behind another),
+     // and waits for its own.
+@@ -60,24 +76,47 @@ class HostEncoder {
+     HostEncoder(const HostEncoder &)             = delete;
+     HostEncoder & operator=(const HostEncoder &) = delete;
+ 
+-    // OK, the status of the span's features, ABORTED when `aborted` says so, or
+-    // ERR_BACKEND when the host failed.
+-    transcribe_status take(size_t span, const std::function<bool()> & aborted, HostEncoded & out);
++    // One more span, whose index is the number of spans before it. Starts nothing.
++    void add(const ChunkSpan & span);
++
++    // Whether it is time to take the added span `index`: it came back and is not
++    // better left for the end. True after a failure. Starts nothing.
++    bool due(size_t index);
++
++    // Waits for span `index`. Every span is taken once, those of the run in
++    // order. OK, the status of the span's features, ABORTED when `aborted` says
++    // so, or ERR_BACKEND when the host failed. The only place where a batch
++    // starts: a host that has to rest is left alone by not calling it.
++    transcribe_status take(size_t index, const std::function<bool()> & aborted, HostEncoded & out);
+ 
+     bool half() const { return host_.half; }
+ 
+   private:
++    struct Item {
++        ChunkSpan   span;
++        HostEncoded out;
++        bool        back = false;  // its batch came back
++    };
++
++    void collect();  // the batch in flight, if it is over
+     void start_next();
+-    bool encode(size_t begin, size_t end);
++    void start_ahead(size_t index);
++    bool encode(const std::vector<Item *> & items);
+ 
+     const transcribe_encoder host_;
+     const size_t             d_model_;
+     const Features           features_;
+     HostLine &               line_;
+-    std::vector<HostEncoded> spans_;
+-    size_t                   n_started_ = 0;  // spans given to a batch
+-    size_t                   n_ready_   = 0;  // spans whose batch came back
+-    std::future<bool>        batch_;          // the one in flight; last, so it is gone before what it uses
++    std::deque<Item>         items_;               // grows during a batch, which holds pointers to some
++    const size_t             n_spans_;             // items of the run itself; the ones after them were added
++    size_t                   n_spans_sent_  = 0;   // of the first n_spans_
++    size_t                   n_spans_taken_ = 0;   // of the first n_spans_
++    size_t                   n_added_sent_  = 0;   // of the others
++    size_t                   last_batch_at_ = 0;   // the first span of the run in the last batch that had one
++    bool                     failed_        = false;
++    std::exception_ptr       thrown_;  // by the batch that failed
++    std::vector<Item *>      in_flight_;
++    std::future<bool>        batch_;  // the one in flight; last, so it is gone before what it uses
+ };
+ 
+ }  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/missed.cpp b/src/arch/cohere_v2/missed.cpp
 new file mode 100644
 index 0000000..975ce4f
@@ -200,7 +513,7 @@ index 0000000..9a4250c
 +
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index 998c3df..285dcf2 100644
+index 998c3df..81e8b0e 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -15,6 +15,8 @@
@@ -212,7 +525,15 @@ index 998c3df..285dcf2 100644
  #include "longform.h"
  #include "text.h"
  #include "transcribe-arch.h"
-@@ -1172,41 +1174,6 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -34,6 +36,7 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
++#include <deque>
+ #include <fstream>
+ #include <functional>
+ #include <initializer_list>
+@@ -1172,41 +1175,6 @@ transcribe_status decode_streams(CohereV2Session *                    s,
  // Results
  // ---------------------------------------------------------------------------
  
@@ -254,7 +575,7 @@ index 998c3df..285dcf2 100644
  void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
      const HParams &      hp = m->hparams;
      std::vector<CtcWord> words;
-@@ -1442,13 +1409,16 @@ std::vector<const Wording *> best_wordings(const std::vector<Wording> & wordings
+@@ -1442,13 +1410,16 @@ std::vector<const Wording *> best_wordings(const std::vector<Wording> & wordings
  }
  
  // Offers the words of `tokens` to the host and puts the wordings that win in
@@ -278,7 +599,7 @@ index 998c3df..285dcf2 100644
      std::vector<const char *>     texts;
      for (const auto & w : words) {
          texts.push_back(w.text.c_str());
-@@ -1468,6 +1438,12 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
+@@ -1468,6 +1439,12 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
              log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: an alternative names words the text does not have", kTag);
              return TRANSCRIBE_ERR_INVALID_ARG;
          }
@@ -291,7 +612,7 @@ index 998c3df..285dcf2 100644
          const size_t begin = words[static_cast<size_t>(a.first_word)].begin;
          const size_t end   = words[static_cast<size_t>(a.first_word + a.n_words - 1)].end;
          Wording      w;
-@@ -1530,43 +1506,44 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
+@@ -1530,43 +1507,44 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
  // text), into places in the piece: bytes of its text and indices of its aligned
  // words, which leave out words without a sound.
  void locate_changes(const std::vector<WordTokens> & words, std::vector<TextChange> & changes, PieceResult & pr) {
@@ -364,7 +685,7 @@ index 998c3df..285dcf2 100644
  template <typename Item>
  std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vector<Item> & items) {
      std::vector<std::string> texts;
-@@ -1577,19 +1554,10 @@ std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vect
+@@ -1577,19 +1555,10 @@ std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vect
              concat += p.text;
          }
      }
@@ -387,7 +708,17 @@ index 998c3df..285dcf2 100644
      }
      return full;
  }
-@@ -1687,6 +1655,11 @@ void report_piece(CohereV2Session *              s,
+@@ -1662,7 +1631,8 @@ void report_piece(CohereV2Session *              s,
+                   const std::vector<ChunkSpan> & spans,
+                   size_t                         index,
+                   int64_t                        offset_frames,
+-                  const PieceResult &            piece) {
++                  const PieceResult &            piece,
++                  const transcribe_placement &   placement) {
+     if (s->piece_cb == nullptr) {
+         return;
+     }
+@@ -1687,6 +1657,11 @@ void report_piece(CohereV2Session *              s,
          changes.push_back({ c.first_word, c.n_words, static_cast<int32_t>(c.begin), static_cast<int32_t>(c.end),
                              c.original.c_str(), c.gain, c.tag });
      }
@@ -399,7 +730,7 @@ index 998c3df..285dcf2 100644
      transcribe_piece out = {};
      out.index            = static_cast<int32_t>(index);
      out.n_pieces         = static_cast<int32_t>(spans.size());
-@@ -1706,6 +1679,12 @@ void report_piece(CohereV2Session *              s,
+@@ -1706,6 +1681,13 @@ void report_piece(CohereV2Session *              s,
          out.changes   = changes.data();
          out.n_changes = static_cast<int32_t>(changes.size());
      }
@@ -409,11 +740,50 @@ index 998c3df..285dcf2 100644
 +    }
 +    out.n_reheard       = piece.n_reheard;
 +    out.reheard_samples = static_cast<int64_t>(piece.reheard_samples);
++    out.placement       = &placement;
      s->piece_cb(&out, s->piece_userdata);
  }
  
-@@ -1742,18 +1721,46 @@ struct SpanList {
-     SpanList & operator=(const SpanList &) = delete;
+@@ -1715,7 +1697,8 @@ struct SpanTimes {
+     int64_t dec_us = 0;
+ };
+ 
+-// malgyeol patch: spans of `pcm` to transcribe one after the other.
++// malgyeol patch: spans of `pcm` to transcribe one after the other, and what
++// they turn out to need heard again.
+ struct SpanList {
+     const float *                pcm;
+     std::vector<ChunkSpan>       spans;
+@@ -1728,32 +1711,68 @@ struct SpanList {
+             return;
+         }
+         host = std::make_unique<HostEncoder>(
+-            s->host_encoder, m->hparams.enc_d_model, spans.size(),
+-            [this, m](size_t i, HostEncoded & out) {
+-                const ChunkSpan & sp = spans[i];
+-                out.status = compute_mel(m, pcm + sp.start, sp.end - sp.start, out.mel, out.n_valid, out.mel_us);
++            s->host_encoder, m->hparams.enc_d_model, spans,
++            [pcm_, m](const ChunkSpan & sp, HostEncoded & out) {
++                out.status = compute_mel(m, pcm_ + sp.start, sp.end - sp.start, out.mel, out.n_valid, out.mel_us);
+                 out.n_mels = m->hparams.n_mels;
+                 out.n_rows = subsample_length(out.n_valid + 1, m->hparams);
+             },
+             s->host_line);
+     }
+ 
+-    SpanList(const SpanList &)             = delete;  // `host` holds a pointer to this
+-    SpanList & operator=(const SpanList &) = delete;
++    // One more span. Returns its index.
++    size_t add(const ChunkSpan & span) {
++        spans.push_back(span);
++        if (host != nullptr) {
++            host->add(span);
++        }
++        return spans.size() - 1;
++    }
++
++    // Whether it is time to decode the added span `index`.
++    bool due(size_t index) { return host == nullptr || host->due(index); }
  };
  
 +// malgyeol patch: the stretches of span `sp` that the decoder passed over, and a
@@ -469,7 +839,7 @@ index 998c3df..285dcf2 100644
      const ChunkSpan & sp = list.spans[index];
      pr.n_mel_valid       = static_cast<int>((sp.end - sp.start) / static_cast<size_t>(m->hparams.fe_hop_length));
      HostEncoded host;
-@@ -1785,24 +1792,167 @@ transcribe_status transcribe_span(CohereV2Session * s,
+@@ -1785,24 +1804,185 @@ transcribe_status transcribe_span(CohereV2Session * s,
      dr.dump      = dump;
      dr.long_form = long_form;
      st           = decode_streams(s, m, { &enc }, dr, outs);
@@ -538,75 +908,113 @@ index 998c3df..285dcf2 100644
 +// Heard on both sides of a stretch, so that its first and last word are whole.
 +constexpr float k_rehear_margin_s = 0.3f;
 +
-+// Hears `missed`, in samples from the start of `span`, again and fills `piece`,
-+// each at its place in `cuts`.
-+transcribe_status rehear_missed(CohereV2Session *              s,
-+                                CohereV2Model *                m,
-+                                const float *                  pcm,
-+                                const ChunkSpan &              span,
-+                                const std::vector<ChunkSpan> & missed,
-+                                const std::vector<TextCut> &   cuts,
-+                                const RunConfig &              rc,
-+                                SpanTimes &                    times,
-+                                PieceResult &                  piece) {
-+    const HParams & hp  = m->hparams;
-+    ChunkerParams   cp  = chunker_params(hp);
++// What is heard again of one stretch, at most k_rehear_clip_s of it.
++struct MissedPart {
++    ChunkSpan span;           // samples from the start of the span it is in
++    size_t    window = 0;     // of the span list: the part and its margins
++    size_t    cut    = 0;     // of the span's cuts: where the stretch is in the text
++    bool      first  = true;  // of its stretch
++};
++
++// A span as it was decoded, and what is still to be heard again in it.
++struct HeardSpan {
++    ChunkSpan               span;
++    PieceResult             pr;
++    std::vector<TextCut>    cuts;
++    std::vector<MissedPart> missed;
++};
++
++// Fills out.missed from `stretches`, in samples from the start of the span, and
++// adds the windows to `again`.
++void plan_rehearing(const HParams &                hp,
++                    const std::vector<ChunkSpan> & stretches,
++                    SpanList &                     again,
++                    HeardSpan &                    out) {
++    ChunkerParams cp    = chunker_params(hp);
 +    cp.max_audio_clip_s = k_rehear_clip_s;
 +    const auto margin   = static_cast<size_t>(k_rehear_margin_s * static_cast<float>(cp.sample_rate));
-+    const auto frame    = [&hp](size_t sample) {
-+        return static_cast<int>(sample / static_cast<size_t>(hp.fe_hop_length));
-+    };
-+
-+    struct Part {
-+        ChunkSpan span;       // from the start of the piece
-+        size_t    gap   = 0;  // of `missed`
-+        bool      first = true;
-+    };
-+    std::vector<Part>      parts;
-+    std::vector<ChunkSpan> windows;  // of `pcm`: a part and its margins, never beyond the piece
-+    for (size_t k = 0; k < missed.size(); ++k) {
-+        const size_t from = missed[k].start;
-+        const size_t to   = missed[k].end;
-+        for (const ChunkSpan & sub : split_audio_chunks_energy(pcm + span.start + from, to - from, cp)) {
++    for (size_t k = 0; k < stretches.size(); ++k) {
++        const size_t from = stretches[k].start;
++        const size_t to   = stretches[k].end;
++        for (const ChunkSpan & sub : split_audio_chunks_energy(again.pcm + out.span.start + from, to - from, cp)) {
 +            const size_t    begin = from + sub.start;
 +            const size_t    end   = from + sub.end;
-+            const ChunkSpan window{ span.start + begin - std::min(begin, margin),
-+                                    std::min(span.start + end + margin, span.end) };
-+            if (window.start == span.start && window.end == span.end) {
++            const ChunkSpan window{ out.span.start + begin - std::min(begin, margin),
++                                    std::min(out.span.start + end + margin, out.span.end) };
++            if (window.start == out.span.start && window.end == out.span.end) {
 +                continue;  // the same audio gives the same nothing
 +            }
-+            parts.push_back({ { begin, end }, k, sub.start == 0 });
-+            windows.push_back(window);
++            out.missed.push_back({ { begin, end }, again.add(window), k, sub.start == 0 });
 +        }
 +    }
-+    if (windows.empty()) {
++}
++
++// One span of `list`: transcribe_span(), and what it missed, whose windows go
++// to `again`.
++transcribe_status hear_span(CohereV2Session * s,
++                            CohereV2Model *   m,
++                            SpanList &        list,
++                            size_t            index,
++                            const RunConfig & rc,
++                            DumpLevel         dump,
++                            bool              long_form,
++                            SpanTimes &       times,
++                            SpanList &        again,
++                            HeardSpan &       out) {
++    std::vector<ChunkSpan> stretches;
++    out.span = list.spans[index];
++    if (const auto st = transcribe_span(s, m, list, index, rc, dump, long_form, times, out.pr, out.cuts,
++                                        s->rehear_missed && rc.want_words() ? &stretches : nullptr);
++        st != TRANSCRIBE_OK) {
++        return st;
++    }
++    if (out.pr.align_error.empty()) {
++        plan_rehearing(m->hparams, stretches, again, out);
++    }
++    return TRANSCRIBE_OK;
++}
++
++// Hears what `heard` missed again and puts the words in their places. Waits for
++// the windows that are not encoded yet.
++transcribe_status rehear_missed(CohereV2Session * s,
++                                CohereV2Model *   m,
++                                SpanList &        again,
++                                const RunConfig & rc,
++                                SpanTimes &       times,
++                                HeardSpan &       heard) {
++    if (heard.missed.empty()) {
 +        return TRANSCRIBE_OK;
 +    }
-+    SpanList list(s, m, pcm, std::move(windows));
-+    size_t   grown    = 0;  // bytes put into the piece
-+    int      heard_to = 0;  // frame of the piece at which the last word from the part before ended
-+    for (size_t i = 0; i < parts.size(); ++i) {
-+        const Part &      part   = parts[i];
-+        const ChunkSpan & window = list.spans[i];
++    const HParams &   hp    = m->hparams;
++    const ChunkSpan & span  = heard.span;
++    PieceResult &     piece = heard.pr;
++    const auto        frame = [&hp](size_t sample) {
++        return static_cast<int>(sample / static_cast<size_t>(hp.fe_hop_length));
++    };
++    size_t grown    = 0;  // bytes put into the piece
++    int    heard_to = 0;  // frame of the piece at which the last word from the part before ended
++    for (const MissedPart & part : heard.missed) {
++        const ChunkSpan & window = again.spans[part.window];
 +        const int         offset = frame(window.start - span.start);
 +        heard_to                 = part.first ? 0 : heard_to;
 +        std::vector<TextCut> ends(2);
 +        // The word that a long stretch was cut in may be heard on both sides.
 +        ends[0].frame = std::max(frame(part.span.start), heard_to) - offset;
 +        ends[1].frame = frame(part.span.end) - offset;
-+        PieceResult heard;
-+        if (const auto st = transcribe_span(s, m, list, i, rc, DumpLevel::None, true, times, heard, ends, nullptr);
++        PieceResult found;
++        if (const auto st =
++                transcribe_span(s, m, again, part.window, rc, DumpLevel::None, true, times, found, ends, nullptr);
 +            st != TRANSCRIBE_OK) {
 +            return st;
 +        }
 +        ++piece.n_reheard;
 +        piece.reheard_samples += window.end - window.start;
-+        if (heard.truncated) {
++        if (found.truncated) {
 +            continue;
 +        }
-+        shift_words(heard.words, offset);
-+        const size_t more = insert_passage(piece, cuts[part.gap].at + grown, heard, ends[0].at, ends[1].at,
-+                                           text_separator(hp, rc, piece.text + heard.text));
++        shift_words(found.words, offset);
++        const size_t more = insert_passage(piece, heard.cuts[part.cut].at + grown, found, ends[0].at, ends[1].at,
++                                           text_separator(hp, rc, piece.text + found.text));
 +        if (more > 0) {
 +            grown += more;
 +            heard_to = ends[1].word_ended + offset;
@@ -617,47 +1025,67 @@ index 998c3df..285dcf2 100644
 +        n_words += r.n_words;
 +    }
 +    log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "%s: samples [%zu, %zu): %zu span(s) without words heard again, %d word(s) found",
-+            kTag, span.start, span.end, parts.size(), n_words);
++            kTag, span.start, span.end, heard.missed.size(), n_words);
 +    return TRANSCRIBE_OK;
-+}
-+
-+// One span of a recording: transcribe_span(), and what it missed.
-+transcribe_status hear_span(CohereV2Session * s,
-+                            CohereV2Model *   m,
-+                            SpanList &        list,
-+                            size_t            index,
-+                            const RunConfig & rc,
-+                            DumpLevel         dump,
-+                            bool              long_form,
-+                            SpanTimes &       times,
-+                            PieceResult &     pr) {
-+    std::vector<TextCut>   cuts;
-+    std::vector<ChunkSpan> missed;
-+    if (const auto st = transcribe_span(s, m, list, index, rc, dump, long_form, times, pr, cuts,
-+                                        s->rehear_missed && rc.want_words() ? &missed : nullptr);
-+        st != TRANSCRIBE_OK || missed.empty() || !pr.align_error.empty()) {
-+        return st;
-+    }
-+    return rehear_missed(s, m, list.pcm, list.spans[index], missed, cuts, rc, times, pr);
 +}
 +
  // ---------------------------------------------------------------------------
  // malgyeol patch: truncated pieces
  //
-@@ -1849,8 +1999,7 @@ transcribe_status redo_span(CohereV2Session *     s,
+@@ -1829,95 +2009,171 @@ bool shorten_chunks(ChunkerParams & cp, size_t n_samples) {
+ }
+ 
+ // Decodes `span` again in chunks of `cp`, and each chunk that is truncated
+-// again in shorter ones. Appends to `parts` and, for the spans that ended by
+-// themselves, to the words of `piece`.
+-transcribe_status redo_span(CohereV2Session *     s,
+-                            CohereV2Model *       m,
+-                            const float *         pcm,
+-                            const ChunkSpan &     piece_span,
+-                            const ChunkSpan &     span,
+-                            const ChunkerParams & cp,
+-                            const RunConfig &     rc,
+-                            SpanTimes &           times,
+-                            PieceResult &         piece) {
+-    std::vector<ChunkSpan> subs = split_audio_chunks_energy(pcm + span.start, span.end - span.start, cp);
++// again in shorter ones. Appends them to `parts`; what they missed goes to
++// `again`.
++transcribe_status redo_span(CohereV2Session *        s,
++                            CohereV2Model *          m,
++                            const ChunkSpan &        span,
++                            const ChunkerParams &    cp,
++                            const RunConfig &        rc,
++                            SpanTimes &              times,
++                            SpanList &               again,
++                            std::vector<HeardSpan> & parts) {
++    std::vector<ChunkSpan> subs = split_audio_chunks_energy(again.pcm + span.start, span.end - span.start, cp);
+     for (ChunkSpan & sub : subs) {
+         sub.start += span.start;
+         sub.end += span.start;
+     }
+-    SpanList list(s, m, pcm, std::move(subs));
++    SpanList list(s, m, again.pcm, std::move(subs));
      for (size_t i = 0; i < list.spans.size(); ++i) {
-         const ChunkSpan & sub = list.spans[i];
-         PieceResult       pr;
+-        const ChunkSpan & sub = list.spans[i];
+-        PieceResult       pr;
 -        if (const auto st = transcribe_span(s, m, list, i, rc, DumpLevel::None, true, times, pr);
--            st != TRANSCRIBE_OK) {
-+        if (const auto st = hear_span(s, m, list, i, rc, DumpLevel::None, true, times, pr); st != TRANSCRIBE_OK) {
++        HeardSpan heard;
++        if (const auto st = hear_span(s, m, list, i, rc, DumpLevel::None, true, times, again, heard);
+             st != TRANSCRIBE_OK) {
              return st;
          }
          ChunkerParams shorter = cp;
-@@ -1863,18 +2012,17 @@ transcribe_status redo_span(CohereV2Session *     s,
+-        if (pr.truncated && shorten_chunks(shorter, sub.end - sub.start)) {
+-            if (const auto st = redo_span(s, m, pcm, piece_span, sub, shorter, rc, times, piece);
+-                st != TRANSCRIBE_OK) {
++        if (heard.pr.truncated && shorten_chunks(shorter, heard.span.end - heard.span.start)) {
++            if (const auto st = redo_span(s, m, heard.span, shorter, rc, times, again, parts); st != TRANSCRIBE_OK) {
+                 return st;
+             }
+             continue;
          }
-         const size_t n_words = pr.truncated ? 0 : pr.words.size();
-         if (!pr.truncated) {
+-        const size_t n_words = pr.truncated ? 0 : pr.words.size();
+-        if (!pr.truncated) {
 -            const int offset =
 -                static_cast<int>((sub.start - piece_span.start) / static_cast<size_t>(m->hparams.fe_hop_length));
 -            for (auto & w : pr.words) {
@@ -665,31 +1093,59 @@ index 998c3df..285dcf2 100644
 -                w.end_frame += offset;
 -                piece.words.push_back(std::move(w));
 -            }
-+            shift_words(pr.words, static_cast<int>((sub.start - piece_span.start) /
-+                                                   static_cast<size_t>(m->hparams.fe_hop_length)));
-+            piece.words.insert(piece.words.end(), pr.words.begin(), pr.words.end());
-             if (!pr.align_error.empty()) {
-                 piece.align_error = pr.align_error;
-             }
-         }
+-            if (!pr.align_error.empty()) {
+-                piece.align_error = pr.align_error;
+-            }
+-        }
 -        piece.parts.push_back({ sub, std::move(pr.text), n_words, pr.truncated, std::move(pr.changes) });
-+        piece.n_reheard += pr.n_reheard;
-+        piece.reheard_samples += pr.reheard_samples;
-+        piece.parts.push_back({ sub, std::move(pr.text), n_words, pr.truncated, std::move(pr.changes),
-+                                std::move(pr.recovered) });
++        parts.push_back(std::move(heard));
      }
      return TRANSCRIBE_OK;
  }
-@@ -1893,7 +2041,7 @@ transcribe_status redo_truncated(CohereV2Session * s,
+ 
+-// Replaces a truncated `piece` with what its shorter spans gave. It stays
+-// truncated when one of them could not be transcribed.
+-transcribe_status redo_truncated(CohereV2Session * s,
+-                                 CohereV2Model *   m,
+-                                 const float *     pcm,
+-                                 const ChunkSpan & span,
+-                                 ChunkerParams     cp,
+-                                 const RunConfig & rc,
+-                                 SpanTimes &       times,
+-                                 PieceResult &     piece) {
+-    piece.first_text = std::move(piece.text);
++// Replaces the truncated piece `whole` with what its shorter spans gave. It
++// stays truncated when one of them could not be transcribed.
++void join_parts(const HParams & hp, const RunConfig & rc, std::vector<HeardSpan> & parts, HeardSpan & whole) {
++    PieceResult & piece = whole.pr;
++    piece.first_text    = std::move(piece.text);
      piece.words.clear();
      piece.align_error.clear();
-     if (!shorten_chunks(cp, span.end - span.start)) {
+-    if (!shorten_chunks(cp, span.end - span.start)) {
 -        piece.parts.push_back({ span, piece.first_text, 0, true, {} });
-+        piece.parts.push_back({ span, piece.first_text, 0, true, {}, {} });
-     } else if (const auto st = redo_span(s, m, pcm, span, span, cp, rc, times, piece); st != TRANSCRIBE_OK) {
-         return st;
+-    } else if (const auto st = redo_span(s, m, pcm, span, span, cp, rc, times, piece); st != TRANSCRIBE_OK) {
+-        return st;
++    for (HeardSpan & part : parts) {
++        PieceResult & pr      = part.pr;
++        const size_t  n_words = pr.truncated ? 0 : pr.words.size();
++        if (!pr.truncated) {
++            shift_words(pr.words, static_cast<int>((part.span.start - whole.span.start) /
++                                                   static_cast<size_t>(hp.fe_hop_length)));
++            piece.words.insert(piece.words.end(), pr.words.begin(), pr.words.end());
++            if (!pr.align_error.empty()) {
++                piece.align_error = pr.align_error;
++            }
++        }
++        piece.n_reheard += pr.n_reheard;
++        piece.reheard_samples += pr.reheard_samples;
++        piece.parts.push_back({ part.span, std::move(pr.text), n_words, pr.truncated, std::move(pr.changes),
++                                std::move(pr.recovered) });
      }
-@@ -1904,14 +2052,12 @@ transcribe_status redo_truncated(CohereV2Session * s,
+     std::vector<PiecePart> good;
+     std::copy_if(piece.parts.begin(), piece.parts.end(), std::back_inserter(good),
+                  [](const PiecePart & p) { return !p.truncated; });
+-    piece.text      = join_texts(m->hparams, rc, good);
++    piece.text      = join_texts(hp, rc, good);
      piece.truncated = good.size() < piece.parts.size();
      size_t text_at  = 0;
      int    words_at = 0;
@@ -709,7 +1165,103 @@ index 998c3df..285dcf2 100644
          text_at += p.text.size();
          words_at += static_cast<int>(p.n_words);
      }
-@@ -1934,12 +2080,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
+             "%s: samples [%zu, %zu) reached the %d-token cap; decoded again in %zu span(s), %zu still at the cap",
+-            kTag, span.start, span.end, rc.cap, piece.parts.size(), piece.parts.size() - good.size());
++            kTag, whole.span.start, whole.span.end, rc.cap, piece.parts.size(), piece.parts.size() - good.size());
++}
++
++// ---------------------------------------------------------------------------
++// malgyeol patch: a piece from its first decoding to its final words
++// ---------------------------------------------------------------------------
++
++// A decoded piece. It is done once what it missed was heard again.
++struct OpenPiece {
++    size_t                 index = 0;
++    HeardSpan              whole;
++    std::vector<HeardSpan> parts;  // the spans it was decoded again in, when `whole` is truncated
++    transcribe_placement   placement = {};
++};
++
++// Adds the graph nodes run while it lives to the piece.
++class PlacementOf {
++  public:
++    PlacementOf(const CohereV2Session & s, OpenPiece & piece) : s_(s), before_(s.placement), piece_(piece) {}
++
++    PlacementOf(const PlacementOf &)             = delete;
++    PlacementOf & operator=(const PlacementOf &) = delete;
++
++    ~PlacementOf() {
++        const transcribe_placement & now = s_.placement;
++        transcribe_placement &       sum = piece_.placement;
++        sum.nodes_cpu += now.nodes_cpu - before_.nodes_cpu;
++        sum.nodes_accel += now.nodes_accel - before_.nodes_accel;
++        sum.matmul_flops_cpu += now.matmul_flops_cpu - before_.matmul_flops_cpu;
++        sum.matmul_flops_accel += now.matmul_flops_accel - before_.matmul_flops_accel;
++    }
++
++  private:
++    const CohereV2Session &    s_;
++    const transcribe_placement before_;
++    OpenPiece &                piece_;
++};
++
++// Decodes span `index` of `list`, again in shorter spans if it is truncated.
++transcribe_status open_piece(CohereV2Session * s,
++                             CohereV2Model *   m,
++                             SpanList &        list,
++                             const RunConfig & rc,
++                             DumpLevel         dump,
++                             bool              long_form,
++                             SpanTimes &       times,
++                             OpenPiece &       piece) {
++    const PlacementOf placement(*s, piece);
++    if (const auto st = hear_span(s, m, list, piece.index, rc, dump, long_form, times, list, piece.whole);
++        st != TRANSCRIBE_OK || !piece.whole.pr.truncated) {
++        return st;
++    }
++    const ChunkSpan & span = piece.whole.span;
++    ChunkerParams     cp   = chunker_params(m->hparams);
++    if (shorten_chunks(cp, span.end - span.start)) {
++        return redo_span(s, m, span, cp, rc, times, list, piece.parts);
++    }
++    piece.parts.push_back(piece.whole);  // too short to be cut
++    return TRANSCRIBE_OK;
++}
++
++// Whether it is time to close `piece`.
++bool can_close(const OpenPiece & piece, SpanList & list) {
++    const auto due = [&list](const HeardSpan & heard) {
++        return std::all_of(heard.missed.begin(), heard.missed.end(),
++                           [&list](const MissedPart & part) { return list.due(part.window); });
++    };
++    return due(piece.whole) && std::all_of(piece.parts.begin(), piece.parts.end(), due);
++}
++
++// Hears what the piece missed again, waiting for the host if it has to.
++// piece.whole.pr is the result of the piece then.
++transcribe_status close_piece(CohereV2Session * s,
++                              CohereV2Model *   m,
++                              SpanList &        list,
++                              const RunConfig & rc,
++                              SpanTimes &       times,
++                              OpenPiece &       piece) {
++    const PlacementOf placement(*s, piece);
++    if (const auto st = rehear_missed(s, m, list, rc, times, piece.whole); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    for (HeardSpan & part : piece.parts) {
++        if (const auto st = rehear_missed(s, m, list, rc, times, part); st != TRANSCRIBE_OK) {
++            return st;
++        }
++    }
++    if (!piece.parts.empty()) {
++        join_parts(m->hparams, rc, piece.parts, piece.whole);
++    }
+     return TRANSCRIBE_OK;
+ }
+ 
+@@ -1934,12 +2190,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
                                   size_t            n_samples,
                                   const RunConfig & rc,
                                   bool              allow_dumps) {
@@ -724,16 +1276,81 @@ index 998c3df..285dcf2 100644
  
      std::vector<ChunkSpan> spans;
      bool                   long_form = false;
-@@ -1976,7 +2118,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1964,40 +2216,58 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     transcribe_status        err     = TRANSCRIBE_OK;
+     SpanTimes                times;
+     int64_t                  offset_frames = 0;
+-    s->placement                           = {};
++    std::deque<OpenPiece>    open;  // decoded, not reported
++    s->placement = {};
++    // Reports the pieces that are done; with `all`, waits for every one. A piece
++    // that waits for the host holds back the ones after it: what was reported is
++    // final and has no gap, so a run that goes on from its end misses nothing.
++    const auto report_done = [&](bool all) {
++        while (!open.empty() && (all || can_close(open.front(), list))) {
++            OpenPiece & piece = open.front();
++            if (const auto st = close_piece(s, m, list, rc, times, piece); st != TRANSCRIBE_OK) {
++                return st;
++            }
++            PieceResult & pr = piece.whole.pr;
++            report_piece(s, hp, spans, piece.index, offset_frames, pr, piece.placement);
++            offset_frames += pr.n_mel_valid;
++            pieces.push_back(std::move(pr));
++            open.pop_front();
++            if (!open.empty() && s->poll_abort()) {
++                return TRANSCRIBE_ERR_ABORTED;
++            }
++        }
++        return TRANSCRIBE_OK;
++    };
+     for (size_t ci = 0; ci < spans.size(); ++ci) {
+         if (s->poll_abort()) {
+             aborted = true;
+             break;
+         }
+-        const ChunkSpan & sp = spans[ci];
+-        PieceResult       pr;
++        OpenPiece piece;
++        piece.index = ci;
+         if (long_form && dump != DumpLevel::None) {
              const std::string pfx = "chunk." + std::to_string(ci) + ".";
              transcribe::debug::push_name_prefix(pfx.c_str());
          }
 -        transcribe_status st = transcribe_span(s, m, list, ci, rc, dump, long_form, times, pr);
-+        transcribe_status st = hear_span(s, m, list, ci, rc, dump, long_form, times, pr);
++        transcribe_status st = open_piece(s, m, list, rc, dump, long_form, times, piece);
          if (long_form && dump != DumpLevel::None) {
              transcribe::debug::pop_name_prefix();
          }
-@@ -2091,12 +2233,8 @@ transcribe_status run_batch(transcribe_session *          session,
+-        if (st == TRANSCRIBE_ERR_INVALID_ARG && long_form && pieces.size() > 0) {
++        if (st == TRANSCRIBE_ERR_INVALID_ARG && long_form && ci > 0 && !piece.whole.pr.truncated) {
+             // A trailing sliver shorter than two mel frames: nothing to
+             // transcribe (the reference would feed NaN features).
+             log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s: skipping %zu-sample long-form piece %zu (too short)", kTag,
+-                    static_cast<size_t>(sp.end - sp.start), ci);
+-            report_piece(s, hp, spans, ci, offset_frames, pr);
+-            pieces.push_back(pr);
+-            continue;
+-        }
+-        if (st == TRANSCRIBE_OK && pr.truncated) {
+-            st = redo_truncated(s, m, pcm, sp, cp, rc, times, pr);
++                    static_cast<size_t>(spans[ci].end - spans[ci].start), ci);
++            st = TRANSCRIBE_OK;
+         }
+         // malgyeol patch: a piece cut short by an abort is dropped, so the full
+         // text is always the join of the pieces that were reported.
+         if (st == TRANSCRIBE_OK) {
+-            report_piece(s, hp, spans, ci, offset_frames, pr);
+-            offset_frames += pr.n_mel_valid;
+-            pieces.push_back(std::move(pr));
++            open.push_back(std::move(piece));
++            st = report_done(ci + 1 == spans.size());
++        }
++        if (st == TRANSCRIBE_OK && s->step_cb != nullptr) {
++            s->step_cb(static_cast<int32_t>(ci + 1), static_cast<int32_t>(spans.size()), s->step_userdata);
+         }
+         if (st == TRANSCRIBE_ERR_ABORTED) {
+             aborted = true;
+@@ -2091,12 +2361,8 @@ transcribe_status run_batch(transcribe_session *          session,
      if (const auto st = make_run_config(s, m, params, rc); st != TRANSCRIBE_OK) {
          return st;
      }
@@ -994,10 +1611,10 @@ index 0000000..58ff305
 +
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
-index 4c64316..28bd94b 100644
+index 4c64316..36f4079 100644
 --- a/src/transcribe-asr.cpp
 +++ b/src/transcribe-asr.cpp
-@@ -923,6 +923,13 @@ extern "C" void transcribe_set_alternatives_callback(struct transcribe_session *
+@@ -923,6 +923,23 @@ extern "C" void transcribe_set_alternatives_callback(struct transcribe_session *
      session->alternatives_userdata = user_data;
  }
  
@@ -1008,19 +1625,33 @@ index 4c64316..28bd94b 100644
 +    session->rehear_missed = on;
 +}
 +
++extern "C" void transcribe_set_step_callback(struct transcribe_session * session,
++                                             transcribe_step_callback    cb,
++                                             void *                      user_data) {
++    if (session == nullptr) {
++        return;
++    }
++    session->step_cb       = cb;
++    session->step_userdata = user_data;
++}
++
  extern "C" void transcribe_set_encoder(struct transcribe_session * session, struct transcribe_encoder encoder) {
      if (session == nullptr) {
          return;
 diff --git a/src/transcribe-session-core.h b/src/transcribe-session-core.h
-index 215e7a7..6245e3e 100644
+index 215e7a7..7b359d7 100644
 --- a/src/transcribe-session-core.h
 +++ b/src/transcribe-session-core.h
-@@ -73,6 +73,9 @@ struct SessionCore {
+@@ -73,6 +73,13 @@ struct SessionCore {
      transcribe_alternatives_callback alternatives_cb       = nullptr;
      void *                           alternatives_userdata = nullptr;
  
 +    // malgyeol patch: see transcribe_set_rehear_missed.
 +    bool rehear_missed = false;
++
++    // malgyeol patch: see transcribe_set_step_callback.
++    transcribe_step_callback step_cb       = nullptr;
++    void *                   step_userdata = nullptr;
 +
      // malgyeol patch: see transcribe_set_encoder.
      transcribe_encoder host_encoder = {};
