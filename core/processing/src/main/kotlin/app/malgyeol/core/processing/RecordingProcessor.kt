@@ -1,5 +1,6 @@
 package app.malgyeol.core.processing
 
+import android.database.SQLException
 import android.util.Log
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
@@ -7,6 +8,7 @@ import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.entity.ProcessingRunEntity
+import app.malgyeol.core.database.isDiskFull
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
@@ -21,7 +23,6 @@ import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.EngineReport
 import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.ModelRole
-import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.ResumePoint
 import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeakerAttributor
@@ -84,6 +85,7 @@ class RecordingProcessor @Inject constructor(
     private val attributor: SpeakerAttributor,
     private val maker: SpeechAudioMaker,
     private val files: RecordingFiles,
+    private val leftBehind: LeftBehind,
     private val gate: ProcessingGate,
     private val charger: ChargerWait,
     private val turn: EngineTurn,
@@ -91,14 +93,29 @@ class RecordingProcessor @Inject constructor(
     private val diagnostics: EngineDiagnostics,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
-    /** 줄이 빌 때까지 돌린다. 녹음 하나가 끝나거나 멈출 때마다 [onSettled] 를 부른다. 사용자가 취소한 것은 뺀다. */
+    /**
+     * 줄이 빌 때까지 돌린다. 녹음 하나가 끝나거나 멈출 때마다 [onSettled] 를 부른다. 사용자가 취소한 것은 뺀다.
+     *
+     * 저장공간이 꽉 차 어떻게 됐는지조차 적지 못하면 물러난다. 줄이 그대로라 이어 돌리면 끝없이 되풀이한다.
+     * 그렇게 물러나거나 도중에 취소되면 돌리던 것이 돌고 있다고 적힌 채 남는다. 다음에 누가 돌리든 먼저 정리하게 한다.
+     */
     suspend fun drain(onSettled: (recordingId: String, Settled) -> Unit = { _, _ -> }) = withContext(io) {
         // 메인 스레드에서 돌지 않는다. 녹음이 시작되면 화면을 그리느라 바빠 엔진을 놓는 일이 늦어진다.
         turn.mutex.withLock {
-            while (true) {
-                val run = repository.next() ?: break
-                process(run)
-                settled(run)?.let { onSettled(run.recordingId, it) }
+            var isDrained = false
+            try {
+                // 돌기 시작한 뒤에 정리하면 지금 돌리는 것까지 줄 선 것으로 바뀐다. 누가 깨웠든 먼저 한다.
+                leftBehind.settle()
+                while (true) {
+                    val run = repository.next() ?: break
+                    process(run)
+                    settled(run)?.let { onSettled(run.recordingId, it) }
+                }
+                isDrained = true
+            } catch (e: SQLException) {
+                Log.w(TAG, "처리 상태를 적지 못해 멈춘다: ${e.withoutMessage()}")
+            } finally {
+                if (!isDrained) leftBehind.reopen()
             }
         }
     }
@@ -140,7 +157,11 @@ class RecordingProcessor @Inject constructor(
         } catch (e: Exception) {
             // 처리 하나가 잘못돼도 앱과 남은 줄은 살아 있어야 한다. 지워진 녹음이면 적을 행이 없어 그냥 지나간다.
             Log.w(TAG, "${run.stage} 가 실패했다: ${e.withoutMessage()}")
-            repository.fail(run.id, EngineException(EngineFailure.INTERNAL, e.javaClass.simpleName, e), now())
+            val isDiskFull = e is SQLException && e.isDiskFull
+            // 다시 만들 수 있는 소리부터 지운다. 한 시간에 230MB 라, 실패했다고 적을 자리가 생긴다.
+            if (isDiskFull) files.speech(run.recordingId).delete()
+            val failure = if (isDiskFull) EngineFailure.STORAGE_FULL else EngineFailure.INTERNAL
+            repository.fail(run.id, EngineException(failure, e.javaClass.simpleName, e), now())
         }
     }
 
@@ -219,17 +240,17 @@ class RecordingProcessor @Inject constructor(
                 val request = TranscriptionRequest(
                     model, device, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample, words(run, from),
                 )
-                val placement = follow(run, model, from, transcription.transcribe(request)) {
-                    repository.savePieces(run.id, it.output, it.resume.nextSample, now())
+                follow(run, model, from, transcription.transcribe(request)) {
+                    repository.savePieces(run.id, it.output, it.resume.nextSample, it.placement, now())
                 }
-                if (repository.hasDiarization(run.recordingId)) repository.finishTranscription(run.id, placement, now())
-                else repository.finishDiarization(run, placement, attribute(run), now())
+                if (repository.hasDiarization(run.recordingId)) repository.finishTranscription(run.id, now())
+                else repository.finishDiarization(run, attribute(run), now())
             }
             RunStage.DIARIZE -> {
-                val placement = follow(run, model, from, diarization.diarize(DiarizationRequest(model, audio, from))) {
-                    repository.saveActivity(run.id, it.output, it.resume, now())
+                follow(run, model, from, diarization.diarize(DiarizationRequest(model, audio, from))) {
+                    repository.saveActivity(run.id, it.output, it.resume, it.placement, now())
                 }
-                repository.finishDiarization(run, placement, attribute(run, repository.activity(run.id)), now())
+                repository.finishDiarization(run, attribute(run, repository.activity(run.id)), now())
             }
         }
     }
@@ -258,8 +279,8 @@ class RecordingProcessor @Inject constructor(
         from: ResumePoint,
         events: Flow<EngineEvent<T>>,
         save: suspend (EngineEvent.Chunk<T>) -> Unit,
-    ): Placement {
-        var placement: Placement? = null
+    ) {
+        var isFinished = false
         val measured = meter.measure(events, model, from.nextSample) { diagnostics.save(run.stage, it) }
         try {
             measured.collect { event ->
@@ -272,14 +293,14 @@ class RecordingProcessor @Inject constructor(
                         save(event)
                         rest(run.id)
                     }
-                    is EngineEvent.Finished -> placement = event.placement
+                    EngineEvent.Finished -> isFinished = true
                 }
             }
         } catch (e: EngineException) {
             if (e.failure == EngineFailure.STATE_REJECTED && from.nextSample > 0) throw StaleProgressException()
             throw e
         }
-        return checkNotNull(placement) { "엔진이 끝을 알리지 않았다" }
+        check(isFinished) { "엔진이 끝을 알리지 않았다" }
     }
 
     /**

@@ -80,8 +80,8 @@ class BenchmarkTest {
     private fun <T> events(audio: SpeechAudio, output: T): Flow<EngineEvent<T>> = flow {
         emit(EngineEvent.Started(EngineReport("q8_0", "가짜", "설정", "CPU")))
         onChunk()
-        emit(EngineEvent.Chunk(output, ResumePoint(audio.totalSamples)))
-        emit(EngineEvent.Finished(Placement(ComputeDevice.CPU, 0.0)))
+        emit(EngineEvent.Chunk(output, ResumePoint(audio.totalSamples), Placement(ComputeDevice.CPU, 0.0)))
+        emit(EngineEvent.Finished)
     }
 
     private val benchmark by lazy {

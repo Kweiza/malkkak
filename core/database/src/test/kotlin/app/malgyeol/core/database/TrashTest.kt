@@ -166,7 +166,7 @@ class TrashTest {
         processing.enqueue(id, TranscriptOptions(), now = 0)
         val run = checkNotNull(processing.next())
         processing.begin(run.id, ComputeDevice.CPU, SpeechAudio(File("없음"), 160_000), now = 1)
-        processing.savePieces(run.id, emptyList(), 80_000, now = 2)
+        processing.savePieces(run.id, emptyList(), 80_000, CPU, now = 2)
         return run.id
     }
 

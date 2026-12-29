@@ -63,11 +63,11 @@ data class ProcessingRunEntity(
     /** 모델을 열기 전에는 null. */
     @Embedded(prefix = "engine_") val engine: EngineStamp? = null,
     /**
-     * 연산이 실제로 돈 장치. 끝까지 간 뒤에만 안다. 이어서 했으면 마지막으로 돌린 구간의 값이다.
-     * 요청한 장치를 여기에 옮겨 적지 않는다.
+     * 연산이 실제로 돈 장치. [processedSamples] 까지의 조각들이 알린 것을 합친 값이고 그것과 함께 바뀐다. 모르는 조각이 있으면 null.
+     * 요청한 장치를 여기에 옮겨 적지 않는다. 구간마다의 장치는 [TranscriptPieceEntity.device] 에 있다.
      */
     @ColumnInfo(name = "used_device") val usedDevice: ComputeDevice? = null,
-    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. */
+    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. 조각마다의 몫을 소리 길이로 무게를 두어 평균 냈다. */
     @ColumnInfo(name = "accelerator_share") val acceleratorShare: Double? = null,
     /** 저장을 마친 자리. 16kHz 표본 수이고, 이어서 할 때 여기서 시작한다. */
     @ColumnInfo(name = "processed_samples") val processedSamples: Long = 0,
@@ -146,6 +146,10 @@ data class TranscriptPieceEntity(
     val text: String,
     /** 전사하지 못한 구간. 글이 비어 있다. */
     @ColumnInfo(name = "is_failed") val isFailed: Boolean,
+    /** 이 구간의 연산이 실제로 돈 장치. 구간마다 적지 않던 DB 5 까지의 앱이 만들었거나, 너무 짧아 계산할 것이 없었으면 null. */
+    val device: ComputeDevice? = null,
+    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. [device] 를 모르면 null. */
+    @ColumnInfo(name = "accelerator_share") val acceleratorShare: Double? = null,
 )
 
 /** 모델이 낸 단어 그대로. 한번 들어가면 고치지 않는다. 사람이 고친 글은 [UtteranceEntity] 에만 있다. */

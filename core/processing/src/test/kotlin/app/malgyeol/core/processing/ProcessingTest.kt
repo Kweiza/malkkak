@@ -13,24 +13,30 @@ import android.content.IntentFilter
 import android.os.Process
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.SpareSpace
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -47,10 +53,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** 녹음이 끝난 뒤 줄이 어떻게 서는지. 실제로 돌리는 서비스는 시작했는지만 본다. */
+/** 시키거나 녹음이 끝난 뒤 줄이 어떻게 서는지. 실제로 돌리는 서비스는 시작했는지만 본다. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class AutoTranscriptionTest {
+class ProcessingTest {
     @get:Rule val folder = TemporaryFolder()
     private val app: Application = RuntimeEnvironment.getApplication()
     private lateinit var database: MalgyeolDatabase
@@ -63,7 +69,11 @@ class AutoTranscriptionTest {
     private val power = MutableStateFlow(Power(isPlugged = false, percent = 80))
     private var installed = setOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION)
     private var chargerWaits = 0
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+
+    /** 앱에서는 이것이 앱을 죽인다. */
+    private val crashes = CopyOnWriteArrayList<Throwable>()
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, e -> crashes += e })
+    private val edits by lazy { EditRunner(SpareSpace(folder.root.resolve("spare")) { 0 }, scope) }
 
     private val processing by lazy {
         Processing(
@@ -75,15 +85,15 @@ class AutoTranscriptionTest {
                 override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
             },
             object : PowerMonitor {
-                override val power: Flow<Power> = this@AutoTranscriptionTest.power
+                override val power: Flow<Power> = this@ProcessingTest.power
             },
             object : ChargerWait {
                 override fun schedule() {
                     chargerWaits++
                 }
             },
-            LeftBehind(repository, files, SpeechAudioMaker { Long.MAX_VALUE }, scope, Dispatchers.IO),
-            ProcessingNotification(app), scope,
+            LeftBehind(repository, files, SpeechAudioMaker { Long.MAX_VALUE }, Dispatchers.IO),
+            ProcessingNotification(app), edits, scope,
         )
     }
 
@@ -100,9 +110,17 @@ class AutoTranscriptionTest {
     private suspend fun record(id: String): Pair<ProcessingStatus, Boolean> {
         recordings.begin(NewRecording(id, "제목", 0, null, 48_000, 1))
         processing.onRecorded(id)
-        scope.coroutineContext.job.children.forEach { it.join() }
-        return repository.observeStatus(id).first() to (shadowOf(app).nextStartedService != null)
+        settle()
+        return status(id) to isServiceStarted()
     }
+
+    /** 시킨 일이 끝날 때까지 기다린다. */
+    private suspend fun settle() = scope.coroutineContext.job.children.forEach { it.join() }
+
+    private suspend fun status(id: String) = repository.observeStatus(id).first()
+
+    /** 앞서 물은 뒤로 처리 서비스를 시작했는가. */
+    private fun isServiceStarted() = shadowOf(app).nextStartedService != null
 
     private fun waitsForCharger(status: ProcessingStatus) = status is ProcessingStatus.Paused && status.reason == PauseReason.CHARGER
 
@@ -153,12 +171,72 @@ class AutoTranscriptionTest {
         settings.setDefaults(TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false))
         recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
         processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false))
-        scope.coroutineContext.job.children.forEach { it.join() }
+        settle()
         val run = checkNotNull(repository.next())
         assertThat(run.language).isEqualTo("en")
         assertThat(run.style).isEqualTo(TranscriptStyle.CLEAN)
         assertThat(repository.hasDiarization("a")).isFalse()
     }
+
+    @Test
+    fun `시킨 것을 적지 못하면 죽지 않고 알린다`() = runBlocking<Unit> {
+        recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
+        repository.enqueue("a", TranscriptOptions(), now = 0, holdFor = PauseReason.CHARGER)
+        val start = { processing.start("a", StartChoice(TranscriptStyle.CLEAN)) }
+        val asked = listOf(start, { processing.resume("a") }, { processing.separateSpeakers("a") }, { processing.cancel("a") })
+        for (ask in asked) {
+            fillDisk()
+            ask()
+            settle()
+            freeDisk()
+            assertThat(edits.hasFailed.value).isTrue()
+            edits.acknowledgeFailure()
+            assertThat(waitsForCharger(status("a"))).isTrue()
+        }
+        assertThat(isServiceStarted()).isFalse()
+
+        // 자동 전사도 사람이 켜 둔 것이다. 녹음이 끝난 때를 놓치면 저절로 다시 하지 않는다.
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        fillDisk()
+        assertThat(record("b")).isEqualTo(ProcessingStatus.None to false)
+        freeDisk()
+        assertThat(edits.hasFailed.value).isTrue()
+        edits.acknowledgeFailure()
+
+        start()
+        settle()
+        assertThat(edits.hasFailed.value).isFalse()
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Queued::class.java)
+        assertThat(isServiceStarted()).isTrue()
+        assertThat(crashes).isEmpty()
+    }
+
+    @Test
+    fun `앱이 죽어 멈춘 전사를 잇지 못하면 말없이 두었다가 다음에 앱을 볼 때 잇는다`() = runBlocking<Unit> {
+        recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
+        repository.enqueue("a", TranscriptOptions(), now = 0)
+        run("UPDATE processing_runs SET state = 'RUNNING' WHERE stage = 'TRANSCRIBE'")
+        fillDisk()
+        processing.onAppVisible()
+        settle()
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Running::class.java)
+        freeDisk()
+        processing.onAppVisible()
+        settle()
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Queued::class.java)
+        assertThat(isServiceStarted()).isTrue()
+        assertThat(edits.hasFailed.value).isFalse()
+        assertThat(crashes).isEmpty()
+    }
+
+    /** 처리 상태를 더 적을 수 없게 한다. */
+    private suspend fun fillDisk() = CHANGES.forEach {
+        run("CREATE TRIGGER full_$it BEFORE $it ON processing_runs BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+    }
+
+    private suspend fun freeDisk() = CHANGES.forEach { run("DROP TRIGGER full_$it") }
+
+    private suspend fun run(sql: String) = database.useWriterConnection { connection -> connection.usePrepared(sql) { it.step() } }
 
     @Test
     fun `알림은 개수만 말한다`() {
@@ -189,5 +267,9 @@ class AutoTranscriptionTest {
             .isEqualTo("녹음 1개를 글로 옮겼어요.")
         notifications.clearSettled()
         assertThat(shown.allNotifications).isEmpty()
+    }
+
+    private companion object {
+        val CHANGES = listOf("INSERT", "UPDATE", "DELETE")
     }
 }

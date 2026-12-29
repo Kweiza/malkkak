@@ -135,8 +135,14 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     /** [saveWords] 로 적어 둔 것. */
     suspend fun savedWords(runId: Long): List<ListedWord> = dao.runWords(runId).orEmpty().toListedWords()
 
-    /** [pieces] 와 이어 갈 자리는 함께 남거나 함께 없다. */
-    suspend fun savePieces(runId: Long, pieces: List<TranscriptPiece>, nextSample: Long, now: Long) = dao.commitPieces(
+    /** [pieces] 와 이어 갈 자리, 그것을 계산한 자리는 함께 남거나 함께 없다. */
+    suspend fun savePieces(
+        runId: Long,
+        pieces: List<TranscriptPiece>,
+        nextSample: Long,
+        placement: Placement,
+        now: Long,
+    ) = dao.commitPieces(
         runId,
         pieces.map { piece ->
             PieceRows(
@@ -159,15 +165,21 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
                 },
             )
         },
-        nextSample, now,
+        nextSample, placement, now,
     )
 
-    suspend fun saveActivity(runId: Long, activity: SpeakerActivity, resume: ResumePoint, now: Long) = dao.commitActivity(
+    suspend fun saveActivity(
+        runId: Long,
+        activity: SpeakerActivity,
+        resume: ResumePoint,
+        placement: Placement,
+        now: Long,
+    ) = dao.commitActivity(
         SpeakerActivityEntity(
             runId, activity.firstFrame, activity.frameMicros, activity.speakerCount, activity.probabilities.toBytes(),
         ),
         EngineStateEntity(runId, checkNotNull(resume.engineState) { "화자 분리는 상태 없이 이어 갈 수 없다" }),
-        resume.nextSample, now,
+        resume.nextSample, placement, now,
     )
 
     suspend fun reset(runId: Long, now: Long) = dao.reset(runId, now)
@@ -181,8 +193,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     suspend fun fail(runId: Long, cause: EngineException, now: Long) =
         dao.setState(runId, RunState.FAILED.name, null, cause.failure.name, cause.detail, now)
 
-    suspend fun finishTranscription(runId: Long, placement: Placement, now: Long) =
-        dao.finish(runId, placement.device, placement.acceleratorShare, now)
+    suspend fun finishTranscription(runId: Long, now: Long) = dao.finish(runId, now)
 
     /** 이 녹음의 화자도 나누기로 했는지. */
     suspend fun hasDiarization(recordingId: String): Boolean = dao.run(recordingId, RunStage.DIARIZE) != null
@@ -201,8 +212,8 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     }
 
     /** 단어마다 정한 화자와 발화를 저장하고 마지막 단계인 [run] 을 끝맺는다. 한 트랜잭션이다. */
-    suspend fun finishDiarization(run: ProcessingRunEntity, placement: Placement, attribution: Attribution, now: Long) =
-        saveUtterances(run, attribution) { dao.finish(run.id, placement.device, placement.acceleratorShare, now) }
+    suspend fun finishDiarization(run: ProcessingRunEntity, attribution: Attribution, now: Long) =
+        saveUtterances(run, attribution) { dao.finish(run.id, now) }
 
     /**
      * 화자 나누기인 [run] 을 하지 않고 넘어간다. 글은 화자 없이도 읽고 고칠 수 있게 발화로 남긴다.

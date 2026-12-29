@@ -51,9 +51,7 @@ internal class EngineService : Service() {
                 val outcome = attempt(job, callback)
                 isWorking = false
                 when (outcome) {
-                    is Outcome.Finished -> outcome.placement.run {
-                        callback.onFinished(device?.name, acceleratorShare)
-                    }
+                    Outcome.Finished -> callback.onFinished()
                     Outcome.Cancelled -> callback.onCancelled()
                     is Outcome.Failed -> callback.onFailed(outcome.failure.name, outcome.detail)
                 }

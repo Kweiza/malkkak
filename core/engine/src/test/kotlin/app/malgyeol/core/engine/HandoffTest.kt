@@ -18,7 +18,7 @@ import org.junit.Test
 class HandoffTest {
     private val handoff = Handoff<Int>()
 
-    private fun chunk(value: Int) = EngineEvent.Chunk(value, ResumePoint(value.toLong()))
+    private fun chunk(value: Int) = EngineEvent.Chunk(value, ResumePoint(value.toLong()), Placement(ComputeDevice.CPU, 0.0))
 
     @Test
     fun `받는 쪽이 처리를 마칠 때까지 엔진은 다음 조각으로 가지 않는다`() = runBlocking<Unit> {
@@ -28,7 +28,7 @@ class HandoffTest {
                 order += "만듦 $i"
                 handoff.deliver(chunk(i))
             }
-            handoff.finish(EngineEvent.Finished(Placement(ComputeDevice.CPU, 0.0)))
+            handoff.finish()
         }
         handoff.events.collect { event ->
             if (event is EngineEvent.Chunk) {

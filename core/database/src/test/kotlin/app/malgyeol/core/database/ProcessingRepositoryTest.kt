@@ -81,7 +81,7 @@ class ProcessingRepositoryTest {
         TranscriptPiece(begin, begin + 16_000, text, words.toList())
 
     private suspend fun save(run: ProcessingRunEntity, vararg pieces: TranscriptPiece, now: Long) =
-        processing.savePieces(run.id, pieces.toList(), pieces.last().endSample, now)
+        processing.savePieces(run.id, pieces.toList(), pieces.last().endSample, CPU, now)
 
     private fun word(text: String, start: Long) = RecognizedWord(text, start, start + 300)
 
@@ -96,7 +96,7 @@ class ProcessingRepositoryTest {
         assertThat(begin(transcribe)).isTrue()
         assertThat(processing.next()).isNull()
 
-        processing.finishTranscription(transcribe.id, CPU, now = 2)
+        processing.finishTranscription(transcribe.id, now = 2)
         assertThat(processing.next()!!.stage).isEqualTo(RunStage.DIARIZE)
 
         processing.enqueue("a", TranscriptOptions(), now = 3)
@@ -163,7 +163,7 @@ class ProcessingRepositoryTest {
         val broken = WordEntity(run.id + 99, 0, 0, 0, 1, "섞임", WordTimeSource.ALIGNER)
         val thrown = runCatching {
             val rows = PieceRows(TranscriptPieceEntity(run.id, 0, 16_000, 32_000, "오늘은", isFailed = false), listOf(broken), emptyList())
-            dao.commitPieces(run.id, listOf(rows), nextSample = 32_000, now = 3)
+            dao.commitPieces(run.id, listOf(rows), nextSample = 32_000, CPU, now = 3)
         }.exceptionOrNull()
         assertThat(thrown).isInstanceOf(SQLiteException::class.java)
 
@@ -174,11 +174,11 @@ class ProcessingRepositoryTest {
 
     @Test
     fun `화자 확률과 엔진 상태가 값 그대로 돌아오고 끝나면 상태만 지운다`() = runTest {
-        processing.finishTranscription(enqueue("a").id, CPU, now = 1)
+        processing.finishTranscription(enqueue("a").id, now = 1)
         val run = processing.next()!!
         begin(run)
         val parts = List(3) { part -> SpeakerActivity(part * 2L, 10_000, 8, FloatArray(16) { (part * 16 + it) / 64f }) }
-        parts.forEachIndexed { i, it -> processing.saveActivity(run.id, it, ResumePoint((i + 1) * 320L, byteArrayOf(i.toByte())), now = 2) }
+        parts.forEachIndexed { i, it -> processing.saveActivity(run.id, it, ResumePoint((i + 1) * 320L, byteArrayOf(i.toByte())), CPU, now = 2) }
 
         val resumed = processing.resumePoint(processing.observeRun(run.id).first()!!)
         assertThat(resumed.nextSample).isEqualTo(960)
@@ -187,7 +187,7 @@ class ProcessingRepositoryTest {
         assertThat(read.map { it.firstFrame }).containsExactly(0L, 2L, 4L).inOrder()
         assertThat(read.map { it.probabilities.toList() }).isEqualTo(parts.map { it.probabilities.toList() })
 
-        processing.finishDiarization(run, CPU, Attribution(emptyList(), emptyList()), now = 3)
+        processing.finishDiarization(run, Attribution(emptyList(), emptyList()), now = 3)
         assertThat(database.processing().engineState(run.id)).isNull()
         assertThat(processing.activity(run.id).toList()).hasSize(3)
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
@@ -206,7 +206,7 @@ class ProcessingRepositoryTest {
             now = 3,
         )
         assertThat(processing.observeRun(transcribe.id).first()!!.processedSamples).isEqualTo(64_000)
-        processing.finishTranscription(transcribe.id, CPU, now = 5)
+        processing.finishTranscription(transcribe.id, now = 5)
         return processing.next()!!
     }
 
@@ -238,7 +238,7 @@ class ProcessingRepositoryTest {
 
     @Test
     fun `불확실한 화자를 확정된 화자로 보여 주지 않는다`() = runTest {
-        processing.finishDiarization(transcribed(), CPU, attribution, now = 6)
+        processing.finishDiarization(transcribed(), attribution, now = 6)
         val transcript = transcripts.observe("a").first()
         val (first, second) = transcript.speakers
         assertThat(transcript.speakers.map { it.number }).containsExactly(1, 2).inOrder()
@@ -255,7 +255,7 @@ class ProcessingRepositoryTest {
 
     @Test
     fun `전사하지 못한 구간은 자리를 남기고 사람이 적어 넣을 수 있다`() = runTest {
-        processing.finishDiarization(transcribed(), CPU, attribution, now = 6)
+        processing.finishDiarization(transcribed(), attribution, now = 6)
         val failed = transcripts.observe("a").first().lines.single { it.isFailed }
         assertThat(failed.startMillis to failed.endMillis).isEqualTo(3_000L to 4_000L)
         TranscriptEditor(database).setText(failed.id, "들어 보니 이 말", now = 7)
@@ -265,7 +265,7 @@ class ProcessingRepositoryTest {
 
     @Test
     fun `다시 전사하거나 녹음을 지우면 앞의 결과가 모두 지워진다`() = runTest {
-        processing.finishDiarization(transcribed(), CPU, attribution, now = 6)
+        processing.finishDiarization(transcribed(), attribution, now = 6)
         processing.enqueue("a", TranscriptOptions(), now = 7)
         assertThat(transcripts.observe("a").first().lines).isEmpty()
         assertThat(transcripts.observe("a").first().speakers).isEmpty()
@@ -324,7 +324,7 @@ class ProcessingRepositoryTest {
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done(isMissingSpeakers = true))
         checkKept()
 
-        processing.finishDiarization(begin(), CPU, attribution, now = 11)
+        processing.finishDiarization(begin(), attribution, now = 11)
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
         assertThat(transcripts.observeEdits("a").first()).isEmpty()
         assertThat(transcripts.observe("a").first().lines.map { it.text }).isEqualTo(texts)
@@ -335,16 +335,45 @@ class ProcessingRepositoryTest {
     }
 
     @Test
-    fun `실제로 돈 장치는 끝난 뒤에만 적힌다`() = runTest {
+    fun `실제로 돈 장치는 조각과 함께 구간마다 적히고, 단계에는 합쳐 적힌다`() = runTest {
         val run = enqueue("a")
         processing.begin(run.id, ComputeDevice.GPU, audio, now = 1)
-        val running = processing.observeRun(run.id).first()!!
-        assertThat(running.requestedDevice).isEqualTo(ComputeDevice.GPU)
-        assertThat(running.usedDevice).isNull()
-        processing.finishTranscription(run.id, Placement(ComputeDevice.MIXED, 0.97), now = 2)
-        val done = processing.observeRun(run.id).first()!!
-        assertThat(done.state).isEqualTo(RunState.DONE)
-        assertThat(done.usedDevice).isEqualTo(ComputeDevice.MIXED)
-        assertThat(done.acceleratorShare).isEqualTo(0.97)
+        suspend fun saved() = processing.observeRun(run.id).first()!!
+        suspend fun pieces() = database.transcripts().pieces("a").map { it.device to it.acceleratorShare }
+        assertThat(saved().requestedDevice).isEqualTo(ComputeDevice.GPU)
+        assertThat(saved().usedDevice).isNull()
+
+        processing.savePieces(run.id, listOf(piece(0), piece(16_000)), 32_000, Placement(ComputeDevice.GPU, 1.0), now = 2)
+        assertThat(saved().usedDevice to saved().acceleratorShare).isEqualTo(ComputeDevice.GPU to 1.0)
+        // 앞의 두 배 길이를 GPU 가, 나머지를 CPU 가 했다.
+        processing.savePieces(run.id, listOf(piece(32_000)), 48_000, CPU, now = 3)
+        assertThat(pieces()).containsExactly(ComputeDevice.GPU to 1.0, ComputeDevice.GPU to 1.0, ComputeDevice.CPU to 0.0).inOrder()
+        assertThat(saved().usedDevice).isEqualTo(ComputeDevice.MIXED)
+        assertThat(saved().acceleratorShare!!).isWithin(1e-9).of(2.0 / 3)
+
+        // 끝내는 일은 장치를 건드리지 않고, 처음부터 다시 하면 모르는 것으로 돌아간다.
+        processing.finishTranscription(run.id, now = 4)
+        assertThat(saved().state).isEqualTo(RunState.DONE)
+        assertThat(saved().usedDevice).isEqualTo(ComputeDevice.MIXED)
+        processing.reset(run.id, now = 5)
+        assertThat(saved().usedDevice to saved().acceleratorShare).isEqualTo(null to null)
+    }
+
+    @Test
+    fun `앞부분을 어디서 계산했는지 모르면 이어서 해도 전체를 단정하지 않는다`() = runTest {
+        val run = enqueue("a")
+        processing.begin(run.id, ComputeDevice.CPU, audio, now = 1)
+        processing.savePieces(run.id, listOf(piece(0)), 16_000, Placement(null, 0.0), now = 2)
+        processing.savePieces(run.id, listOf(piece(16_000)), 32_000, Placement(ComputeDevice.GPU, 1.0), now = 3)
+        val saved = processing.observeRun(run.id).first()!!
+        assertThat(saved.usedDevice to saved.acceleratorShare).isEqualTo(null to null)
+        assertThat(database.transcripts().pieces("a").map { it.device to it.acceleratorShare })
+            .containsExactly(null to null, ComputeDevice.GPU to 1.0).inOrder()
+
+        // 끝의 아주 짧은 조각은 계산할 것이 없다. 앞의 것이 전체다.
+        processing.reset(run.id, now = 4)
+        processing.savePieces(run.id, listOf(piece(0)), 16_000, CPU, now = 5)
+        processing.savePieces(run.id, listOf(piece(16_000)), 16_100, Placement(null, 0.0), now = 6)
+        assertThat(processing.observeRun(run.id).first()!!.usedDevice).isEqualTo(ComputeDevice.CPU)
     }
 }

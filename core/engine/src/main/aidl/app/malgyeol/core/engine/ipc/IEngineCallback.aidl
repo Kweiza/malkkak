@@ -2,6 +2,7 @@ package app.malgyeol.core.engine.ipc;
 
 import app.malgyeol.core.engine.ipc.ActivityMessage;
 import app.malgyeol.core.engine.ipc.PieceMessage;
+import app.malgyeol.core.engine.ipc.PlacementMessage;
 import app.malgyeol.core.engine.ipc.StartedMessage;
 
 /**
@@ -10,11 +11,10 @@ import app.malgyeol.core.engine.ipc.StartedMessage;
  */
 interface IEngineCallback {
     boolean onStarted(in StartedMessage message);
-    /** 함께 저장해야 하는 구간들과, 다음에 이어 갈 자리. */
-    boolean onPieces(in PieceMessage[] pieces, long nextSample);
+    /** 함께 저장해야 하는 구간들과, 다음에 이어 갈 자리, 그 구간들을 계산한 자리. */
+    boolean onPieces(in PieceMessage[] pieces, long nextSample, in PlacementMessage placement);
     boolean onActivity(in ActivityMessage message);
-    /** device 는 ComputeDevice 의 이름이고, 새로 돌린 것이 없으면 null 이다. */
-    oneway void onFinished(@nullable String device, double acceleratorShare);
+    oneway void onFinished();
     oneway void onCancelled();
     /** failure 는 EngineFailure 의 이름이다. */
     oneway void onFailed(String failure, String detail);

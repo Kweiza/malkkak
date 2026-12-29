@@ -187,7 +187,12 @@ class MalgyeolRobot {
     /** 한 바이트도 남기지 않는다. 다른 앱이 비운 자리까지 메우므로 앱을 열기 바로 앞에 부른다. */
     fun fillStorageFully() {
         fillStorage(leaveBytes = 4L * 1024 * 1024)
-        shell("dd if=/dev/zero of=$FILLER.rest bs=4096")
+        useUpStorage()
+    }
+
+    /** 앱이 뜨면서 내놓은 자리까지 메운다. 앱이 열려 있는 동안 다른 앱이 마지막 자리를 가져간 때와 같다. */
+    fun useUpStorage() {
+        shell("dd if=/dev/zero of=$FILLER.rest bs=4096 oflag=append conv=notrunc")
         assertThat(freeKilobytes()).isEqualTo(0)
     }
 

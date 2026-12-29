@@ -150,6 +150,19 @@ internal val MIGRATION_4_5 = object : Migration(4, 5) {
     )
 }
 
+/**
+ * 5 → 6: 구간마다 실제로 계산한 장치를 적는다. 앞서 만든 구간은 어디서 돌았는지 알 길이 없어 비워 둔다.
+ * 단계 전체의 장치(`used_device`)는 그대로 있다.
+ */
+internal val MIGRATION_5_6 = object : Migration(5, 6) {
+    override suspend fun migrate(connection: SQLiteConnection) = connection.execAll(STATEMENTS)
+
+    private val STATEMENTS = listOf(
+        "ALTER TABLE `transcript_pieces` ADD COLUMN `device` TEXT",
+        "ALTER TABLE `transcript_pieces` ADD COLUMN `accelerator_share` REAL",
+    )
+}
+
 /** [query] 가 준 (번호, 글) 가운데 꼴이 달라질 것만 [write] 로 고친다. */
 private fun SQLiteConnection.rewrite(query: String, write: SQLiteConnection.(id: Long, old: String, new: String) -> Unit) {
     val rows = prepare(query).use { row -> buildList { while (row.step()) add(row.getLong(0) to row.getText(1)) } }

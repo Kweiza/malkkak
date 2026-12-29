@@ -19,7 +19,7 @@ data class EngineMeasurement(
     val deviceName: String,
     /** 연산이 실제로 돈 장치. 새로 돌린 것이 없으면 null. */
     val device: ComputeDevice?,
-    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. */
+    /** 행렬곱 연산량 가운데 가속기의 몫, 0~1. 조각마다의 몫을 소리 길이로 무게를 두어 평균 냈다. */
     val acceleratorShare: Double,
     /** 엔진 프로세스를 띄우고 모델을 여는 데 걸린 시간. */
     val openMillis: Long,

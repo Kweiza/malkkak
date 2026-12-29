@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
 import dagger.hilt.android.AndroidEntryPoint
@@ -15,7 +16,6 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -50,10 +50,10 @@ internal class ChargingSchedule @Inject constructor(@param:ApplicationContext pr
  */
 @AndroidEntryPoint
 class ChargingJob : JobService() {
-    @Inject lateinit var leftBehind: LeftBehind
     @Inject lateinit var processor: RecordingProcessor
     @Inject lateinit var repository: ProcessingRepository
     @Inject lateinit var notifications: ProcessingNotification
+    @Inject lateinit var edits: EditRunner
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
     private var worker: Job? = null
@@ -65,7 +65,6 @@ class ChargingJob : JobService() {
         setNotification(params, ProcessingNotification.JOB_ID, notifications.build(null), JOB_END_NOTIFICATION_POLICY_REMOVE)
         worker = scope.launch {
             val progress = launch { notifications.follow(repository.observeStatuses(), ProcessingNotification.JOB_ID) }
-            leftBehind.settle()
             val handled = mutableSetOf<String>()
             while (true) {
                 val next = repository.nextHeld(PauseReason.CHARGER) ?: break
@@ -78,15 +77,17 @@ class ChargingJob : JobService() {
         return true
     }
 
-    private suspend fun handle(recordingId: String) = coroutineScope {
+    private suspend fun handle(recordingId: String) {
         current = recordingId
         try {
-            repository.resume(recordingId, System.currentTimeMillis())
+            edits.quietly { repository.resume(recordingId, System.currentTimeMillis()) } ?: return
             processor.drain(notifications::showSettled)
             current = null
         } finally {
             // 충전기를 뺐거나 시간이 다 됐다. 다음에 꽂을 때 저장한 자리부터 잇는다.
-            if (current != null) withContext(NonCancellable) { repository.hold(recordingId, PauseReason.CHARGER, System.currentTimeMillis()) }
+            if (current != null) withContext(NonCancellable) {
+                edits.quietly { repository.hold(recordingId, PauseReason.CHARGER, System.currentTimeMillis()) }
+            }
         }
     }
 

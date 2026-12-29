@@ -32,9 +32,9 @@ internal suspend fun MalgyeolDatabase.saveText(id: String, lines: List<Said>, ti
     val words = lines.flatMap { it.text.split(' ') }.mapIndexed { i, text -> RecognizedWord(text, i * 1_000L, i * 1_000L + 800) }
     processing.enqueue(id, options, now = 0)
     val run = checkNotNull(processing().run(id, RunStage.TRANSCRIBE))
-    processing.savePieces(run.id, listOf(pieceOf(words, changes)), 160_000, now = 1)
-    if (options.hasSpeakers) processing.finishTranscription(run.id, CPU, now = 2)
-    else processing.finishDiarization(run, CPU, attributionOf(lines), now = 2)
+    processing.savePieces(run.id, listOf(pieceOf(words, changes)), 160_000, CPU, now = 1)
+    if (options.hasSpeakers) processing.finishTranscription(run.id, now = 2)
+    else processing.finishDiarization(run, attributionOf(lines), now = 2)
 }
 
 /** [saveText] 에 이어 화자까지 나눈다. */
@@ -47,7 +47,7 @@ internal suspend fun MalgyeolDatabase.saveTranscript(
 ) {
     saveText(id, lines, title, changes = changes)
     val processing = ProcessingRepository(this)
-    processing.finishDiarization(checkNotNull(processing().run(id, RunStage.DIARIZE)), CPU, attributionOf(lines, speakerOf), now = 3)
+    processing.finishDiarization(checkNotNull(processing().run(id, RunStage.DIARIZE)), attributionOf(lines, speakerOf), now = 3)
 }
 
 /** [first] 번째 단어부터 [count] 개는 원래 [original] 로 들린 것을 [word] 로 바꿔 적은 것이다. */

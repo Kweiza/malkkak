@@ -43,9 +43,9 @@ internal class Handoff<T> {
     }
 
     /** 엔진이 끝까지 갔다. */
-    fun finish(event: EngineEvent.Finished) {
+    fun finish() {
         hasStopped = true
-        deliver(event)
+        deliver(EngineEvent.Finished)
         deliveries.close()
     }
 

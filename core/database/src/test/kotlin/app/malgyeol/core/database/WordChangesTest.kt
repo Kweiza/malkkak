@@ -134,9 +134,9 @@ class WordChangesTest {
         val timed = TranscriptPiece(0, 16_000, "Jira 봐요", listOf(RecognizedWord("Jira", 0, 400), RecognizedWord("봐요", 500, 900)),
             changes = listOf(WordChange("Jira", "지라", 0, 4, 0, 1, -1f)))
         val untimed = TranscriptPiece(16_000, 32_000, " 또 Figma를 봐요", emptyList(), changes = listOf(WordChange("Figma", "피그마를", 3, 9, null, 0, -1f)))
-        processing.savePieces(run.id, listOf(timed, untimed, timed.copy(beginSample = 32_000, endSample = 48_000)), 48_000, now = 1)
+        processing.savePieces(run.id, listOf(timed, untimed, timed.copy(beginSample = 32_000, endSample = 48_000)), 48_000, CPU, now = 1)
         val words = processing.words("a")
-        processing.finishDiarization(run, CPU, attributionOf(listOf(Said(null, words.joinToString(" ") { it.text }))), now = 2)
+        processing.finishDiarization(run, attributionOf(listOf(Said(null, words.joinToString(" ") { it.text }))), now = 2)
         assertThat(places().flatten().map { it.first }).containsExactly("Jira", "Jira", "Figma를")
         revert { it.word == "Figma" || it.id == 2 }
         assertThat(texts()).containsExactly("Jira 봐요 지라 봐요", "또 피그마를 봐요")

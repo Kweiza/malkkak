@@ -51,9 +51,7 @@ internal class DiarizeJob(private val call: DiarizeCall) : EngineJob {
                 return Outcome.Failed(EngineFailure.STATE_REJECTED, "이어 갈 자리가 저장된 상태와 다르다")
             }
             val isDone = ActivityOutbox(session, DiarNative.layout(model), callback).use { outbox -> feed(session, outbox) }
-            if (!isDone) return Outcome.Cancelled
-            // 화자 분리 엔진에는 CPU 말고 다른 길이 없다. 잰 값이 아니라 만들어진 모양에서 아는 것이다.
-            return Outcome.Finished(Placement(ComputeDevice.CPU, acceleratorShare = 0.0))
+            return if (isDone) Outcome.Finished else Outcome.Cancelled
         } finally {
             DiarNative.closeSession(session)
         }
@@ -100,6 +98,7 @@ private class ActivityOutbox(
                 it.frameMicros = frameMicros
                 it.speakerCount = speakers
                 it.probabilities = FloatArray(count * speakers).also(frames.asFloatBuffer()::get)
+                it.placement = PLACEMENT.toMessage()
                 it.nextSample = DiarNative.samplesAccepted(session)
                 it.state = saved.memory
                 it.stateBytes = saved.used
@@ -137,6 +136,9 @@ private class ActivityOutbox(
     private companion object {
         /** Binder 한 번에 보낼 수 있는 크기(1MB)보다 훨씬 작게, 엔진이 한 번에 내는 27.2초는 넘게. */
         const val MAX_FRAMES = 3_000
+
+        /** 화자 분리 엔진에는 CPU 말고 다른 길이 없다. 잰 값이 아니라 만들어진 모양에서 아는 것이다. */
+        val PLACEMENT = Placement(ComputeDevice.CPU, acceleratorShare = 0.0)
     }
 }
 

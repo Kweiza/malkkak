@@ -7,6 +7,7 @@ import app.malgyeol.core.engine.ipc.DiarizeCall
 import app.malgyeol.core.engine.ipc.IEngine
 import app.malgyeol.core.engine.ipc.IEngineCallback
 import app.malgyeol.core.engine.ipc.PieceMessage
+import app.malgyeol.core.engine.ipc.PlacementMessage
 import app.malgyeol.core.engine.ipc.StartedMessage
 import app.malgyeol.core.engine.ipc.TranscribeCall
 import app.malgyeol.core.inference.ComputeDevice
@@ -50,8 +51,8 @@ internal class RemoteTranscriptionEngine @Inject constructor(
         }
         words.use {
             engine.transcribe(call, object : EngineCallback<List<TranscriptPiece>>(handoff) {
-                override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long) =
-                    handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample)))
+                override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage) =
+                    handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample), placement.toPlacement()))
             })
         }
     }
@@ -100,18 +101,19 @@ private abstract class EngineCallback<T>(private val handoff: Handoff<T>) : IEng
         EngineEvent.Started(EngineReport(message.precision, message.runtime, message.settings, message.deviceName)),
     )
 
-    override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long): Boolean = error("전사가 아니다")
+    override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage): Boolean = error("전사가 아니다")
 
     override fun onActivity(message: ActivityMessage): Boolean = error("화자 분리가 아니다")
 
-    override fun onFinished(device: String?, acceleratorShare: Double) =
-        handoff.finish(EngineEvent.Finished(Placement(device?.let(ComputeDevice::valueOf), acceleratorShare)))
+    override fun onFinished() = handoff.finish()
 
     override fun onCancelled() = handoff.stop(null)
 
     override fun onFailed(failure: String, detail: String) =
         handoff.stop(EngineException(EngineFailure.valueOf(failure), detail))
 }
+
+private fun PlacementMessage.toPlacement() = Placement(device?.let(ComputeDevice::valueOf), acceleratorShare)
 
 private fun PieceMessage.toPiece() = TranscriptPiece(
     beginSample = beginSample,
@@ -128,4 +130,5 @@ private fun ActivityMessage.toChunk() = EngineEvent.Chunk(
     output = SpeakerActivity(firstFrame, frameMicros, speakerCount, probabilities),
     // 이 콜백이 돌아가면 엔진이 같은 메모리에 다음 상태를 쓴다. 그 전에 베낀다.
     resume = ResumePoint(nextSample, state.use { memory -> memory.readBytes(stateBytes) }),
+    placement = placement.toPlacement(),
 )

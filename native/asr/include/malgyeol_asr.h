@@ -161,6 +161,16 @@ typedef struct mg_asr_piece {
     int32_t                  recovered_count;
     int32_t                  reheard_count;   /* 다시 들은 구간의 수. 되찾은 말이 없어도 센다 */
     int64_t                  reheard_samples; /* 그 길이. NPU 에서는 길이보다 수가 시간을 정한다 */
+
+    /*
+     * 이 조각의 그래프 연산이 실제로 돈 장치. 앞 조각을 넘긴 뒤로 돈 것을 mg_asr_stats 와 같은 법으로 센다.
+     * 결과를 저장하는 쪽은 조각과 함께 적는다. 끝에 한 번만 적으면 그 앞에서 죽었을 때 알 길이 없다.
+     * 밖의 encoder(mg_asr_open_with_encoder)가 돌린 것은 들어 있지 않다. 묶음으로 앞서 돌아 조각의 것으로 셀 수 없다.
+     * 그 길을 쓰면 이 수만 보고 CPU 에서 돌았다고 적지 않는다. mg_asr_encoder_report 를 함께 본다.
+     */
+    int64_t nodes_cpu;
+    int64_t nodes_accelerator;
+    double  matmul_accelerator_ratio;
 } mg_asr_piece;
 
 /*

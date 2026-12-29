@@ -158,6 +158,18 @@ int main() {
         CHECK(stats.nodes_accelerator > 0 && stats.matmul_accelerator_ratio > 0.99);
     }
 
+    // 조각마다 알린 것을 모으면 전체와 같다.
+    int64_t on_cpu         = 0;
+    int64_t on_accelerator = 0;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(full); ++i) {
+        const mg_asr_piece * piece = mg_asr_result_piece(full, i);
+        CHECK(piece->nodes_cpu + piece->nodes_accelerator > 0);
+        CHECK(backend == MG_ASR_BACKEND_CPU ? piece->matmul_accelerator_ratio == 0 : piece->matmul_accelerator_ratio > 0.99);
+        on_cpu += piece->nodes_cpu;
+        on_accelerator += piece->nodes_accelerator;
+    }
+    CHECK(on_cpu == stats.nodes_cpu && on_accelerator == stats.nodes_accelerator);
+
     // 첫 조각의 끝에서 이어 하면 나머지가 처음부터 돌린 것과 같다.
     Seen resumed;
     params.user_data          = &resumed;

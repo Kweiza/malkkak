@@ -157,7 +157,9 @@ void on_piece(const mg_asr_piece * piece, void * user_data) {
     }
     JNIEnv * env = sink.env;
     if (deliver_spans(sink, *piece)) {
-        env->CallVoidMethod(sink.target, g_on_chunk_end, static_cast<jlong>(piece->end_sample));
+        env->CallVoidMethod(sink.target, g_on_chunk_end, static_cast<jlong>(piece->end_sample),
+                            static_cast<jlong>(piece->nodes_cpu), static_cast<jlong>(piece->nodes_accelerator),
+                            static_cast<jdouble>(piece->matmul_accelerator_ratio));
     }
     if (env->ExceptionCheck()) {
         const jthrowable thrown = env->ExceptionOccurred();
@@ -265,9 +267,9 @@ void free_word_list(JNIEnv *, jobject, jlong words) {
     delete from_handle<WordList>(words);
 }
 
-// words 는 0 이어도 된다. { nodes_cpu, nodes_accelerator, matmul_accelerator_ratio }
-jdoubleArray transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring language, jint style,
-                        jlong start_sample, jstring scratch_dir, jlong words, jlong token, jobject target) {
+// words 는 0 이어도 된다.
+void transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring language, jint style,
+                jlong start_sample, jstring scratch_dir, jlong words, jlong token, jobject target) {
     const Utf8 path(env, wav_path);
     const Utf8 spoken(env, language);
     const Utf8 scratch(env, scratch_dir);
@@ -285,26 +287,17 @@ jdoubleArray transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, j
 
     mg_asr_result * result = nullptr;
     const auto      status = mg_asr_transcribe_file(from_handle<mg_asr_engine>(engine), path.c_str(), &params, &result);
-    const mg_asr_stats stats = mg_asr_result_stats(result);
     mg_asr_result_free(result);
 
     if (sink.failure != nullptr) {
         env->Throw(sink.failure);
         env->DeleteGlobalRef(sink.failure);
-        return nullptr;
+        return;
     }
     // 전사하지 못한 구간은 구간마다 표시해 넘겼다. 전사 자체는 끝까지 간 것이다.
     if (status != MG_ASR_OK && status != MG_ASR_TRUNCATED) {
         throw_engine(env, status, mg_asr_status_message(status));
-        return nullptr;
     }
-    const jdouble values[] = { static_cast<jdouble>(stats.nodes_cpu), static_cast<jdouble>(stats.nodes_accelerator),
-                               stats.matmul_accelerator_ratio };
-    auto          out      = env->NewDoubleArray(3);
-    if (out != nullptr) {
-        env->SetDoubleArrayRegion(out, 0, 3, values);
-    }
-    return out;
 }
 
 }  // namespace
@@ -316,7 +309,7 @@ bool register_transcriber(JNIEnv * env) {
     }
     g_on_piece = env->GetMethodID(sink, "onPiece", "(JJLjava/lang/String;[Ljava/lang/String;[JZ)V");
     g_on_word_change = env->GetMethodID(sink, "onWordChange", "(Ljava/lang/String;Ljava/lang/String;IIIIF)V");
-    g_on_chunk_end = env->GetMethodID(sink, "onChunkEnd", "(J)V");
+    g_on_chunk_end = env->GetMethodID(sink, "onChunkEnd", "(JJJD)V");
     env->DeleteLocalRef(sink);
     jclass text = env->FindClass("java/lang/String");
     if (g_on_piece == nullptr || g_on_word_change == nullptr || g_on_chunk_end == nullptr || text == nullptr) {
@@ -338,7 +331,7 @@ bool register_transcriber(JNIEnv * env) {
                                 { "freeWordList", "(J)V", reinterpret_cast<void *>(free_word_list) },
                                 { "transcribe",
                                   "(JLjava/lang/String;Ljava/lang/String;IJLjava/lang/String;JJ"
-                                  "Lapp/malgyeol/core/engine/jni/PieceSink;)[D",
+                                  "Lapp/malgyeol/core/engine/jni/PieceSink;)V",
                                   reinterpret_cast<void *>(transcribe) },
                             });
 }

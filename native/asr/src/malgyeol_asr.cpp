@@ -17,6 +17,7 @@
 #include <new>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(__ANDROID__) && defined(__aarch64__)
@@ -208,9 +209,11 @@ double elapsed_ms(std::chrono::steady_clock::time_point since) {
 
 // 전사 한 번이 도는 동안의 상태. 런타임 콜백의 user_data 로 넘어간다.
 struct Run {
-    const mg_asr_params & params;
-    int64_t               total_samples;
-    mg_asr_result &       result;
+    const mg_asr_params &      params;
+    const transcribe_session * session;
+    int64_t                    total_samples;
+    mg_asr_result &            result;
+    transcribe_placement       placed = {};  // 앞 조각까지 돈 것
 
     // 런타임이 다음에 부를 때까지 들고 있어야 하는 것
     std::vector<mg::WordCandidate>      candidates = {};
@@ -233,6 +236,21 @@ int32_t offer_words(const char * const * words, int32_t n_words, const transcrib
     }
     *out = run.offered.data();
     return static_cast<int32_t>(run.offered.size());
+}
+
+// 행렬곱 연산량 가운데 가속기 몫.
+double accelerator_ratio(const transcribe_placement & placement) {
+    const double flops = placement.matmul_flops_cpu + placement.matmul_flops_accel;
+    return flops > 0 ? placement.matmul_flops_accel / flops : 0.0;
+}
+
+// 지난번에 물은 뒤로 돈 것. 런타임은 전사를 시작한 때부터 더해 센다.
+transcribe_placement placed_since(Run & run) {
+    transcribe_placement now = {};
+    transcribe_get_placement(run.session, &now);
+    const transcribe_placement before = std::exchange(run.placed, now);
+    return { now.nodes_cpu - before.nodes_cpu, now.nodes_accel - before.nodes_accel,
+             now.matmul_flops_cpu - before.matmul_flops_cpu, now.matmul_flops_accel - before.matmul_flops_accel };
 }
 
 void collect_piece(const transcribe_piece * in, void * user_data) {
@@ -276,8 +294,9 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
         piece.recovered.push_back({ r.text_begin, r.text_end, r.first_word, r.n_words, piece.words[first].start_ms,
                                     piece.words[last].end_ms });
     }
-    const bool redone  = !piece.parts.empty();
-    const bool changed = !piece.changes.empty();
+    const bool                 redone  = !piece.parts.empty();
+    const bool                 changed = !piece.changes.empty();
+    const transcribe_placement placed  = placed_since(run);
     piece.view = { in->index,
                    in->n_pieces,
                    begin + in->begin_sample,
@@ -295,7 +314,10 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                    piece.recovered.empty() ? nullptr : piece.recovered.data(),
                    in->n_recovered,
                    in->n_reheard,
-                   in->reheard_samples };
+                   in->reheard_samples,
+                   placed.nodes_cpu,
+                   placed.nodes_accel,
+                   accelerator_ratio(placed) };
     if (run.params.on_piece != nullptr) {
         run.params.on_piece(&piece.view, run.params.user_data);
     }
@@ -377,7 +399,6 @@ void finish_result(const transcribe_session * session, double total_ms, mg_asr_r
     transcribe_get_timings(session, &timings);
     transcribe_placement placement = {};
     transcribe_get_placement(session, &placement);
-    const double flops = placement.matmul_flops_cpu + placement.matmul_flops_accel;
 
     result.stats.mel_ms                   = timings.mel_ms;
     result.stats.encode_ms                = timings.encode_ms;
@@ -385,7 +406,7 @@ void finish_result(const transcribe_session * session, double total_ms, mg_asr_r
     result.stats.total_ms                 = total_ms;
     result.stats.nodes_cpu                = placement.nodes_cpu;
     result.stats.nodes_accelerator        = placement.nodes_accel;
-    result.stats.matmul_accelerator_ratio = flops > 0 ? placement.matmul_flops_accel / flops : 0.0;
+    result.stats.matmul_accelerator_ratio = accelerator_ratio(placement);
 }
 
 mg_asr_status run_locked(mg_asr_engine &       engine,
@@ -402,7 +423,7 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
         return MG_ASR_OK;
     }
     auto result = std::make_unique<mg_asr_result>();
-    Run run{ params, n_samples, *result };
+    Run  run{ params, engine.session, n_samples, *result };
 
     transcribe_run_params run_params;
     transcribe_run_params_init(&run_params);

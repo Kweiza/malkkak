@@ -154,9 +154,9 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 | `trash_clock` | 휴지통에서 흐른 시간과, 거기까지 센 때의 시계. 한 행 |
 | `markers` | 북마크와 메모 |
 | `recording_gaps` | 녹음이 빈 곳과 까닭 |
-| `processing_runs` | 처리 단계 하나. 녹음마다 전사와 화자 분리 두 행. 대기열이자 진행 상태이고, 이어서 할 표본 자리, 요청한 장치와 **끝난 뒤에 안 실제 장치**, 모델과 설정, 쉬는 까닭, 실패 종류를 담습니다. 모델이 없거나 도중에 그만두어 화자 없이 글만 남긴 것은 `SKIPPED` 입니다 |
+| `processing_runs` | 처리 단계 하나. 녹음마다 전사와 화자 분리 두 행. 대기열이자 진행 상태이고, 이어서 할 표본 자리, 요청한 장치와 **저장한 조각을 실제로 계산한 장치**, 모델과 설정, 쉬는 까닭, 실패 종류를 담습니다. 모델이 없거나 도중에 그만두어 화자 없이 글만 남긴 것은 `SKIPPED` 입니다 |
 | `engine_states` | 화자 분리 엔진만 아는 상태(약 2MB). 끝나면 지웁니다 |
-| `transcript_pieces` | 전사 엔진이 받아 적은 구간. 모델이 낸 글, 전사하지 못한 구간인지(`is_failed`). 이어 붙이면 소리를 빈틈없이 덮습니다 |
+| `transcript_pieces` | 전사 엔진이 받아 적은 구간. 모델이 낸 글, 전사하지 못한 구간인지(`is_failed`), 실제로 계산한 장치(`device`)와 가속기의 몫(`accelerator_share`). 이어 붙이면 소리를 빈틈없이 덮습니다 |
 | `word_changes` | 받아 적을 때 자주 쓰는 단어로 바꿔 적은 자리. 등록한 단어, 단어가 없었으면 나왔을 말, 구간의 글과 낱말에서의 자리. 고치지 않습니다 |
 | `run_words` | 도는 전사가 시작할 때의 단어장. 전사가 끝나면 지웁니다 |
 | `words` | **모델이 낸 그대로의 단어**와 시각. 고치지 않습니다. 시각을 못 맞춘 구간은 단어가 없고 글은 `transcript_pieces` 에 남습니다 |
@@ -170,7 +170,7 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 
 받아 적은 원본은 `words` 와 `transcript_pieces` 입니다. 발화를 만들 때 그 글을 `original_text` 에 한 번 적고 다시 쓰지 않습니다. 모든 녹음에서 찾을 때 낱말을 이어 붙이지 않기 위해서입니다. 고친 글은 다른 칸(`edited_text`)에만 있어 원본과 섞이지 않습니다.
 
-버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 4 에서 5 로는 `trashed_at` 과 `trash_clock` 을 더하기만 합니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
+버전 1 에서 2 로는 표를 다시 만들어 옮겨 담고, 2 에서 3 으로는 `original_text` 를 더해 낱말에서 채웁니다. 3 에서 4 로는 단어를 쓸지(`uses_words`), `run_words`, `word_changes` 를 더하고, 전에 넣은 사전의 글을 완성형 한글로 맞춥니다. 사전에 든 것은 모두 남습니다. 4 에서 5 로는 `trashed_at` 과 `trash_clock` 을, 5 에서 6 으로는 구간마다 계산한 장치와 가속기의 몫을 더하기만 합니다. 앞서 저장한 구간의 장치는 비어 있고 「모름」으로 봅니다. 자료를 지우는 이동(`fallbackToDestructiveMigration`)은 쓰지 않습니다. 이동 코드가 없는 버전을 만나면 지우지 않고 열기에 실패합니다.
 
 ### 찾기
 
@@ -194,7 +194,7 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 
 녹음 하나를 읽는 길은 `TranscriptRepository.observe(녹음, TranscriptVersion)` 하나입니다. 화면도 내보내기도 이것을 씁니다. 모든 녹음을 가로지르는 것은 위의 찾기와 화자 수 둘뿐이고, 화자의 이름과 합치기는 같은 `People` 로 정합니다. `ORIGINAL` 은 고친 글과 화자, 나눈 줄, 합친 화자를 모두 빼고, 사용자가 붙인 화자 이름만 남깁니다. 고치는 길은 `TranscriptEditor` 하나이고, 고치기마다 바뀐 칸의 앞뒤 값을 같은 트랜잭션에서 적습니다.
 
-녹음, 폴더, 전사, 단어장에서 화면이 시킨 고치기는 모두 `EditRunner` 로 적습니다. 화면이 먼저 닫혀도 끝까지 적고, 적지 못하면 자리를 내놓고 한 번 더 해 봅니다. 그래도 안 되면 튕기지 않고 `hasFailed` 로 알리고, 앱이 어느 화면에서든 한 번 알립니다(`EditFailureHost`). 한 번 더 할 수 있어야 하므로 고치기 하나는 트랜잭션 하나입니다.
+녹음, 폴더, 전사, 단어장에서 화면이 시킨 고치기와 전사를 시키고 멈추는 일은 모두 `EditRunner` 로 적습니다. 화면이 먼저 닫혀도 끝까지 적고, 적지 못하면 자리를 내놓고 한 번 더 해 봅니다. 그래도 안 되면 튕기지 않고 `hasFailed` 로 알리고, 앱이 어느 화면에서든 한 번 알립니다(`EditFailureHost`). 한 번 더 할 수 있어야 하므로 고치기 하나는 트랜잭션 하나입니다. 앱을 볼 때마다 멈춘 전사를 잇는 일처럼 다음에 저절로 다시 할 일은 `quietly` 로 적습니다. 적지 못해도 알리지 않고, 잡아 둔 자리도 쓰지 않습니다.
 
 글을 써서 저장하는 창(글 고치기, 이름, 단어, 여러 개 붙여 넣기, 메모)은 다 적은 뒤에만 닫습니다. 저장하는 함수가 적었는지를 돌려주고, 닫고 다시 누르게 하는 일은 `:core:ui` 의 `Saving` 하나가 합니다. 적지 못하면 알림이 뜨고 쓰던 글은 창에 그대로 있습니다. 녹음 중의 메모는 적을 때까지 녹음기도 쓰던 메모로 쥐고 있어, 창을 둔 채 녹음이 끝나면 한 번 더 적습니다(`RecordingViewModel.saveMemo`).
 
@@ -253,7 +253,8 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 ```
 
 - **상태는 DB 에만 있습니다.** 처리기는 줄 선 첫 단계를 꺼내 돌릴 뿐입니다. 취소는 행을 `CANCELLED` 로 바꾸는 것이고, 처리기가 그 행을 보다가 엔진을 멈춥니다. 앱이 죽으면 다음에 앱을 열 때 `RUNNING` 으로 남은 행을 다시 줄 세웁니다. 한 조각도 못 끝내고 세 번 죽으면 저절로 잇지 않고 사용자에게 맡깁니다.
-- 조각의 결과와 다음 자리는 **한 트랜잭션**에 들어갑니다. 어디서 죽어도 결과가 겹치거나 빠지지 않습니다.
+- 조각의 결과와 다음 자리, 그 조각을 계산한 장치는 **한 트랜잭션**에 들어갑니다. 어디서 죽어도 결과가 겹치거나 빠지지 않고, 마지막 조각을 저장한 직후에 엔진이 죽어도 어디서 계산했는지 압니다.
+- 저장공간이 꽉 차 어떻게 됐는지조차 적지 못하면 처리기는 물러납니다. 줄이 그대로라 이어 돌리면 끝없이 되풀이하기 때문입니다. 도중에 취소됐을 때도 마찬가지로 DB 에는 앱이 죽었을 때처럼 돌던 모습 그대로 남습니다. 그래서 다음에 시키거나 앱을 열 때 같은 길(`LeftBehind`)로 정리하고 저장한 자리부터 잇습니다.
 - 이어서 하려면 모델 파일의 SHA-256, 정밀도, 런타임, 설정이 앞부분과 같아야 합니다. 다르면 섞어 붙이지 않고 처음부터 다시 합니다.
 - 조각 사이에서 Thermal Status 가 3(SEVERE) 이상이거나 녹음 중이면 쉬었다 잇습니다. 엔진은 저장이 끝났다는 답을 받아야 다음 조각을 시작하므로, 쉬는 동안 연산하지 않습니다.
 - 시각을 못 맞춘 글은 화자를 붙일 근거가 없습니다. 지어내지 않고 「화자 모름」으로 남깁니다.
@@ -269,7 +270,7 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 
 - 두 프로세스는 AIDL 로 말합니다. 결과를 넘기는 콜백이 동기라서, 본체가 저장하고 답해야 엔진이 다음 조각으로 갑니다. 화자 분리 상태처럼 큰 것은 `SharedMemory` 로 넘깁니다.
 - 모델은 모으는 동안만 메모리에 있습니다. 앞 엔진이 내려간 것을 확인한 뒤에 다음 엔진을 엽니다.
-- `Placement` 는 전사가 끝난 뒤 `mg_asr_stats` 에서 읽은 실제 장치입니다. 요청한 장치를 대신 적지 않습니다. 화자 분리 엔진에는 CPU 말고 길이 없습니다.
+- `Placement` 는 조각마다 엔진이 `mg_asr_piece` 로 알려 주는 실제 장치입니다. 요청한 장치를 대신 적지 않습니다. 전사는 구간마다 저장하고(`transcript_pieces.device`), 단계 전체의 장치는 저장한 것을 합쳐 적습니다. 한 구간이라도 모르면 전체도 모릅니다. 장치가 섞였으면 `MIXED` 이고 가속기의 몫은 소리 길이로 무게를 둔 평균입니다(`Placement.joined`). 화자 분리 엔진에는 CPU 말고 길이 없습니다.
 
 `libmalgyeol_engine.so`(전사, 화자 분리, ggml 한 벌)는 추론 프로세스에서만, `libmalgyeol_attribution.so`(화자 배정)와 `libmalgyeol_words.so`(등록할 수 있는 단어인지)는 본체에서 엽니다. 모두 `JNI_OnLoad` 하나만 내보내고 16KB 로 정렬합니다.
 
@@ -388,7 +389,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 표와 관계, 지우기, 소리 없는 녹음을 남길 때와 지울 때 | `core/database` `DatabaseTest` |
 | 저장공간이 없을 때 내놓을 자리 | `core/common` `SpareSpaceTest` |
 | 적지 못한 고치기를 다시 하기와 알리기, 화면이 먼저 닫힐 때 | `core/database` `EditRunnerTest` |
-| 버전 1, 2, 3, 4 의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
+| 버전 1 부터 5 까지의 자료가 그대로 올라옴, 올라온 표와 새로 만든 표가 같음 | `core/database` `MigrationTest` |
 | 휴지통에 넣고 되살리기, 목록과 찾기와 개수와 전사에서 빠짐, 30일, 지우다 멈춘 자리마다 이어 지우기 | `core/database` `TrashTest` |
 | 휴대폰을 껐다 켜거나 망의 시각을 모를 때 30일 세기 | `core/database` `TrashTimeTest` |
 | 고치기, 화자 합치기와 나누기, 되돌리기, 원문이 그대로임 | `core/database` `TranscriptEditorTest` |
@@ -402,7 +403,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 화자 색의 대비(밝은 화면, 어두운 화면) | `core/ui` `SpeakerColorsTest` |
 | 이어서 하기 트랜잭션, 대기열, 원본과 교정본 분리, 화자 표시 | `core/database` `ProcessingRepositoryTest` |
 | 표본율 변환을 soxr 및 이론값과 견주기, 조각 크기 무관 | `core/audio` `ResamplerTest` |
-| 어느 조각에서 죽어도 결과가 같음, 취소, 발열, 모델이 바뀔 때, 화자 모델이 없을 때와 나중에 화자만 나누기 | `core/processing` `RecordingProcessorTest` |
+| 어느 조각에서 죽어도 결과가 같음, 취소, 발열, 모델이 바뀔 때, 저장공간이 꽉 찼을 때, 화자 모델이 없을 때와 나중에 화자만 나누기 | `core/processing` `RecordingProcessorTest` |
 | 네이티브 오류 코드와 종료 까닭을 실패 종류로 옮기기 | `core/engine` `FailureCodesTest` |
 | 죽은 녹음 찾기와 등록, 휴지통에서 되살린 즉시 끝맺기 | `feature/recording` `RecordingRecoveryTest` |
 | 적는 중인 메모를 기다린 뒤 끝맺기, 적지 못한 메모를 쥐고 있기 | `feature/recording` `NoteWriterTest`, `MemoSavingTest` |
@@ -421,11 +422,12 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장, 적지 못한 단어 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 지우고 바로 되돌리기, 화면을 돌려도 남는 되돌리기, 듣다가 지우고 되살리기, 끝맺지 못한 녹음 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때, 저장공간이 0바이트일 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 저장공간이 0바이트일 때 전사 시키기와, 비운 뒤에 이어서 하기 | `app/e2e` `FullStorageFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
 | 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 끊긴 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
 | 로그에 예외 메시지나 글을 넘기는 코드가 없음 | `app` `LogRulesTest` |
 | 서비스가 요청을 빠뜨리지 않고 헛돌지 않게 끝남 | `core/common` `StartRequestsTest` |
-| 자동 전사의 갈림길, 설정의 언어와 화자 나누기, 알림의 글 | `core/processing` `AutoTranscriptionTest`, `ProcessingRulesTest` |
+| 자동 전사의 갈림길, 설정의 언어와 화자 나누기, 줄을 세우지 못했을 때, 알림의 글 | `core/processing` `ProcessingTest`, `ProcessingRulesTest` |
 | 벤치마크의 결과와 지우기, 글자 오류율, 할 수 없을 때 | `core/processing` `BenchmarkTest` |
 | 앱 잠금의 규칙 | `feature/settings` `AppLockTest` |
 | 저장공간 세기, 휴지통 따로 세기, 원본만 지우기 | `feature/settings` `StorageSurveyTest` |

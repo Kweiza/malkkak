@@ -1,7 +1,9 @@
 package app.malgyeol.core.processing
 
+import android.database.SQLException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.malgyeol.core.audio.PcmFormat
 import app.malgyeol.core.audio.wav.WavWriter
@@ -91,6 +93,7 @@ class RecordingProcessorTest {
     private val gate = MutableStateFlow<PauseReason?>(null)
     private val saved by lazy { PreferenceDataStoreFactory.create { folder.root.resolve("s.preferences_pb") } }
     private val settings by lazy { ProcessingSettings(saved, usable = TRANSCRIPTION_DEVICES.toSet()) }
+    private val maker = SpeechAudioMaker { Long.MAX_VALUE }
     private val transcriber = FakeTranscriber()
     private val diarizer = FakeDiarizer()
 
@@ -115,7 +118,8 @@ class RecordingProcessorTest {
                 log += "못 엶 ${model.id}"
             }
         },
-        settings, transcriber, diarizer, FakeAttributor, SpeechAudioMaker { Long.MAX_VALUE }, files,
+        settings, transcriber, diarizer, FakeAttributor, maker, files,
+        LeftBehind(processing, files, maker, Dispatchers.IO),
         object : ProcessingGate {
             override val blockedBy: Flow<PauseReason?> = gate
         },
@@ -124,16 +128,16 @@ class RecordingProcessorTest {
                 log += "충전 기다림"
             }
         },
-        EngineTurn(), EngineMeter(FakeProbe), diagnostics, Dispatchers.IO,
+        EngineTurn(), EngineMeter(FakeProbe()), diagnostics, Dispatchers.IO,
     )
 
     /** 부를 때마다 시계가 10ms 간다. */
-    private object FakeProbe : DeviceProbe {
+    private inner class FakeProbe : DeviceProbe {
         private var now = 0L
         override fun clockMillis(): Long = synchronized(this) { now.also { now += 10 } }
         override fun thermalStatus() = 1
         override fun appMemoryBytes(): Long? = null
-        override fun engineMemoryBytes(): Long = 5_000
+        override fun engineMemoryBytes(): Long? = 5_000L.takeIf { transcriber.isOpen || diarizer.isOpen }
     }
 
     private val diagnostics by lazy {
@@ -496,6 +500,80 @@ class RecordingProcessorTest {
     }
 
     @Test
+    fun `마지막 조각을 저장한 직후 엔진이 죽어도 실제로 돈 장치를 안다`() = runBlocking<Unit> {
+        enqueue("a")
+        for (engine in listOf(transcriber, diarizer)) {
+            engine.onChunk = { second -> if (second == 4) engine.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험") }
+            processor().drain()
+            assertThat(status("a")).isInstanceOf(ProcessingStatus.Failed::class.java)
+            engine.onChunk = {}
+            processing.resume("a", now = 1)
+        }
+        processor().drain()
+        assertThat(log.filter { "열기" in it }).containsExactly("전사 열기 0", "전사 열기 80000", "분리 열기 0", "분리 열기 80000").inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+        for (id in listOf(1L, diarizeRun("a"))) {
+            assertThat(processing.observeRun(id).first()!!.usedDevice).isEqualTo(ComputeDevice.CPU)
+        }
+    }
+
+    @Test
+    fun `저장공간이 꽉 차 조각을 적지 못했으면 그렇다고 한다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.onChunk = { second -> if (second == 2) throw SQLException("Error code: 13, message: database or disk is full") }
+        processor().drain()
+        assertThat((status("a") as ProcessingStatus.Failed).failure).isEqualTo(EngineFailure.STORAGE_FULL)
+    }
+
+    @Test
+    fun `저장공간이 꽉 차 실패했다고 적지도 못하면 물러났다가, 다음에 저장한 자리부터 잇는다`() = runBlocking<Unit> {
+        enqueue("a")
+        val processor = processor()
+        transcriber.onChunk = { second ->
+            if (second == 2) {
+                runBlocking { fillDisk() }
+                throw SQLException("Error code: 13, message: database or disk is full")
+            }
+        }
+        withTimeout(20_000) { processor.drain { _, how -> error("끝나지 않았다: $how") } }
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
+        assertThat(files.speech("a").exists()).isFalse() // 물러나면서도 다시 만들 수 있는 것은 비웠다.
+
+        // 아직 자리가 없다. 다시 시켜도 되풀이하지 않는다.
+        withTimeout(20_000) { processor.drain() }
+        assertThat(log).hasSize(2)
+
+        transcriber.onChunk = {}
+        freeDisk()
+        processor.drain()
+        assertThat(log.filter { "열기" in it }).containsExactly("전사 열기 0", "전사 열기 32000", "분리 열기 0").inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+    }
+
+    @Test
+    fun `처리기가 도중에 멈춰도 앱이 살아 있는 채로 다음 처리기가 저장한 자리부터 잇는다`() = runBlocking<Unit> {
+        enqueue("a")
+        val processor = processor()
+        transcriber.hangAfter = 2
+        val job = launch(Dispatchers.Default) { processor.drain() }
+        transcriber.hung.await()
+        job.cancelAndJoin()
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Running::class.java)
+
+        transcriber.reset()
+        processor.drain()
+        assertThat(log.filter { "열기" in it }).containsExactly("전사 열기 0", "전사 열기 32000", "분리 열기 0").inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+    }
+
+    /** 처리 상태를 더 적을 수 없게 한다. */
+    private suspend fun fillDisk() = run("CREATE TRIGGER full BEFORE UPDATE ON processing_runs BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+
+    private suspend fun freeDisk() = run("DROP TRIGGER full")
+
+    private suspend fun run(sql: String) = database.useWriterConnection { connection -> connection.usePrepared(sql) { it.step() } }
+
+    @Test
     fun `끝까지 간 단계마다 잰 값을 남긴다`() = runBlocking<Unit> {
         enqueue("a")
         assertThat(diagnostics.observe(RunStage.TRANSCRIBE).first()).isNull()
@@ -693,6 +771,8 @@ class RecordingProcessorTest {
 
     // ---- 가짜 엔진. 1초를 한 조각으로 내고, 시킨 자리에서 멈추거나 실패한다 ----
 
+    private val CPU = Placement(ComputeDevice.CPU, 0.0)
+
     private abstract inner class FakeEngine(private val name: String) {
         var hangAfter = Int.MAX_VALUE
         var hung = CompletableDeferred<Unit>()
@@ -702,6 +782,10 @@ class RecordingProcessorTest {
         var made = 0
         var settings = "설정"
 
+        /** 엔진 프로세스가 떠 있다. */
+        @Volatile var isOpen = false
+            private set
+
         fun reset() {
             hangAfter = Int.MAX_VALUE
             hung = CompletableDeferred()
@@ -709,6 +793,7 @@ class RecordingProcessorTest {
 
         protected fun <T> events(from: Long, total: Long, settings: String = this.settings, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
             log += "$name 열기 $from"
+            isOpen = true
             try {
                 emit(EngineEvent.Started(EngineReport("q8_0", "가짜", settings, "CPU")))
                 for (second in (from / 16_000).toInt() until (total / 16_000).toInt()) {
@@ -723,9 +808,10 @@ class RecordingProcessorTest {
                 }
             } finally {
                 log += "$name 닫기"
+                isOpen = false
                 onClose()
             }
-            emit(EngineEvent.Finished(Placement(ComputeDevice.CPU, 0.0)))
+            emit(EngineEvent.Finished)
         }
     }
 
@@ -741,7 +827,7 @@ class RecordingProcessorTest {
             return events(request.startSample, request.audio.totalSamples, settings) { second ->
                 val end = (second + 1) * 16_000L
                 val word = RecognizedWord("w$second", second * 1_000L, second * 1_000L + 500)
-                EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end))
+                EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end), CPU)
             }
         }
     }
@@ -761,6 +847,7 @@ class RecordingProcessorTest {
                 EngineEvent.Chunk(
                     SpeakerActivity(second * 100L, 10_000, 8, FloatArray(800) { second + it / 800f }),
                     ResumePoint((second + 1) * 16_000L, byteArrayOf((second + 1).toByte())),
+                    CPU,
                 )
             }
         }

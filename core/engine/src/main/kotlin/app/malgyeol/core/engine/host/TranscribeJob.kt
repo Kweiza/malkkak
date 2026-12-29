@@ -49,12 +49,12 @@ internal class TranscribeJob(private val call: TranscribeCall, private val scrat
 
         val token = AsrNative.newToken()
         try {
-            val sink = ChunkCollector { pieces, nextSample -> if (!callback.onPieces(pieces, nextSample)) AsrNative.cancel(token) }
+            val sink = ChunkCollector { pieces, nextSample, placement ->
+                if (!callback.onPieces(pieces, nextSample, placement.toMessage())) AsrNative.cancel(token)
+            }
             val style = if (call.isCleanStyle) AsrNative.STYLE_CLEAN else AsrNative.STYLE_VERBATIM
-            val (cpu, accelerator, share) = AsrNative.transcribe(
-                engine, call.audioPath, call.language, style, call.startSample, scratch.path, words, token, sink,
-            )
-            return Outcome.Finished(Placement(deviceOf(cpu.toLong(), accelerator.toLong()), share))
+            AsrNative.transcribe(engine, call.audioPath, call.language, style, call.startSample, scratch.path, words, token, sink)
+            return Outcome.Finished
         } finally {
             AsrNative.freeToken(token)
         }
@@ -76,7 +76,7 @@ internal fun asrSettings(language: String, isCleanStyle: Boolean, wordsFingerpri
     "language=$language,style=${if (isCleanStyle) "clean" else "verbatim"}" + wordsFingerprint?.let { ",words=$it" }.orEmpty()
 
 /** 구간을 모아 두었다가 묶음이 끝나면 한 번에 넘긴다. */
-private class ChunkCollector(private val deliver: (Array<PieceMessage>, nextSample: Long) -> Unit) : PieceSink {
+private class ChunkCollector(private val deliver: (Array<PieceMessage>, nextSample: Long, Placement) -> Unit) : PieceSink {
     private val pieces = mutableListOf<PieceMessage>()
 
     override fun onPiece(
@@ -110,8 +110,8 @@ private class ChunkCollector(private val deliver: (Array<PieceMessage>, nextSamp
         }
     }
 
-    override fun onChunkEnd(nextSample: Long) {
-        deliver(pieces.toTypedArray(), nextSample)
+    override fun onChunkEnd(nextSample: Long, cpuNodes: Long, acceleratorNodes: Long, acceleratorShare: Double) {
+        deliver(pieces.toTypedArray(), nextSample, Placement(deviceOf(cpuNodes, acceleratorNodes), acceleratorShare))
         pieces.clear()
     }
 }

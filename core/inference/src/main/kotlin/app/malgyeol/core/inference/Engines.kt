@@ -15,12 +15,32 @@ data class EngineReport(
 )
 
 /**
- * 연산이 실제로 돈 자리. 엔진이 다 끝나야 안다. 요청한 장치가 아니다.
+ * 연산이 실제로 돈 자리. 엔진이 조각마다 알린다. 요청한 장치가 아니다.
  *
- * @property device 일부가 CPU 로 넘어갔으면 [ComputeDevice.MIXED]. 이번에 새로 돌린 것이 없으면 null.
+ * @property device 일부가 CPU 로 넘어갔으면 [ComputeDevice.MIXED]. 돌린 연산이 없으면 null.
  * @property acceleratorShare 행렬곱 연산량 가운데 가속기의 몫, 0~1.
  */
-data class Placement(val device: ComputeDevice?, val acceleratorShare: Double)
+data class Placement(val device: ComputeDevice?, val acceleratorShare: Double) {
+    /** 장치를 모르면 몫도 모른다. */
+    val knownShare: Double? get() = acceleratorShare.takeIf { device != null }
+}
+
+/**
+ * 앞에서 [samples] 만큼을 계산한 자리에, 이어서 [nextSamples] 를 계산한 [next] 를 합친다.
+ *
+ * 장치가 서로 다르면 [ComputeDevice.MIXED] 이고, 가속기의 몫은 소리의 길이로 무게를 둔 평균이다. 앞을 어디서 계산했는지
+ * 모르면 전체도 모른다. [next] 에 장치가 없으면 계산할 것이 없던 조각이라 앞의 것을 그대로 둔다.
+ */
+fun Placement?.joined(samples: Long, next: Placement, nextSamples: Long): Placement {
+    if (samples == 0L) return next
+    if (this?.device == null) return Placement(null, 0.0)
+    if (next.device == null) return this
+    val weight = if (nextSamples > 0) nextSamples.toDouble() / (samples + nextSamples) else 0.0
+    return Placement(
+        if (device == next.device) device else ComputeDevice.MIXED,
+        acceleratorShare + (next.acceleratorShare - acceleratorShare) * weight,
+    )
+}
 
 /**
  * 이어서 할 자리. 표본 수로 적는다. ms 로 바꿨다가 되돌리면 자리가 어긋난다.
@@ -33,11 +53,15 @@ class ResumePoint(val nextSample: Long, val engineState: ByteArray? = null)
 sealed interface EngineEvent<out T> {
     data class Started(val report: EngineReport) : EngineEvent<Nothing>
 
-    /** 받는 쪽은 [output] 과 [resume] 을 한 트랜잭션에 저장한다. 돌아올 때까지 다음 조각을 시작하지 않는다. */
-    class Chunk<out T>(val output: T, val resume: ResumePoint) : EngineEvent<T>
+    /**
+     * 받는 쪽은 셋을 한 트랜잭션에 저장한다. 돌아올 때까지 다음 조각을 시작하지 않는다.
+     *
+     * @property placement 이 조각을 계산한 자리. 엔진은 어느 조각 뒤에서든 죽을 수 있어 끝에 따로 알리지 않는다.
+     */
+    class Chunk<out T>(val output: T, val resume: ResumePoint, val placement: Placement) : EngineEvent<T>
 
     /** 모델을 메모리에서 내린 뒤에 나온다. */
-    data class Finished(val placement: Placement) : EngineEvent<Nothing>
+    data object Finished : EngineEvent<Nothing>
 }
 
 enum class TranscriptStyle {

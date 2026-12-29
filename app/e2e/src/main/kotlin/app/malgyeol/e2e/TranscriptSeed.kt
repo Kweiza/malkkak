@@ -77,7 +77,7 @@ fun transcriptStatements(
 }
 
 private fun pieceOf(ordinal: Int, startMillis: Int, endMillis: Int, text: String, isFailed: Boolean) =
-    "INSERT INTO transcript_pieces VALUES (1, $ordinal, ${startMillis * SAMPLES_PER_MILLI}, ${endMillis * SAMPLES_PER_MILLI}, " +
+    "INSERT INTO transcript_pieces (run_id, ordinal, begin_sample, end_sample, text, is_failed) VALUES (1, $ordinal, ${startMillis * SAMPLES_PER_MILLI}, ${endMillis * SAMPLES_PER_MILLI}, " +
         "${text.quoted()}, ${if (isFailed) 1 else 0})"
 
 fun String?.quoted(): String = if (this == null) "NULL" else "'${replace("'", "''")}'"
@@ -132,7 +132,7 @@ fun markerStatements(recording: String, vararg markers: Pair<Int, String?>): Lis
 }
 
 /** 지금 앱의 DB 버전. */
-const val LATEST = 5
+const val LATEST = 6
 
 private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
 /** [seedRecording] 이 심는 녹음의 id. */

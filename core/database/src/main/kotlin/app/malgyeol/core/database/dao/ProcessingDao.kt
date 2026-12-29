@@ -17,6 +17,8 @@ import app.malgyeol.core.database.entity.WordEntity
 import app.malgyeol.core.database.entity.WordSpeakerEntity
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.Placement
+import app.malgyeol.core.inference.joined
 import kotlinx.coroutines.flow.Flow
 
 /** 받아 적은 구간 하나와 그 단어, 바꿔 적은 자리. 순번은 구간 안에서의 것이다. */
@@ -200,12 +202,12 @@ internal interface ProcessingDao {
 
     /** 전사 전체에서의 순번은 여기서 정한다. */
     @Transaction
-    suspend fun commitPieces(runId: Long, pieces: List<PieceRows>, nextSample: Long, now: Long) {
+    suspend fun commitPieces(runId: Long, pieces: List<PieceRows>, nextSample: Long, placement: Placement, now: Long) {
         for ((piece, words, changes) in pieces) {
             val ordinal = pieceCount(runId)
             val firstWord = wordCount(runId)
             val firstChange = changeCount(runId)
-            insertPiece(piece.copy(ordinal = ordinal))
+            insertPiece(piece.copy(ordinal = ordinal, device = placement.device, acceleratorShare = placement.knownShare))
             insertWords(words.mapIndexed { i, word -> word.copy(ordinal = firstWord + i, piece = ordinal) })
             insertChanges(
                 changes.mapIndexed { i, change ->
@@ -216,14 +218,28 @@ internal interface ProcessingDao {
                 },
             )
         }
-        advance(runId, nextSample, now)
+        advance(runId, nextSample, placement, now)
     }
 
     @Transaction
-    suspend fun commitActivity(activity: SpeakerActivityEntity, state: EngineStateEntity, nextSample: Long, now: Long) {
+    suspend fun commitActivity(
+        activity: SpeakerActivityEntity,
+        state: EngineStateEntity,
+        nextSample: Long,
+        placement: Placement,
+        now: Long,
+    ) {
         insertActivity(activity)
         saveEngineState(state)
-        advance(activity.runId, nextSample, now)
+        advance(activity.runId, nextSample, placement, now)
+    }
+
+    /** [nextSample] 앞까지 저장했다. 방금 저장한 조각을 계산한 자리를 앞 조각들의 것에 합친다. */
+    private suspend fun advance(runId: Long, nextSample: Long, placement: Placement, now: Long) {
+        val run = run(runId) ?: return
+        val before = run.usedDevice?.let { Placement(it, run.acceleratorShare ?: 0.0) }
+        val whole = before.joined(run.processedSamples, placement, nextSample - run.processedSamples)
+        setProgress(runId, nextSample, whole.device, whole.knownShare, now)
     }
 
     /** 이 단계의 결과를 모두 지우고 처음으로 돌린다. */
@@ -237,10 +253,10 @@ internal interface ProcessingDao {
     }
 
     @Transaction
-    suspend fun finish(runId: Long, device: ComputeDevice?, acceleratorShare: Double, now: Long) {
+    suspend fun finish(runId: Long, now: Long) {
         deleteEngineState(runId)
         deleteRunWords(runId)
-        markDone(runId, device, acceleratorShare, now)
+        markDone(runId, now)
     }
 
     /**
@@ -337,20 +353,30 @@ internal interface ProcessingDao {
     @Insert
     suspend fun insertUtterances(utterances: List<UtteranceEntity>)
 
-    @Query("UPDATE processing_runs SET processed_samples = :nextSample, idle_starts = 0, updated_at = :now WHERE id = :runId")
-    suspend fun advance(runId: Long, nextSample: Long, now: Long)
+    @Query(
+        """
+        UPDATE processing_runs SET processed_samples = :nextSample, used_device = :device, accelerator_share = :acceleratorShare,
+            idle_starts = 0, updated_at = :now
+        WHERE id = :runId
+        """,
+    )
+    suspend fun setProgress(runId: Long, nextSample: Long, device: ComputeDevice?, acceleratorShare: Double?, now: Long)
 
-    @Query("UPDATE processing_runs SET processed_samples = 0, updated_at = :now WHERE id = :runId")
+    @Query(
+        """
+        UPDATE processing_runs SET processed_samples = 0, used_device = NULL, accelerator_share = NULL, updated_at = :now
+        WHERE id = :runId
+        """,
+    )
     suspend fun clearProgress(runId: Long, now: Long)
 
     @Query(
         """
-        UPDATE processing_runs SET state = 'DONE', pause_reason = NULL, used_device = :device,
-            accelerator_share = :acceleratorShare, processed_samples = total_samples, updated_at = :now
+        UPDATE processing_runs SET state = 'DONE', pause_reason = NULL, processed_samples = total_samples, updated_at = :now
         WHERE id = :runId
         """,
     )
-    suspend fun markDone(runId: Long, device: ComputeDevice?, acceleratorShare: Double, now: Long)
+    suspend fun markDone(runId: Long, now: Long)
 
     @Query("DELETE FROM edits WHERE run_id = :runId")
     suspend fun deleteEdits(runId: Long)

@@ -1,6 +1,7 @@
 package app.malgyeol.core.engine.host
 
 import app.malgyeol.core.engine.ipc.IEngineCallback
+import app.malgyeol.core.engine.ipc.PlacementMessage
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.Placement
 
@@ -12,7 +13,12 @@ internal fun interface EngineJob {
 
 /** 모델을 내린 뒤에야 정해진다. */
 internal sealed interface Outcome {
-    data class Finished(val placement: Placement) : Outcome
+    data object Finished : Outcome
     data object Cancelled : Outcome
     data class Failed(val failure: EngineFailure, val detail: String) : Outcome
+}
+
+internal fun Placement.toMessage() = PlacementMessage().also {
+    it.device = device?.name
+    it.acceleratorShare = acceleratorShare
 }

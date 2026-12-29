@@ -75,6 +75,34 @@ class EditRunnerTest {
     }
 
     @Test
+    fun `저절로 하는 일은 적지 못해도 알리지 않고, 잡아 둔 자리도 쓰지 않는다`() = runTest {
+        spare.take()
+        free = 0
+        var tries = 0
+        assertThat(edits.quietly<Unit> { tries++; throw SQLException("꽉 찼다") }).isNull()
+        assertThat(tries).isEqualTo(1)
+        assertThat(edits.hasFailed.value).isFalse()
+        assertThat(File(folder.root, "spare").length()).isEqualTo(SpareSpace.BYTES)
+        assertThat(edits.quietly { "적음" }).isEqualTo("적음")
+    }
+
+    @Test
+    fun `저장공간이 없어 적지 못한 것을 다른 까닭과 가른다`() = runTest {
+        run("CREATE TABLE filler (body BLOB UNIQUE)")
+        run("INSERT INTO filler VALUES (x'00')")
+        assertThat(failure("INSERT INTO filler VALUES (x'00')").isDiskFull).isFalse()
+        run("PRAGMA max_page_count = 1") // 지금보다 줄지는 않는다. 더 커지지 못할 뿐이다.
+        assertThat(failure("INSERT INTO filler VALUES (zeroblob(100000))").isDiskFull).isTrue()
+    }
+
+    private suspend fun failure(sql: String): SQLException = try {
+        run(sql)
+        error("적었다")
+    } catch (e: SQLException) {
+        e
+    }
+
+    @Test
     fun `시킨 화면이 먼저 닫혀도 끝까지 적는다`() = runTest {
         val disk = CompletableDeferred<Unit>()
         val written = CompletableDeferred<String>()

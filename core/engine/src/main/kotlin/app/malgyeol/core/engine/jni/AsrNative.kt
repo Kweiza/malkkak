@@ -8,8 +8,13 @@ internal interface PieceSink {
     /** 바로 앞 구간에서 등록한 단어로 바꿔 적은 자리. 시각을 맞추지 못했으면 [firstWord] 가 음수다. */
     fun onWordChange(word: String, original: String, start: Int, end: Int, firstWord: Int, wordCount: Int, scoreGap: Float)
 
-    /** 앞의 구간들까지가 한 묶음이다. 이어서 할 수 있는 자리는 여기뿐이다. */
-    fun onChunkEnd(nextSample: Long)
+    /**
+     * 앞의 구간들까지가 한 묶음이다. 이어서 할 수 있는 자리는 여기뿐이다.
+     *
+     * @param cpuNodes 이 묶음에서 CPU 가 돌린 그래프 연산의 수. [acceleratorNodes] 는 가속기가 돌린 수다.
+     * @param acceleratorShare 행렬곱 연산량 가운데 가속기의 몫, 0~1.
+     */
+    fun onChunkEnd(nextSample: Long, cpuNodes: Long, acceleratorNodes: Long, acceleratorShare: Double)
 }
 
 /** `native/asr/include/malgyeol_asr.h`. 실패하면 [NativeEngineException] 을 던진다. */
@@ -41,7 +46,6 @@ internal object AsrNative {
     external fun fingerprint(words: Long): String
     external fun freeWordList(words: Long)
 
-    /** CPU 에서 돈 노드 수, 가속기에서 돈 노드 수, 행렬곱 가운데 가속기의 몫 */
     external fun transcribe(
         engine: Long,
         wavPath: String,
@@ -52,5 +56,5 @@ internal object AsrNative {
         words: Long,
         token: Long,
         sink: PieceSink,
-    ): DoubleArray
+    )
 }

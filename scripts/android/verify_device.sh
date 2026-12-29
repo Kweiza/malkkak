@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     --build) build="$2"; shift 2 ;;
     --edition) edition="$2"; shift 2 ;;
     --record) suite="RecordingFlowTest"; build="debug"; shift ;;
-    --transcript) suite="TranscriptFlowTest FindFlowTest WordListFlowTest TrashFlowTest"; build="debug"; shift ;;
+    --transcript) suite="TranscriptFlowTest FindFlowTest WordListFlowTest TrashFlowTest FullStorageFlowTest"; build="debug"; shift ;;
     --models) suite="ModelInstallTest ModelOfferTest"; build="debug"; edition="online"; shift ;;
     *) sed -n '2,13p' "$0"; exit 2 ;;
   esac

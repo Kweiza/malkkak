@@ -7,6 +7,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.StartRequests
+import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.ui.ForegroundWork
@@ -23,10 +24,10 @@ import kotlinx.coroutines.launch
  */
 @AndroidEntryPoint
 class ProcessingService : LifecycleService() {
-    @Inject lateinit var leftBehind: LeftBehind
     @Inject lateinit var processor: RecordingProcessor
     @Inject lateinit var repository: ProcessingRepository
     @Inject lateinit var notifications: ProcessingNotification
+    @Inject lateinit var edits: EditRunner
     @Inject @ApplicationScope lateinit var applicationScope: CoroutineScope
 
     private var worker: Job? = null
@@ -46,8 +47,6 @@ class ProcessingService : LifecycleService() {
     private fun work() {
         wakeLock.acquire(ForegroundWork.TIME_LIMIT_MILLIS)
         worker = lifecycleScope.launch {
-            // 돌기 시작한 뒤에 정리하면 지금 돌리는 것까지 줄 선 것으로 바뀐다. 누가 깨웠든 먼저 한다.
-            leftBehind.settle()
             starts.handleAll(::stopSelfResult) { processor.drain(notifications::showSettled) }
         }
         lifecycleScope.launch { notifications.follow(repository.observeStatuses(), ProcessingNotification.ID) }
@@ -55,7 +54,7 @@ class ProcessingService : LifecycleService() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         // 몇 초 안에 멈추지 않으면 시스템이 앱을 죽인다. 저장은 조각마다 끝나 있으니 바로 멈춘다.
-        applicationScope.launch { repository.pauseAll(PauseReason.TIME_LIMIT, System.currentTimeMillis()) }
+        applicationScope.launch { edits.quietly { repository.pauseAll(PauseReason.TIME_LIMIT, System.currentTimeMillis()) } }
         notifications.showTimeLimit()
         stopSelf()
     }
