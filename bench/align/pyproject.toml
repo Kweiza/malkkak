@@ -1,0 +1,16 @@
+[project]
+name = "malgyeol-align-bench"
+version = "0.1.0"
+description = "단어별 화자 배정의 통합 평가"
+requires-python = ">=3.11"
+dependencies = ["meeteval==0.4.3", "numpy", "rapidfuzz", "scipy", "soundfile"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
