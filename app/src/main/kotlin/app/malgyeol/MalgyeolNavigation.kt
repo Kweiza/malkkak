@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -72,7 +73,10 @@ fun MalgyeolNavigation(
 ) {
     LaunchedEffect(download) { download.onLaunch(work::isAny) }
     val close: () -> Unit = { navigation.popBackStack(Home, inclusive = false) }
+    // 물러나는 화면의 단추는 사라질 때까지 눌린다. 두 번째 누름이 밑에 있던 화면까지 치우면 홈마저 없어진다.
+    fun back(from: NavBackStackEntry): () -> Unit = { if (navigation.currentBackStackEntry == from) navigation.popBackStack() }
     val openModels: () -> Unit = { navigation.navigate(Models) { launchSingleTop = true } }
+    val openWords: () -> Unit = { navigation.navigate(Words) { launchSingleTop = true } }
     val openTrash: () -> Unit = { navigation.navigate(Trash) { launchSingleTop = true } }
     val openExport: (String) -> Unit = { navigation.navigate(Export(it)) { launchSingleTop = true } }
     NavHost(
@@ -94,6 +98,7 @@ fun MalgyeolNavigation(
                 onOpenFound = { id, lineId, query -> navigation.navigate(Transcript(id, lineId, query)) { launchSingleTop = true } },
                 onExport = openExport,
                 onTrash = openTrash,
+                onWords = openWords,
                 onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
                 notice = { ModelProgressPanel(download, it) },
             )
@@ -107,9 +112,8 @@ fun MalgyeolNavigation(
                 onInstallModels = { if (!download.askMissing()) openModels() }, onManageModels = openModels,
             )
         }
-        composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
-        val back: () -> Unit = { navigation.popBackStack() }
-        composable<Trash> { TrashRoute(onClose = back) }
+        composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = back(it)) }
+        composable<Trash> { TrashRoute(onClose = back(it)) }
         composable<Settings> {
             SettingsRoute(onClose = close, onOpen = { place ->
                 val route: Any = when (place) {
@@ -122,12 +126,12 @@ fun MalgyeolNavigation(
                 navigation.navigate(route) { launchSingleTop = true }
             })
         }
-        composable<Models> { ModelsRoute(onClose = back, onDownload = download::ask) }
-        composable<Words> { DictionaryRoute(onClose = back) }
-        composable<Storage> { StorageRoute(onClose = back, onOpenModels = openModels, onOpenTrash = openTrash) }
-        composable<Licenses> { LicensesRoute(onClose = back) }
-        composable<Diagnostics> { DiagnosticsRoute(onClose = back, onBenchmark = { navigation.navigate(Speed) { launchSingleTop = true } }) }
-        composable<Speed> { BenchmarkRoute(onClose = back) }
+        composable<Models> { ModelsRoute(onClose = back(it), onDownload = download::ask) }
+        composable<Words> { DictionaryRoute(onClose = back(it)) }
+        composable<Storage> { StorageRoute(onClose = back(it), onOpenModels = openModels, onOpenTrash = openTrash) }
+        composable<Licenses> { LicensesRoute(onClose = back(it)) }
+        composable<Diagnostics> { DiagnosticsRoute(onClose = back(it), onBenchmark = { navigation.navigate(Speed) { launchSingleTop = true } }) }
+        composable<Speed> { BenchmarkRoute(onClose = back(it)) }
     }
 
     val place by navigation.currentBackStackEntryAsState()

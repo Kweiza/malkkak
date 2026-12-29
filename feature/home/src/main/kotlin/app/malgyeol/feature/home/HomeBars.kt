@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -49,7 +48,15 @@ import app.malgyeol.core.ui.R as UiR
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun HomeBar(count: Int?, hasCount: Boolean, hasTrash: Boolean, onTrash: () -> Unit, onSettings: () -> Unit, scroll: TopAppBarScrollBehavior) {
+internal fun HomeBar(
+    count: Int?,
+    hasCount: Boolean,
+    hasTrash: Boolean,
+    onTrash: () -> Unit,
+    onWords: () -> Unit,
+    onSettings: () -> Unit,
+    scroll: TopAppBarScrollBehavior,
+) {
     val type = MaterialTheme.typography
     // Material 의 높이(64, 152)는 고정이라 글자를 키우면 제목이 상태 표시줄과 칩에 닿는다. 글의 몫만 글자 크기를 따라가게 한다.
     val (folded, unfolded) = with(LocalDensity.current) {
@@ -66,9 +73,8 @@ internal fun HomeBar(count: Int?, hasCount: Boolean, hasTrash: Boolean, onTrash:
         } else null,
         actions = {
             if (hasTrash) IconButton(onTrash) { Icon(painterResource(UiR.drawable.ic_delete), stringResource(R.string.trash_title)) }
-            IconButton(onSettings) {
-                Icon(painterResource(UiR.drawable.ic_settings), stringResource(R.string.home_settings))
-            }
+            IconButton(onWords) { Icon(painterResource(UiR.drawable.ic_words), stringResource(R.string.home_words)) }
+            IconButton(onSettings) { Icon(painterResource(UiR.drawable.ic_settings), stringResource(R.string.home_settings)) }
         },
         scrollBehavior = scroll,
         colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surface),

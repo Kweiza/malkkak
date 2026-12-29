@@ -59,6 +59,7 @@ undo undo
 upload upload
 usb usb
 warning warning
+words dictionary
 LIST
 wait
 echo "아이콘 $(find "$OUT" -name 'ic_*.xml' | wc -l | tr -d ' ')개: $OUT"

@@ -41,6 +41,19 @@ class FindFlowTest {
     private fun speakers(count: Int) = By.textContains("화자\u00A0${count}명")
 
     @Test
+    fun 앱을_켜거나_다른_화면에_다녀와도_목록은_맨_위부터_보인다() {
+        // 목록이 화면보다 짧으면 밀려난 칸도 저절로 다시 내려온다.
+        val more = List(LONG_LIST) { app.seedAudio("more$it", "다른 녹음 $it", seconds = 1) }
+        open(then = more + "UPDATE recordings SET created_at = created_at - 1 WHERE id LIKE 'more%'")
+        app.seeText("즐겨찾기")
+        app.tapDescription("자주 쓰는 단어")
+        app.seeText("단어 넣기")
+        app.device.pressBack()
+        app.seeText("즐겨찾기")
+        app.seeText(TITLE)
+    }
+
+    @Test
     fun 홈에서_내용을_찾아_누르면_그_자리로_가고_거기서부터_들린다() {
         // 원문을 따로 적지 않던 버전에서 올라온 녹음이다.
         open(version = 2)
@@ -180,6 +193,7 @@ class FindFlowTest {
     private companion object {
         const val TITLE = "심은회의"
         const val SECONDS = 90
+        const val LONG_LIST = 15
         const val LISTEN_TIMEOUT_MILLIS = 30_000L
         const val FIND = "제목과 내용에서 찾기"
 

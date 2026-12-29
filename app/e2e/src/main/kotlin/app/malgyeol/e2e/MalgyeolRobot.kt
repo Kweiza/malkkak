@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.platform.app.InstrumentationRegistry
@@ -331,18 +333,34 @@ class MalgyeolRobot {
 
     fun textOf(selector: BySelector): String = on(selector) { it.text }
 
+    fun tap(selector: BySelector) = onSettled(selector) { it.click() }
+
+    /** 손이 떨리듯 잇달아 두 번 누른다. 첫 번째에 화면이 바뀌기 시작해도 두 번째는 같은 자리로 간다. */
+    fun tapTwice(selector: BySelector) = onSettled(selector) {
+        val at = it.visibleCenter
+        repeat(2) {
+            val start = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, at.x.toFloat(), at.y.toFloat(), 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                check(instrumentation.uiAutomation.injectInputEvent(event, true)) { "누르지 못했다: $selector" }
+                event.recycle()
+            }
+        }
+    }
+
     /** 자리가 멈춘 뒤에 누른다. 키보드가 올라오거나 알림이 새로 그려지거나 화면이 도는 동안 누르면 엉뚱한 자리를 누르게 된다. */
-    fun tap(selector: BySelector) = on(selector) {
+    private fun onSettled(selector: BySelector, press: (UiObject2) -> Unit) = on(selector) {
         var last = it.visibleBounds
         repeat(SETTLE_CHECKS) { _ ->
             Thread.sleep(SETTLE_MILLIS)
             instrumentation.uiAutomation.clearCache()
             val now = it.visibleBounds
-            if (now == last && isOnScreen(now) && !isUnderKeyboard(now)) return@on it.click()
+            if (now == last && isOnScreen(now) && !isUnderKeyboard(now)) return@on press(it)
             last = now
         }
         check(!isUnderKeyboard(last)) { "키보드에 가려 누를 수 없다: $selector" }
-        it.click()
+        press(it)
     }
 
     private fun isOnScreen(target: Rect): Boolean = Rect(0, 0, device.displayWidth, device.displayHeight).contains(target.centerX(), target.centerY())

@@ -7,7 +7,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 설정에서 자주 쓰는 단어를 넣고, 고치고, 찾고, 지운다. 받지 않는 말은 앱에 든 엔진이 가린다. */
+/** 홈과 설정에서 자주 쓰는 단어를 열어 넣고, 고치고, 찾고, 지운다. 받지 않는 말은 앱에 든 엔진이 가린다. */
 @RunWith(AndroidJUnit4::class)
 class WordListFlowTest {
     private val app = MalgyeolRobot()
@@ -15,11 +15,12 @@ class WordListFlowTest {
     @Before
     fun setUp() {
         app.prepare()
-        open()
+        app.launch()
     }
 
-    private fun open() {
-        app.launch()
+    private fun open() = app.tapDescription("자주 쓰는 단어")
+
+    private fun openFromSettings() {
         app.tapDescription("설정")
         app.scrollToText("자주 쓰는 단어")
         app.tapText("자주 쓰는 단어")
@@ -29,7 +30,38 @@ class WordListFlowTest {
     fun tearDown() = app.forceStop()
 
     @Test
+    fun 홈에서_바로_열어_단어를_넣고_홈으로_돌아온다() {
+        app.see(By.desc("설정"))
+        open()
+        app.tapText("단어 넣기")
+        app.typeText("클로바노트", field = 0)
+        app.tapText("저장")
+        app.seeText("단어 1개")
+        app.tapDescription("뒤로")
+        app.seeText("아직 녹음이 없어요")
+
+        // 다시 열어도, 설정에서 열어도 같은 단어장이다.
+        open()
+        app.seeText("클로바노트")
+        app.device.pressBack()
+        app.seeText("아직 녹음이 없어요")
+        openFromSettings()
+        app.seeText("클로바노트")
+    }
+
+    @Test
+    fun 뒤로를_잇달아_두_번_눌러도_홈이_남는다() {
+        open()
+        app.tapTwice(By.desc("뒤로"))
+        app.gone(By.text("단어 넣기"))
+        // 물러나는 동안에는 없어질 홈도 잠깐 비친다. 다시 눌러 지는 것까지 본다.
+        open()
+        app.seeText("단어 넣기")
+    }
+
+    @Test
     fun 받지_않는_말은_그_칸에서_까닭을_알린다() {
+        openFromSettings()
         app.tapText("단어 넣기")
         app.seeText("소리 나는 대로 한 줄에 하나씩 적으세요. 없어도 돼요.")
         app.typeText("system", field = 0)
@@ -58,9 +90,10 @@ class WordListFlowTest {
 
     @Test
     fun 적지_못하면_쓰던_단어와_붙여_넣은_글이_그대로_남는다() {
-        app.see(By.desc("더 보기"))
+        app.seeText("아직 녹음이 없어요")
         app.forceStop()
         app.sql(listOf(refusing("INSERT", "dictionary_terms", "NEW.text = '적지못할말'")))
+        app.launch()
         open()
         app.tapText("단어 넣기")
         app.typeText("적지못할말", field = 0)
@@ -86,6 +119,7 @@ class WordListFlowTest {
 
     @Test
     fun 적는_동안에는_더_친_글자가_들어가지_않는다() {
+        open()
         app.tapText("단어 넣기")
         app.typeText("클로바노트", field = 0)
         app.saveWhileTyping()
@@ -104,6 +138,7 @@ class WordListFlowTest {
 
     @Test
     fun 여러_개를_붙여_넣고_찾아서_지운다() {
+        open()
         app.tapDescription("더 보기")
         app.tapText("여러 개 붙여 넣기")
         app.typeText("Figma, 피그마, 픽마\n클로바노트\n아\nGitHub, 아")

@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -74,6 +75,7 @@ fun HomeRoute(
     onOpenFound: (recordingId: String, lineId: Long, query: String) -> Unit,
     onExport: (recordingId: String) -> Unit,
     onTrash: () -> Unit,
+    onWords: () -> Unit,
     onSettings: () -> Unit,
     notice: @Composable (Modifier) -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -132,7 +134,7 @@ fun HomeRoute(
         topBar = {
             ScrolledUnder(isUnderBar) {
                 if (isSearching) SearchBar(searchText, viewModel::search, closeSearch)
-                else HomeBar(state.recordings?.size, hasCount = !state.isUntouched, hasTrash, onTrash, onSettings, scroll)
+                else HomeBar(state.recordings?.size, hasCount = !state.isUntouched, hasTrash, onTrash, onWords, onSettings, scroll)
             }
         },
         floatingActionButton = {
@@ -164,19 +166,21 @@ fun HomeRoute(
             state = list,
             contentPadding = PaddingValues(bottom = insets.calculateBottomPadding() + if (hasDock) DockSpace else ScreenPadding),
         ) {
-            if (recordings != null && !state.isUntouched) {
-                item(key = "tools") {
-                    ListTools(
-                        state.filter, state.folders, state.sort,
-                        onSelect = viewModel::show, onSort = viewModel::sortBy, onManage = { isManagingFolders = true },
-                    )
-                }
-            }
-            item(key = "panels") {
-                Column(Modifier.onSizeChanged { panelsHeight = it.height }) {
-                    // 찾는 동안에는 결과만 보인다.
-                    if (!isSearching) notice(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
-                    ImportPanel(imports, viewModel.importer.queue, onOpen)
+            // 목록은 맨 위에 보이던 칸을 붙들고 있어, 그 위에 나중에 생긴 칸은 화면 밖으로 밀린다. 높이가 0 인 칸은 보이는 것으로 치지도 않는다.
+            // 그래서 맨 위의 칸은 처음부터 끝까지 하나이고, 비었을 때도 높이가 있다.
+            item(key = "head") {
+                Column(Modifier.heightIn(min = 1.dp)) {
+                    if (recordings != null && !state.isUntouched) {
+                        ListTools(
+                            state.filter, state.folders, state.sort,
+                            onSelect = viewModel::show, onSort = viewModel::sortBy, onManage = { isManagingFolders = true },
+                        )
+                    }
+                    Column(Modifier.onSizeChanged { panelsHeight = it.height }) {
+                        // 찾는 동안에는 결과만 보인다.
+                        if (!isSearching) notice(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
+                        ImportPanel(imports, viewModel.importer.queue, onOpen)
+                    }
                 }
             }
             if (recordings?.isEmpty() == true) {
