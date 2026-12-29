@@ -19,6 +19,7 @@ import app.malgyeol.core.audio.device.Microphone
 import app.malgyeol.core.audio.device.MicrophoneCatalog
 import app.malgyeol.core.audio.device.choice
 import app.malgyeol.core.audio.device.resolve
+import app.malgyeol.core.audio.recorder.Memo
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.audio.recorder.RecorderState.Outcome
@@ -26,10 +27,10 @@ import app.malgyeol.core.audio.recorder.StartFailure
 import app.malgyeol.core.audio.settings.CaptureSettings
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.common.Edits
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
-import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Gap
 import app.malgyeol.core.database.model.GapKind
@@ -66,7 +67,8 @@ import kotlinx.coroutines.sync.withLock
 class RecordingCoordinator @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val repository: RecordingRepository,
-    private val edits: EditRunner,
+    private val edits: Edits,
+    private val memos: MemoKeeper,
     private val files: RecordingFiles,
     private val sources: AudioRecordSourceFactory,
     private val microphones: MicrophoneCatalog,
@@ -82,10 +84,7 @@ class RecordingCoordinator @Inject constructor(
 
         @Volatile var source: AudioRecordSource? = null
         @Volatile var microphone: Microphone? = null
-        @Volatile var draft: Memo? = null
     }
-
-    private class Memo(val text: String, val positionMillis: Long)
 
     private val lifecycle = Mutex()
 
@@ -96,6 +95,8 @@ class RecordingCoordinator @Inject constructor(
 
     private val _meter = MutableStateFlow(CaptureMeter.EMPTY)
     override val meter: StateFlow<CaptureMeter> = _meter.asStateFlow()
+
+    override val memo: StateFlow<Memo?> get() = memos.held
 
     override fun start(folderId: Long?) {
         if (!_state.compareAndSetIdle(RecorderState.Starting)) return
@@ -133,17 +134,17 @@ class RecordingCoordinator @Inject constructor(
 
     override fun addBookmark() {
         val current = session ?: return
-        addMarker(current, current.engine.positionMillis, MarkerKind.BOOKMARK, null)
+        val positionMillis = current.engine.positionMillis
+        val now = System.currentTimeMillis()
+        // 사용자가 남긴 것이다. 적지 못하면 다른 고치기처럼 알린다.
+        current.notes.write { edits.run { repository.addMarker(current.id, positionMillis, MarkerKind.BOOKMARK, null, now) } }
     }
 
-    override fun addMemo(text: String, positionMillis: Long) {
-        val current = session ?: return
-        current.draft = null
-        addMemo(current, Memo(text, positionMillis))
-    }
+    override fun holdMemo(memo: Memo?) = memos.hold(memo)
 
-    override fun draftMemo(text: String, positionMillis: Long) {
-        session?.draft = Memo(text, positionMillis)
+    override suspend fun addMemo(memo: Memo): Boolean {
+        memos.hold(memo)
+        return memos.flush()
     }
 
     override fun acknowledge() {
@@ -238,16 +239,6 @@ class RecordingCoordinator @Inject constructor(
         updateActive { it.copy(microphone = microphone) }
     }
 
-    private fun addMemo(current: Session, memo: Memo) {
-        if (memo.text.isNotBlank()) addMarker(current, memo.positionMillis, MarkerKind.MEMO, memo.text.trim())
-    }
-
-    /** 사용자가 남긴 것이다. 적지 못하면 다른 고치기처럼 알린다. */
-    private fun addMarker(current: Session, positionMillis: Long, kind: MarkerKind, text: String?) {
-        val now = System.currentTimeMillis()
-        current.notes.write { edits.run { repository.addMarker(current.id, positionMillis, kind, text, now) } }
-    }
-
     private inline fun updateActive(change: (RecorderState.Active) -> RecorderState.Active) =
         _state.update { if (it is RecorderState.Active) change(it) else it }
 
@@ -260,7 +251,7 @@ class RecordingCoordinator @Inject constructor(
 
     private suspend fun close(current: Session, reason: StopReason) {
         // 쓰다 만 메모도 남긴다. 소리를 끝맺지 못해 복구에 맡길 때도 적혀 있도록 먼저 한다.
-        current.draft?.let { addMemo(current, it) }
+        current.notes.write { memos.flush() }
         var hasSound = false
         val outcome = try {
             val result = current.engine.stop(reason)

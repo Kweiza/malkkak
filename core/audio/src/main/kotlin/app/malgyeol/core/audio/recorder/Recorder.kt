@@ -33,6 +33,13 @@ sealed interface RecorderState {
 }
 
 /**
+ * 녹음하면서 쓰는 메모.
+ *
+ * @property startedAtMillis 쓰기 시작한 때. 녹음과 이것이 같으면 같은 메모다. 몇 번을 저장해도 하나만 남고 글은 마지막 것이다.
+ */
+data class Memo(val recordingId: String, val positionMillis: Long, val startedAtMillis: Long, val text: String = "")
+
+/**
  * 앱 전체에 하나뿐인 녹음기.
  *
  * 녹음 화면, 알림, 목록이 같은 상태를 본다. 녹음은 화면이 아니라 포그라운드 서비스에 산다.
@@ -51,11 +58,14 @@ interface Recorder {
     /** 지금 위치에 북마크를 남긴다. */
     fun addBookmark()
 
-    /** [positionMillis] 에 메모를 남긴다. 메모를 쓰기 시작한 때의 위치를 준다. */
-    fun addMemo(text: String, positionMillis: Long)
+    /** 쓰고 있는 메모. 녹음이 끝난 뒤에도 있으면 끝내 적지 못한 것이다. 화면이 쓰던 글을 보이고 다시 저장하게 한다. */
+    val memo: StateFlow<Memo?>
 
-    /** 아직 저장하지 않은 메모. 알림에서 끝내거나 저절로 끝나면 이대로 남긴다. 그만 쓰면 빈 글을 준다. */
-    fun draftMemo(text: String, positionMillis: Long)
+    /** 쓰던 메모를 맡긴다. 알림에서 끝내거나 저절로 끝나면 이대로 남긴다. 그만 쓰면 null. */
+    fun holdMemo(memo: Memo?)
+
+    /** 메모를 남긴다. 녹음이 끝난 뒤에도 된다. @return 적었으면 true. 적지 못했으면 [memo] 로 쥐고 있다. */
+    suspend fun addMemo(memo: Memo): Boolean
 
     fun acknowledge()
 }

@@ -72,16 +72,17 @@ internal fun ProcessingPanel(
     onStop: () -> Unit,
     onResume: () -> Unit,
     onSeparateSpeakers: () -> Unit,
-    onOpenModels: () -> Unit,
+    onInstallModels: () -> Unit,
+    onManageModels: () -> Unit,
 ) {
     val status = setup.status
     if (status is ProcessingStatus.Done && !status.isMissingSpeakers) return
     Panel {
         Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
-                ProcessingStatus.None -> if (setup.hasModel) StartForm(setup.defaultStyle, setup.wordCount, onStart) else MissingModel(onOpenModels)
-                is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onOpenModels)
-                is ProcessingStatus.Done -> MissingSpeakers(setup.hasSpeakerModel, onSeparateSpeakers, onOpenModels)
+                ProcessingStatus.None -> if (setup.hasModel) StartForm(setup.defaultStyle, setup.wordCount, onStart) else MissingModel(onInstallModels)
+                is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onManageModels)
+                is ProcessingStatus.Done -> MissingSpeakers(setup.hasSpeakerModel, onSeparateSpeakers, onInstallModels)
             }
         }
     }
@@ -90,22 +91,22 @@ internal fun ProcessingPanel(
 private val WideButton = Modifier.fillMaxWidth().heightIn(min = 48.dp)
 
 @Composable
-private fun MissingModel(onOpenModels: () -> Unit) {
+private fun MissingModel(onInstallModels: () -> Unit) {
     TitleAndDescription(
         stringResource(R.string.transcript_model_missing_title), stringResource(R.string.transcript_model_missing_body),
     )
-    Button(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
+    Button(onInstallModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
 }
 
 /** 글은 다 옮겼지만 화자를 나누지 못했다. */
 @Composable
-private fun MissingSpeakers(hasModel: Boolean, onSeparate: () -> Unit, onOpenModels: () -> Unit) {
+private fun MissingSpeakers(hasModel: Boolean, onSeparate: () -> Unit, onInstallModels: () -> Unit) {
     TitleAndDescription(
         stringResource(R.string.transcript_speakers_missing_title),
         stringResource(if (hasModel) R.string.transcript_speakers_ready_body else R.string.transcript_speakers_missing_body),
     )
     if (hasModel) Button(onSeparate, WideButton) { Text(stringResource(R.string.transcript_separate)) }
-    else Button(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
+    else Button(onInstallModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
 }
 
 @Composable
@@ -133,7 +134,7 @@ private fun Progress(
     status: ProcessingStatus.Unfinished,
     onStop: () -> Unit,
     onResume: () -> Unit,
-    onOpenModels: () -> Unit,
+    onManageModels: () -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         TitleAndDescription(
@@ -159,7 +160,7 @@ private fun Progress(
         TextButton(onStop, WideButton) { Text(stringResource(R.string.transcript_stop)) }
     }
     if (status is ProcessingStatus.Failed && status.failure in MODEL_FAILURES) {
-        TextButton(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_open_models)) }
+        TextButton(onManageModels, WideButton) { Text(stringResource(R.string.transcript_open_models)) }
     }
 }
 
@@ -179,10 +180,10 @@ internal fun RestartDialog(defaultStyle: TranscriptStyle, wordCount: Int, onRest
 
 /** 화자를 나누기로 해 두었는데 그 모델이 없다. 몇십 분 걸려 전사한 뒤가 아니라 시작하기 전에 고르게 한다. */
 @Composable
-internal fun NoSpeakerModelDialog(onStart: () -> Unit, onOpenModels: () -> Unit, onDismiss: () -> Unit) = AppDialog(
+internal fun NoSpeakerModelDialog(onStart: () -> Unit, onInstallModels: () -> Unit, onDismiss: () -> Unit) = AppDialog(
     stringResource(R.string.transcript_no_speaker_model_title), onDismiss,
     confirm = DialogAction(stringResource(R.string.transcript_start_without_speakers)) { onDismiss(); onStart() },
-    dismiss = DialogAction(stringResource(R.string.transcript_install_model)) { onDismiss(); onOpenModels() },
+    dismiss = DialogAction(stringResource(R.string.transcript_install_model)) { onDismiss(); onInstallModels() },
 ) { DialogText(stringResource(R.string.transcript_no_speaker_model_body)) }
 
 private val MODEL_FAILURES = setOf(EngineFailure.MODEL_MISSING, EngineFailure.MODEL_UNUSABLE)

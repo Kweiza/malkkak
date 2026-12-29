@@ -27,7 +27,7 @@ class ModelOfferTest {
     @Before
     fun setUp() {
         server.reset()
-        app.prepare()
+        app.prepare(models = emptyList())
         app.writeAppFile("files/model_origin", ModelServer.ADDRESS)
     }
 
@@ -131,7 +131,7 @@ class ModelOfferTest {
 
     @Test
     fun 받다가_Wi_Fi_가_끊기면_기다렸다가_이어_받고_끝나면_안내가_사라진다() {
-        app.seedModel(ASR)
+        app.seedModel(ASR_MODEL)
         server.reset("rate=8")
         app.launch()
         app.seeText("누가 말했는지 가르려면 모델을 받아야 해요")
@@ -220,7 +220,6 @@ class ModelOfferTest {
     }
 
     private companion object {
-        const val ASR = "asr-q8_0"
         const val PIN = "4826"
     }
 }

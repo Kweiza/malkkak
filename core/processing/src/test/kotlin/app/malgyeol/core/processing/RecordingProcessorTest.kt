@@ -1,7 +1,6 @@
 package app.malgyeol.core.processing
 
 import android.database.SQLException
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -91,7 +90,7 @@ class RecordingProcessorTest {
     private val speech = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("asr.gguf"), "asr", "r1", "q8_0", "aaa"))
     private val voices = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("diar.gguf"), "diar", "r1", "bf16", "bbb"))
     private val gate = MutableStateFlow<PauseReason?>(null)
-    private val saved by lazy { PreferenceDataStoreFactory.create { folder.root.resolve("s.preferences_pb") } }
+    private val saved by lazy { folder.settingsFile("s") }
     private val settings by lazy { ProcessingSettings(saved, usable = TRANSCRIPTION_DEVICES.toSet()) }
     private val maker = SpeechAudioMaker { Long.MAX_VALUE }
     private val transcriber = FakeTranscriber()
@@ -140,9 +139,7 @@ class RecordingProcessorTest {
         override fun engineMemoryBytes(): Long? = 5_000L.takeIf { transcriber.isOpen || diarizer.isOpen }
     }
 
-    private val diagnostics by lazy {
-        EngineDiagnostics(PreferenceDataStoreFactory.create { folder.root.resolve("d.preferences_pb") })
-    }
+    private val diagnostics by lazy { EngineDiagnostics(folder.settingsFile("d")) }
 
     /** 5초짜리 녹음을 만들어 줄을 세운다. 가짜 엔진은 1초를 한 조각으로 본다. */
     private suspend fun enqueue(id: String, options: TranscriptOptions = TranscriptOptions()) {

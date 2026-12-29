@@ -8,9 +8,10 @@ import androidx.compose.runtime.setValue
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.common.Edits
+import app.malgyeol.core.common.SettingsFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,12 +31,12 @@ private val Context.lockStore: DataStore<Preferences> by preferencesDataStore("l
  */
 @Singleton
 class AppLock internal constructor(
-    private val store: DataStore<Preferences>,
+    private val file: SettingsFile,
     scope: CoroutineScope,
     private val now: () -> Long,
 ) {
-    @Inject constructor(@ApplicationContext context: Context, @ApplicationScope scope: CoroutineScope) :
-        this(context.lockStore, scope, SystemClock::elapsedRealtime)
+    @Inject constructor(@ApplicationContext context: Context, edits: Edits, @ApplicationScope scope: CoroutineScope) :
+        this(SettingsFile(context.lockStore, edits), scope, SystemClock::elapsedRealtime)
 
     /** 읽기 전이면 null. */
     var isOn: Boolean? by mutableStateOf(null)
@@ -44,7 +45,7 @@ class AppLock internal constructor(
     private var hiddenAt: Long? = null
 
     init {
-        scope.launch { store.data.collect { isOn = it[IS_ON] ?: false } }
+        scope.launch { file.data.collect { isOn = it[IS_ON] ?: false } }
     }
 
     val state: LockState
@@ -74,7 +75,7 @@ class AppLock internal constructor(
     /** 본인을 확인한 뒤에 부른다. 켠 자리에서 바로 잠기지 않는다. */
     suspend fun setOn(isOn: Boolean) {
         unlock()
-        store.edit { it[IS_ON] = isOn }
+        file.change { it[IS_ON] = isOn }
     }
 
     internal companion object {

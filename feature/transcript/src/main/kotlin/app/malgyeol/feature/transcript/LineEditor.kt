@@ -96,6 +96,7 @@ internal fun LineEditor(
                 modifier = Modifier.fillMaxWidth(),
                 label = listOfNotNull(line.speaker.label(), clockText(line.startMillis)).joinToString(" · "),
                 minLines = 3,
+                isLocked = saving.isLocked,
             )
             FilledTonalButton({ onListen(!isRepeating) }, Modifier.fillMaxWidth()) {
                 Text(stringResource(if (isRepeating) R.string.transcript_listen_stop else R.string.transcript_repeat_line))
@@ -116,7 +117,7 @@ internal fun LineEditor(
             if (line.originalText.isNotEmpty() && value.text.tidy() != line.originalText) {
                 SectionTitle(stringResource(R.string.transcript_original))
                 Text(line.originalText, Modifier.padding(horizontal = PanelPadding), style = MaterialTheme.typography.bodyLarge)
-                TextButton({ value = TextFieldValue(line.originalText, TextRange(line.originalText.length)) }) {
+                TextButton({ value = TextFieldValue(line.originalText, TextRange(line.originalText.length)) }, enabled = !saving.isLocked) {
                     Text(stringResource(R.string.transcript_restore_line))
                 }
             }

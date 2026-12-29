@@ -6,6 +6,7 @@ import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import app.malgyeol.core.common.Edits
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.SpareSpace
@@ -102,6 +103,9 @@ internal object DatabaseModule {
             .configured(io)
             .build()
     }
+
+    @Provides
+    fun edits(runner: EditRunner): Edits = runner
 
     @SuppressLint("UsableSpace") // 다른 앱의 캐시를 지워 얻을 공간은 지금 당장 쓸 수 있는 것이 아니다.
     @Provides

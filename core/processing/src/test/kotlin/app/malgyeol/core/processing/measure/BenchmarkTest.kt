@@ -1,6 +1,5 @@
 package app.malgyeol.core.processing.measure
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import app.malgyeol.core.audio.PcmFormat
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.RecordingFiles
@@ -28,6 +27,7 @@ import app.malgyeol.core.processing.ProcessingGate
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.R
 import app.malgyeol.core.processing.SpeechAudioMaker
+import app.malgyeol.core.processing.settingsFile
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.ByteBuffer
@@ -92,7 +92,7 @@ class BenchmarkTest {
                 override suspend fun find(role: ModelRole) = installed[role]
                 override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
             },
-            ProcessingSettings(PreferenceDataStoreFactory.create { folder.root.resolve("s.preferences_pb") }),
+            ProcessingSettings(folder.settingsFile("s")),
             object : TranscriptionEngine {
                 override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
                     requests += request

@@ -4,11 +4,12 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.malgyeol.core.audio.device.MicrophoneChoice
 import app.malgyeol.core.audio.device.MicrophoneKind
+import app.malgyeol.core.common.Edits
+import app.malgyeol.core.common.SettingsFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,13 +33,15 @@ data class CapturePreferences(
 private val Context.captureStore: DataStore<Preferences> by preferencesDataStore("capture")
 
 @Singleton
-class CaptureSettings internal constructor(private val store: DataStore<Preferences>) {
-    @Inject constructor(@ApplicationContext context: Context) : this(context.captureStore)
+class CaptureSettings internal constructor(private val file: SettingsFile) {
+    @Inject constructor(@ApplicationContext context: Context, edits: Edits) : this(SettingsFile(context.captureStore, edits))
 
-    val preferences: Flow<CapturePreferences> = store.data.map { it.toCapturePreferences() }
+    val preferences: Flow<CapturePreferences> = file.data.map { it.toCapturePreferences() }
 
-    suspend fun setProcessing(processing: VoiceProcessing) {
-        store.edit {
+    /** 저장된 값에서 바꾼다. 앞서 바꾼 것이 화면에 오기 전에 또 바꿔도 되돌리지 않는다. */
+    suspend fun changeProcessing(change: VoiceProcessing.() -> VoiceProcessing) {
+        file.change {
+            val processing = it.toCapturePreferences().processing.change()
             it[NOISE_SUPPRESSION] = processing.noiseSuppression
             it[AUTOMATIC_GAIN] = processing.automaticGain
             it[ECHO_CANCELLATION] = processing.echoCancellation
@@ -46,7 +49,7 @@ class CaptureSettings internal constructor(private val store: DataStore<Preferen
     }
 
     suspend fun setMicrophone(choice: MicrophoneChoice) {
-        store.edit {
+        file.change {
             it[MICROPHONE_KIND] = choice.kind.name
             if (choice.name == null) it.remove(MICROPHONE_NAME) else it[MICROPHONE_NAME] = choice.name
         }

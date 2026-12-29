@@ -23,10 +23,9 @@ class ModelInstallTest {
     @Before
     fun setUp() {
         server.reset()
-        app.prepare()
+        app.prepare(models = emptyList())
         app.writeAppFile("files/model_origin", ModelServer.ADDRESS)
-        app.launch()
-        app.tapText("나중에")
+        app.launchWithoutModels()
         openModels()
     }
 

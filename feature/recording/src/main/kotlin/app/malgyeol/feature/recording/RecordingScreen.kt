@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import app.malgyeol.core.audio.capture.CaptureMeter
 import app.malgyeol.core.audio.capture.CapturePhase
 import app.malgyeol.core.audio.device.Microphone
+import app.malgyeol.core.audio.recorder.Memo
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.common.clockText
@@ -71,6 +73,9 @@ import app.malgyeol.core.ui.R as UiR
 
 /** @param active null 이면 마이크를 여는 중이다. */
 @OptIn(ExperimentalMaterial3Api::class)
+/** 이 녹음에서 쓰다 만 메모. 새로 쓰면 녹음기가 쥔 것을 덮으므로 이것부터 연다. */
+private fun Recorder.memoOf(active: RecorderState.Active?): Memo? = memo.value?.takeIf { it.recordingId == active?.recordingId }
+
 @Composable
 internal fun RecordingScreen(
     active: RecorderState.Active?,
@@ -79,11 +84,12 @@ internal fun RecordingScreen(
     microphones: List<Microphone>,
     hasTrash: Boolean,
     recorder: Recorder,
-    onSaveMemo: suspend (text: String, positionMillis: Long) -> Boolean,
     onClose: () -> Unit,
 ) {
-    var memoAt by rememberSaveable { mutableStateOf<Long?>(null) }
+    var memo by rememberSaveable(stateSaver = MemoSaver) { mutableStateOf(null) }
     var isPickingMicrophone by rememberSaveable { mutableStateOf(false) }
+    // 최근 앱에서 쓸어낸 뒤에도 녹음과 쓰던 메모는 남아 있다. 창도 이어서 연다.
+    LaunchedEffect(active?.recordingId) { if (memo == null) memo = recorder.memoOf(active) }
 
     Scaffold(
         topBar = {
@@ -108,9 +114,9 @@ internal fun RecordingScreen(
                 LiveWaveform(meter, markers, active.isRunning, Modifier.padding(vertical = gap).fillMaxWidth().height(waveformHeight))
                 InputLine(active, meter, hasTrash) { isPickingMicrophone = true }
             }
-            val memo: @Composable ColumnScope.() -> Unit = {
+            val memoButton: @Composable ColumnScope.() -> Unit = {
                 FilledTonalButton(
-                    { memoAt = meter.elapsedMillis },
+                    { memo = recorder.memoOf(active) ?: active?.let { Memo(it.recordingId, meter.elapsedMillis, System.currentTimeMillis()) } },
                     Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
                     enabled = active != null,
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.floating),
@@ -126,7 +132,7 @@ internal fun RecordingScreen(
                     val isRoomy = this@BoxWithConstraints.maxHeight / LocalDensity.current.fontScale >= 520.dp
                     if (isRoomy) readout(152.dp, 16.dp) else readout(72.dp, 8.dp)
                     Markers(markers, Modifier.weight(1f).padding(vertical = 8.dp))
-                    memo()
+                    memoButton()
                     Controls(active, recorder, Modifier.padding(top = 16.dp, bottom = 20.dp))
                 }
             } else {
@@ -134,7 +140,7 @@ internal fun RecordingScreen(
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { readout(72.dp, 4.dp) }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         Markers(markers, Modifier.weight(1f))
-                        memo()
+                        memoButton()
                         Controls(active, recorder, Modifier.padding(vertical = 8.dp))
                     }
                 }
@@ -142,9 +148,9 @@ internal fun RecordingScreen(
         }
     }
 
-    memoAt?.let { position ->
-        val draft = { text: String -> recorder.draftMemo(text, position) }
-        MemoSheet(position, draft, onSave = { onSaveMemo(it, position) }, onDismiss = { draft(""); memoAt = null })
+    // 녹음이 끝난 뒤에 남은 메모는 [RecordingOutcomeHost] 가 이어받는다.
+    memo?.takeIf { it.recordingId == active?.recordingId }?.let {
+        MemoSheet(it, recorder, onSaved = { memo = null }, onLeave = { recorder.holdMemo(null); memo = null })
     }
     if (isPickingMicrophone) {
         MicrophoneSheet(

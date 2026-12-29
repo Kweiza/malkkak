@@ -11,7 +11,6 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Process
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -63,9 +62,7 @@ class ProcessingTest {
     private val files by lazy { RecordingFiles(folder.newFolder("recordings")) }
     private val recordings by lazy { RecordingRepository(database, ProcessSession("시험"), files, Dispatchers.IO) }
     private val repository by lazy { ProcessingRepository(database) }
-    private val settings by lazy {
-        ProcessingSettings(PreferenceDataStoreFactory.create { folder.root.resolve("s.preferences_pb") })
-    }
+    private val settings by lazy { ProcessingSettings(folder.settingsFile("s")) }
     private val power = MutableStateFlow(Power(isPlugged = false, percent = 80))
     private var installed = setOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION)
     private var chargerWaits = 0
@@ -168,7 +165,7 @@ class ProcessingTest {
 
     @Test
     fun `직접 시작할 때도 설정의 언어와 화자 나누기를 쓴다`() = runBlocking<Unit> {
-        settings.setDefaults(TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false))
+        settings.changeDefaults { TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false) }
         recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
         processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false))
         settle()
@@ -267,6 +264,13 @@ class ProcessingTest {
             .isEqualTo("녹음 1개를 글로 옮겼어요.")
         notifications.clearSettled()
         assertThat(shown.allNotifications).isEmpty()
+    }
+
+    @Test
+    fun `잇달아 바꾼 설정이 서로를 되돌리지 않는다`() = runBlocking<Unit> {
+        settings.changeDefaults { copy(style = TranscriptStyle.CLEAN) }
+        settings.changeDefaults { copy(hasSpeakers = false) }
+        assertThat(settings.defaults.first()).isEqualTo(TranscriptDefaults(SpokenLanguage.KOREAN, TranscriptStyle.CLEAN, hasSpeakers = false))
     }
 
     private companion object {

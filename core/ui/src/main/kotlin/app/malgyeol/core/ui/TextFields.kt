@@ -37,11 +37,13 @@ fun AppTextField(
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    isLocked: Boolean = false,
 ) {
     TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
+        readOnly = isLocked,
         textStyle = MaterialTheme.typography.bodyLarge,
         placeholder = placeholder?.let { { Text(it) } },
         label = label?.let { { Text(it) } },
@@ -69,6 +71,7 @@ fun AppTextField(
     error: String? = null,
     singleLine: Boolean = false,
     minLines: Int = 1,
+    isLocked: Boolean = false,
 ) {
     // 글이 밖에서 바뀌지 않는 한 커서와 조합 중인 한글을 지킨다.
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -77,7 +80,7 @@ fun AppTextField(
         shown,
         onValueChange = { field = it; if (it.text != value) onValueChange(it.text) },
         modifier, placeholder, label, help, error,
-        singleLine = singleLine, minLines = minLines,
+        singleLine = singleLine, minLines = minLines, isLocked = isLocked,
     )
 }
 

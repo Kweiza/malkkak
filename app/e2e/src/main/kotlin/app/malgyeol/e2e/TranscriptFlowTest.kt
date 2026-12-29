@@ -138,6 +138,16 @@ class TranscriptFlowTest {
     }
 
     @Test
+    fun 글을_적는_동안에는_더_친_글자가_들어가지_않는다() {
+        open()
+        openLine("10초", "글 고치기")
+        app.typeText(EDITED)
+        app.saveWhileTyping()
+        app.seeText("글을 고쳤어요.")
+        app.seeText(EDITED)
+    }
+
+    @Test
     fun 적지_못하면_쓰던_글과_이름이_창에_남아_다시_저장할_수_있다() {
         open(
             then = listOf(

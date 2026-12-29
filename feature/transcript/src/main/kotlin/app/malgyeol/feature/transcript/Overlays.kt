@@ -54,14 +54,14 @@ internal fun Overlays(
     setup: ProcessingSetup?,
     listening: Listening,
     onStart: (StartChoice) -> Unit,
-    onOpenModels: () -> Unit,
+    onInstallModels: () -> Unit,
     onOpenScreen: (Opened, Long?) -> Unit,
     onOpen: (Overlay) -> Unit,
     onClose: () -> Unit,
 ) {
     when (overlay) {
         Overlay.Restart -> if (setup != null) RestartDialog(setup.defaultStyle, setup.wordCount, onStart, onClose)
-        is Overlay.NoSpeakerModel -> NoSpeakerModelDialog({ viewModel.transcribe(overlay.choice) }, onOpenModels, onClose)
+        is Overlay.NoSpeakerModel -> NoSpeakerModelDialog({ viewModel.transcribe(overlay.choice) }, onInstallModels, onClose)
         is Overlay.DeleteMemo -> markers.find { it.id == overlay.markerId }?.let { memo ->
             DestructiveDialog(
                 stringResource(R.string.transcript_memo_delete_title), stringResource(R.string.transcript_memo_delete_body, memo.text.orEmpty()),

@@ -82,7 +82,8 @@ internal fun ReadingScreen(
     snackbar: SnackbarHostState,
     onClose: () -> Unit,
     onExport: () -> Unit,
-    onOpenModels: () -> Unit,
+    onInstallModels: () -> Unit,
+    onManageModels: () -> Unit,
     onOpen: (Opened, Long?) -> Unit,
 ) {
     val setup by viewModel.setup.collectAsStateWithLifecycle()
@@ -154,7 +155,7 @@ internal fun ReadingScreen(
                         )
                         val known = setup?.takeIf { shown.recording.state == RecordingState.SAVED && shown.recording.hasSound }
                         if (known != null && page != null) {
-                            ProcessingSection(viewModel, known, hasText = page.rows.isNotEmpty(), start, onOpenModels)
+                            ProcessingSection(viewModel, known, hasText = page.rows.isNotEmpty(), start, onInstallModels, onManageModels)
                             if (page.rows.isNotEmpty()) {
                                 TranscriptTools(page, edits, canEdit, viewModel::show, onSpeakers = { overlay = Overlay.Speakers }, onOpen)
                                 Legend(page)
@@ -196,7 +197,7 @@ internal fun ReadingScreen(
     }
     overlay?.let { now ->
         Overlays(
-            now, viewModel, page, shown?.markers.orEmpty(), setup, listening, start, onOpenModels, onOpen,
+            now, viewModel, page, shown?.markers.orEmpty(), setup, listening, start, onInstallModels, onOpen,
             onOpen = { overlay = it }, onClose = { if (overlay == now) overlay = null },
         )
     }
@@ -275,7 +276,8 @@ private fun ProcessingSection(
     setup: ProcessingSetup,
     hasText: Boolean,
     onStart: (StartChoice) -> Unit,
-    onOpenModels: () -> Unit,
+    onInstallModels: () -> Unit,
+    onManageModels: () -> Unit,
 ) {
     // 글이 있으면 그것이 전사인 줄 안다. 이름 없이 바로 시작한다.
     if (hasText) Spacer(Modifier.height(12.dp)) else SectionTitle(stringResource(R.string.transcript_section_text))
@@ -284,7 +286,8 @@ private fun ProcessingSection(
         onStop = viewModel::stopProcessing,
         onResume = viewModel::resumeProcessing,
         onSeparateSpeakers = viewModel::separateSpeakers,
-        onOpenModels = onOpenModels,
+        onInstallModels = onInstallModels,
+        onManageModels = onManageModels,
     )
     if (setup.status is ProcessingStatus.Done && !hasText) {
         Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(PanelPadding)) }

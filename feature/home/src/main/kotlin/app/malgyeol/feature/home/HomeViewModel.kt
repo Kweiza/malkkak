@@ -4,12 +4,12 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
+import app.malgyeol.core.common.SettingsFile
 import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
@@ -76,7 +76,7 @@ data class HomeUiState(
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+    @ApplicationContext context: Context,
     private val savedState: SavedStateHandle,
     private val repository: RecordingRepository,
     val editor: RecordingEditor,
@@ -95,7 +95,8 @@ class HomeViewModel @Inject constructor(
     private val expanded = MutableStateFlow(emptySet<String>())
     private val favoritesOnly = savedState.getStateFlow(KEY_FAVORITES, false)
     private val folderId = savedState.getStateFlow<Long?>(KEY_FOLDER, null)
-    private val sort: Flow<RecordingSort> = context.homeStore.data
+    private val settings = SettingsFile(context.homeStore, edits)
+    private val sort: Flow<RecordingSort> = settings.data
         .map { if (it[OLDEST_FIRST] == true) RecordingSort.OLDEST else RecordingSort.NEWEST }
 
     private val query = combine(folderId, favoritesOnly, sort, ::RecordingQuery)
@@ -142,7 +143,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun sortBy(sort: RecordingSort) {
-        viewModelScope.launch { context.homeStore.edit { it[OLDEST_FIRST] = sort == RecordingSort.OLDEST } }
+        viewModelScope.launch { settings.change { it[OLDEST_FIRST] = sort == RecordingSort.OLDEST } }
     }
 
     /** 적었으면 true. */

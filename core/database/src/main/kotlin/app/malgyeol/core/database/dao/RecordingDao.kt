@@ -4,6 +4,7 @@ import androidx.room3.ColumnInfo
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
+import androidx.room3.Transaction
 import app.malgyeol.core.database.entity.FolderEntity
 import app.malgyeol.core.database.entity.GapEntity
 import app.malgyeol.core.database.entity.MarkerEntity
@@ -92,6 +93,15 @@ internal interface RecordingDao {
         """,
     )
     suspend fun addMarker(recordingId: String, positionMillis: Long, kind: MarkerKind, text: String?, now: Long)
+
+    /** 같은 메모를 다시 적으면 글만 바뀐다. */
+    @Transaction
+    suspend fun saveMemo(recordingId: String, positionMillis: Long, startedAt: Long, text: String) {
+        if (rewriteMemo(recordingId, startedAt, text) == 0) addMarker(recordingId, positionMillis, MarkerKind.MEMO, text, startedAt)
+    }
+
+    @Query("UPDATE markers SET text = :text WHERE recording_id = :recordingId AND kind = 'MEMO' AND created_at = :startedAt")
+    suspend fun rewriteMemo(recordingId: String, startedAt: Long, text: String): Int
 
     @Query("SELECT * FROM markers WHERE recording_id = :recordingId ORDER BY position_ms, id")
     fun observeMarkers(recordingId: String): Flow<List<MarkerEntity>>

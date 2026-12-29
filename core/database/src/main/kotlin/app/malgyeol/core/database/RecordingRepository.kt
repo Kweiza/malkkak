@@ -80,6 +80,10 @@ class RecordingRepository @Inject constructor(
     suspend fun addMarker(recordingId: String, positionMillis: Long, kind: MarkerKind, text: String?, now: Long) =
         recordings.addMarker(recordingId, positionMillis, kind, text, now)
 
+    /** 녹음하면서 쓴 메모를 적는다. [startedAt] 에 쓰기 시작한 메모가 이미 있으면 글만 바꾸므로, 여러 번 불러도 하나다. */
+    suspend fun saveMemo(recordingId: String, positionMillis: Long, startedAt: Long, text: String) =
+        recordings.saveMemo(recordingId, positionMillis, startedAt, text)
+
     suspend fun addGap(recordingId: String, gap: Gap) =
         recordings.addGap(recordingId, gap.positionMillis, gap.lostMillis, gap.kind)
 

@@ -60,7 +60,7 @@ debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 �
 ./gradlew testDebugUnitTest testOfflineDebugUnitTest testOnlineDebugUnitTest test lint
 
 # 빌드, 설치, 실행 확인을 한 번에. 마이크를 켜지 않습니다.
-scripts/android/verify_device.sh -s <serial> --edition online
+scripts/android/verify_device.sh -s <serial>
 
 # 에뮬레이터를 새로 만들어 녹음, 강제 종료, 복구, 재생까지 확인하고 끕니다.
 scripts/android/verify_emulator.sh            # Android 17

@@ -4,9 +4,10 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.malgyeol.core.common.Edits
+import app.malgyeol.core.common.SettingsFile
 import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.ModelRole
@@ -59,40 +60,41 @@ private val Context.processingStore: DataStore<Preferences> by preferencesDataSt
 
 @Singleton
 class ProcessingSettings internal constructor(
-    private val store: DataStore<Preferences>,
+    private val file: SettingsFile,
     private val usable: Set<ComputeDevice> = USABLE_TRANSCRIPTION_DEVICES,
 ) {
-    @Inject constructor(@ApplicationContext context: Context) : this(context.processingStore)
+    @Inject constructor(@ApplicationContext context: Context, edits: Edits) : this(SettingsFile(context.processingStore, edits))
 
     /** 새로 시작하는 전사부터 쓴다. 고른 적이 없거나 고른 것을 이제 쓸 수 없으면 기본값이다. */
-    val transcriptionDevice: Flow<ComputeDevice> = store.data.map { saved ->
+    val transcriptionDevice: Flow<ComputeDevice> = file.data.map { saved ->
         usable.firstOrNull { it.name == saved[DEVICE] } ?: DEFAULT_TRANSCRIPTION_DEVICE
     }
 
     /** 전사는 배터리를 많이 쓴다. 그래서 고르기 전에는 저절로 하지 않는다. */
-    val autoTranscription: Flow<AutoTranscription> = store.data.map { it.choice(AUTO, AutoTranscription.OFF) }
+    val autoTranscription: Flow<AutoTranscription> = file.data.map { it.choice(AUTO, AutoTranscription.OFF) }
 
-    val defaults: Flow<TranscriptDefaults> = store.data.map { saved ->
-        TranscriptDefaults(
-            saved.choice(LANGUAGE, SpokenLanguage.KOREAN), saved.choice(STYLE, TranscriptStyle.VERBATIM), saved[SPEAKERS] ?: true,
-        )
-    }
+    val defaults: Flow<TranscriptDefaults> = file.data.map { it.toDefaults() }
 
     suspend fun setTranscriptionDevice(device: ComputeDevice) {
-        store.edit { it[DEVICE] = device.name }
+        file.change { it[DEVICE] = device.name }
     }
 
     suspend fun setAutoTranscription(choice: AutoTranscription) {
-        store.edit { it[AUTO] = choice.name }
+        file.change { it[AUTO] = choice.name }
     }
 
-    suspend fun setDefaults(defaults: TranscriptDefaults) {
-        store.edit {
+    /** 저장된 값에서 바꾼다. 앞서 바꾼 것이 화면에 오기 전에 또 바꿔도 되돌리지 않는다. */
+    suspend fun changeDefaults(change: TranscriptDefaults.() -> TranscriptDefaults) {
+        file.change {
+            val defaults = it.toDefaults().change()
             it[LANGUAGE] = defaults.language.name
             it[STYLE] = defaults.style.name
             it[SPEAKERS] = defaults.hasSpeakers
         }
     }
+
+    private fun Preferences.toDefaults() =
+        TranscriptDefaults(choice(LANGUAGE, SpokenLanguage.KOREAN), choice(STYLE, TranscriptStyle.VERBATIM), this[SPEAKERS] ?: true)
 
     private companion object {
         val DEVICE = stringPreferencesKey("transcription_device")

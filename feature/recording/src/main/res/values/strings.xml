@@ -19,6 +19,10 @@
     <string name="recording_memo">메모</string>
     <string name="recording_memo_title">%1$s에 메모 남기기</string>
     <string name="recording_memo_hint">떠오른 것을 적어 두세요</string>
+    <string name="recording_memo_unsaved_title">메모를 아직 저장하지 못했어요</string>
+    <string name="recording_memo_unsaved_body">다른 앱에서 공간을 비우고 돌아와 저장하세요. 버리면 되살릴 수 없어요.</string>
+    <string name="recording_memo_unsaved_trash">휴지통을 비우고 돌아오면 다시 저장할 수 있어요. 버리면 되살릴 수 없어요.</string>
+    <string name="recording_memo_discard">버리기</string>
     <string name="recording_marker_bookmark">북마크</string>
 
     <string name="recording_level_description">입력 크기 %1$s</string>

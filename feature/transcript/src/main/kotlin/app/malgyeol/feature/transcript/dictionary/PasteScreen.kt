@@ -52,7 +52,7 @@ internal fun PasteScreen(text: String, onChange: (String) -> Unit, onImport: sus
             Note(stringResource(R.string.dictionary_paste_note))
             AppTextField(
                 text, onChange, Modifier.fillMaxWidth(),
-                placeholder = stringResource(R.string.dictionary_paste_example), minLines = 8,
+                placeholder = stringResource(R.string.dictionary_paste_example), minLines = 8, isLocked = saving.isLocked,
             )
         }
     }

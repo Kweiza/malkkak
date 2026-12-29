@@ -24,9 +24,20 @@ import app.malgyeol.feature.transcript.playback.RepeatRange
 /** 목록 위에 여는 화면. */
 internal enum class Opened { NOTHING, EDITOR, HISTORY, DICTIONARY }
 
-/** @param found 있으면 이 줄을 보이고 재생 위치도 거기 둔다. */
+/**
+ * @param found 있으면 이 줄을 보이고 재생 위치도 거기 둔다.
+ * @param onInstallModels 없는 모델을 갖추러 간다.
+ * @param onManageModels 모델 때문에 실패해 살피러 간다.
+ */
 @Composable
-fun TranscriptRoute(recordingId: String, found: FoundPlace?, onClose: () -> Unit, onExport: () -> Unit, onOpenModels: () -> Unit) {
+fun TranscriptRoute(
+    recordingId: String,
+    found: FoundPlace?,
+    onClose: () -> Unit,
+    onExport: () -> Unit,
+    onInstallModels: () -> Unit,
+    onManageModels: () -> Unit,
+) {
     val viewModel = hiltViewModel<TranscriptViewModel, TranscriptViewModel.Factory>(key = recordingId) {
         it.create(recordingId, found)
     }
@@ -45,7 +56,7 @@ fun TranscriptRoute(recordingId: String, found: FoundPlace?, onClose: () -> Unit
     if (detail == DetailState.Deleted) LaunchedEffect(Unit) { onClose() }
     val shown = (detail as? DetailState.Shown)?.detail
     when (opened) {
-        Opened.NOTHING -> ReadingScreen(viewModel, shown, page, edits, list, snackbar, onClose, onExport, onOpenModels, open)
+        Opened.NOTHING -> ReadingScreen(viewModel, shown, page, edits, list, snackbar, onClose, onExport, onInstallModels, onManageModels, open)
         Opened.EDITOR -> {
             // 다시 켜진 앱은 전사를 아직 읽지 못했을 수 있다.
             val read = page ?: return

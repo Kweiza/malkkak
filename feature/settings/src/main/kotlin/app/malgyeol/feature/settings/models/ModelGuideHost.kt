@@ -7,7 +7,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.malgyeol.core.modelmanager.ModelManager
+import app.malgyeol.core.modelmanager.ModelDownloads
 import app.malgyeol.core.modelmanager.ModelSettings
 import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelTask
@@ -18,6 +18,7 @@ import app.malgyeol.feature.settings.AppEdition
 import app.malgyeol.feature.settings.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -35,16 +36,20 @@ internal fun needsGuide(isSeen: Boolean, models: List<ModelStatus>?): Boolean =
 
 @HiltViewModel
 class ModelGuideViewModel @Inject constructor(
-    manager: ModelManager,
+    downloads: ModelDownloads,
     private val settings: ModelSettings,
     edition: AppEdition,
 ) : ViewModel() {
-    val isNeeded: StateFlow<Boolean> = combine(settings.isGuideSeen, manager.statuses) { isSeen, models ->
-        !edition.canUseNetwork && needsGuide(isSeen, models)
+    /** 닫았다고 적지 못해도 창은 닫는다. 다시 켜면 한 번 더 뜬다. */
+    private val isClosed = MutableStateFlow(false)
+
+    val isNeeded: StateFlow<Boolean> = combine(settings.isGuideSeen, isClosed, downloads.statuses) { isSeen, isClosed, models ->
+        !edition.canUseNetwork && needsGuide(isSeen || isClosed, models)
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun close() {
+        isClosed.value = true
         viewModelScope.launch { settings.markGuideSeen() }
     }
 }

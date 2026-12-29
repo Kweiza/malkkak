@@ -81,6 +81,7 @@ internal fun TermDialog(
                 label = stringResource(R.string.dictionary_term),
                 error = refusal?.takeIf { isAboutHeard == false }?.let { resources.whyRefused(it.reason) },
                 singleLine = true,
+                isLocked = saving.isLocked,
             )
             AppTextField(
                 heard, { heard = it }, Modifier.fillMaxWidth(),
@@ -94,8 +95,9 @@ internal fun TermDialog(
                     if (it.reason == TermRefusal.Reason.TOO_MANY_READINGS) resources.whyRefused(it.reason) else resources.refusalText(it)
                 },
                 minLines = 2,
+                isLocked = saving.isLocked,
             )
-            if (folders.isNotEmpty()) FolderPicker(folderId, folders, currentFolderId) { folderId = it }
+            if (folders.isNotEmpty()) FolderPicker(folderId, folders, currentFolderId, isLocked = saving.isLocked) { folderId = it }
             if (onDelete != null) {
                 TextButton(
                     { isDeleting = true },
@@ -109,11 +111,11 @@ internal fun TermDialog(
 
 /** 지금 녹음의 폴더를 맨 앞에 둔다. */
 @Composable
-private fun FolderPicker(chosen: Long?, folders: List<Folder>, currentFolderId: Long?, onChoose: (Long?) -> Unit) {
+private fun FolderPicker(chosen: Long?, folders: List<Folder>, currentFolderId: Long?, isLocked: Boolean, onChoose: (Long?) -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     val everywhere = stringResource(R.string.dictionary_everywhere)
     Box {
-        FilledTonalButton({ isOpen = true }, Modifier.fillMaxWidth()) {
+        FilledTonalButton({ isOpen = true }, Modifier.fillMaxWidth(), enabled = !isLocked) {
             Text(folders.find { it.id == chosen }?.let { stringResource(R.string.dictionary_only_in, it.name) } ?: everywhere)
         }
         AppMenu(isOpen, { isOpen = false }) {

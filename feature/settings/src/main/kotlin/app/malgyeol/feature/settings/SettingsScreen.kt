@@ -85,16 +85,16 @@ class SettingsViewModel @Inject constructor(
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    fun update(processing: VoiceProcessing) {
-        viewModelScope.launch { settings.setProcessing(processing) }
+    fun changeProcessing(change: VoiceProcessing.() -> VoiceProcessing) {
+        viewModelScope.launch { settings.changeProcessing(change) }
     }
 
-    fun update(auto: AutoTranscription) {
+    fun setAuto(auto: AutoTranscription) {
         viewModelScope.launch { processingSettings.setAutoTranscription(auto) }
     }
 
-    fun update(defaults: TranscriptDefaults) {
-        viewModelScope.launch { processingSettings.setDefaults(defaults) }
+    fun changeDefaults(change: TranscriptDefaults.() -> TranscriptDefaults) {
+        viewModelScope.launch { processingSettings.changeDefaults(change) }
     }
 }
 
@@ -106,9 +106,9 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
         // 자주 바꾸는 것부터 놓는다. 읽기 전에 아래 것만 먼저 그리면 곧 밀려 내려간다.
         val shown = transcription ?: return@SettingsPage
         SectionTitle(stringResource(R.string.settings_section_transcription))
-        Transcription(shown, viewModel::update, viewModel::update, onOpen)
+        Transcription(shown, viewModel::setAuto, viewModel::changeDefaults, onOpen)
         SectionTitle(stringResource(R.string.settings_section_processing))
-        Capture(processing, viewModel::update)
+        Capture(processing, viewModel::changeProcessing)
         SectionTitle(stringResource(R.string.settings_section_privacy))
         Panel {
             LockSwitch(viewModel.lock)
@@ -136,19 +136,19 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
 }
 
 @Composable
-private fun Capture(processing: VoiceProcessing, onChange: (VoiceProcessing) -> Unit) {
+private fun Capture(processing: VoiceProcessing, onChange: (VoiceProcessing.() -> VoiceProcessing) -> Unit) {
     Panel {
         SwitchRow(
             stringResource(R.string.settings_noise_title), stringResource(R.string.settings_noise_body), processing.noiseSuppression,
-        ) { onChange(processing.copy(noiseSuppression = it)) }
+        ) { isOn -> onChange { copy(noiseSuppression = isOn) } }
         PanelDivider()
         SwitchRow(
             stringResource(R.string.settings_gain_title), stringResource(R.string.settings_gain_body), processing.automaticGain,
-        ) { onChange(processing.copy(automaticGain = it)) }
+        ) { isOn -> onChange { copy(automaticGain = isOn) } }
         PanelDivider()
         SwitchRow(
             stringResource(R.string.settings_echo_title), stringResource(R.string.settings_echo_body), processing.echoCancellation,
-        ) { onChange(processing.copy(echoCancellation = it)) }
+        ) { isOn -> onChange { copy(echoCancellation = isOn) } }
     }
     Note(stringResource(R.string.settings_processing_note))
 }
@@ -157,7 +157,7 @@ private fun Capture(processing: VoiceProcessing, onChange: (VoiceProcessing) -> 
 private fun Transcription(
     choices: TranscriptionChoices,
     onAuto: (AutoTranscription) -> Unit,
-    onDefaults: (TranscriptDefaults) -> Unit,
+    onDefaults: (TranscriptDefaults.() -> TranscriptDefaults) -> Unit,
     onOpen: (SettingsPlace) -> Unit,
 ) {
     val (auto, defaults, missing, wordCount) = choices
@@ -186,12 +186,12 @@ private fun Transcription(
         PanelDivider()
         WideRow {
             TitleAndDescription(stringResource(R.string.settings_style_title), stringResource(R.string.settings_style_body))
-            ChoiceRow(TranscriptStyle.entries, defaults.style, { stringResource(it.label()) }, { onDefaults(defaults.copy(style = it)) })
+            ChoiceRow(TranscriptStyle.entries, defaults.style, { stringResource(it.label()) }, { style -> onDefaults { copy(style = style) } })
         }
         PanelDivider()
         SwitchRow(
             stringResource(R.string.settings_speakers_title), stringResource(R.string.settings_speakers_body), defaults.hasSpeakers,
-        ) { onDefaults(defaults.copy(hasSpeakers = it)) }
+        ) { isOn -> onDefaults { copy(hasSpeakers = isOn) } }
         PanelDivider()
         LinkRow(
             stringResource(R.string.settings_words_title),
@@ -207,7 +207,7 @@ private fun Transcription(
                         stringResource(language.label), stringResource(language.body),
                         isSelected = language == defaults.language,
                         inset = SheetPadding,
-                        onSelect = afterSheet(first = { onDefaults(defaults.copy(language = language)) }) { isPickingLanguage = false },
+                        onSelect = afterSheet(first = { onDefaults { copy(language = language) } }) { isPickingLanguage = false },
                     )
                 }
             }

@@ -13,7 +13,7 @@ android {
         minSdk = 34
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        missingDimensionStrategy("network", "offline")
+        missingDimensionStrategy("network", "online")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

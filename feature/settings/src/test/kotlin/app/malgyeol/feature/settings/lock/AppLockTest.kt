@@ -1,6 +1,9 @@
 package app.malgyeol.feature.settings.lock
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import app.malgyeol.core.common.SettingsFile
+import app.malgyeol.core.common.SpareSpace
+import app.malgyeol.core.database.EditRunner
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +24,8 @@ class AppLockTest {
     /** 앱을 새로 켠 것과 같다. 켠 동안 [use] 를 한다. */
     private fun launch(use: suspend (AppLock) -> Unit) = runBlocking {
         val scope = CoroutineScope(Dispatchers.IO + Job())
-        val lock = AppLock(PreferenceDataStoreFactory.create(scope = scope) { folder.root.resolve("lock.preferences_pb") }, scope) { now }
+        val store = PreferenceDataStoreFactory.create(scope = scope) { folder.root.resolve("lock.preferences_pb") }
+        val lock = AppLock(SettingsFile(store, EditRunner(SpareSpace(folder.root.resolve("spare")) { 0 }, scope)), scope) { now }
         withTimeout(10_000) { while (lock.isOn == null) delay(5) }
         use(lock)
         scope.coroutineContext.job.cancelAndJoin()

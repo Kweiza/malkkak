@@ -1,10 +1,13 @@
 package app.malgyeol.core.database
 
 import android.database.SQLException
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.SettingsFile
 import app.malgyeol.core.common.SpareSpace
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.RecordingQuery
@@ -84,6 +87,28 @@ class EditRunnerTest {
         assertThat(edits.hasFailed.value).isFalse()
         assertThat(File(folder.root, "spare").length()).isEqualTo(SpareSpace.BYTES)
         assertThat(edits.quietly { "적음" }).isEqualTo("적음")
+    }
+
+    @Test
+    fun `설정을 적지 못하면 알리고, 값은 적혀 있던 그대로다`() = runTest {
+        val place = folder.newFolder("settings")
+        val settings = SettingsFile(PreferenceDataStoreFactory.create { place.resolve("s.preferences_pb") }, edits)
+        val isOn = booleanPreferencesKey("on")
+        assertThat(settings.change { it[isOn] = true }).isTrue()
+
+        place.setWritable(false)
+        assertThat(settings.change { it[isOn] = false }).isFalse()
+        assertThat(settings.data.first()[isOn]).isTrue()
+        assertThat(edits.hasFailed.value).isTrue()
+
+        edits.acknowledgeFailure()
+        settings.note { it[isOn] = false }
+        assertThat(edits.hasFailed.value).isFalse() // 앱이 스스로 남기는 것은 알리지 않는다.
+        assertThat(settings.data.first()[isOn]).isTrue()
+
+        place.setWritable(true)
+        assertThat(settings.change { it[isOn] = false }).isTrue()
+        assertThat(settings.data.first()[isOn]).isFalse()
     }
 
     @Test

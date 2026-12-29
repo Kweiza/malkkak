@@ -1,6 +1,8 @@
 package app.malgyeol.e2e
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
@@ -19,6 +21,10 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.google.common.truth.Truth.assertThat
 import java.util.regex.Pattern
+
+/** 앱이 쓰는 모델의 id. */
+const val ASR_MODEL = "asr-q8_0"
+const val DIAR_MODEL = "diar-bf16"
 
 /** 사용자가 하는 동작을 이름으로 부른다. 화면 글이 바뀌면 여기만 고친다. */
 class MalgyeolRobot {
@@ -46,6 +52,31 @@ class MalgyeolRobot {
         awaitWindow()
     }
 
+    /** 모델이 없는 앱을 연다. 받자고 먼저 묻는 판에서는 나중에 받기로 한다. */
+    fun launchWithoutModels() {
+        launch()
+        if (canDownload) declineModels()
+    }
+
+    /** 「모델 설치」를 누르면 받을 수 있는 판은 받자고 묻고, 아닌 판은 파일을 고르는 모델 관리로 간다. 보고 돌아온다. */
+    fun visitModelInstall() {
+        tapText("모델 설치")
+        if (canDownload) return declineModels()
+        seeText("모델 관리")
+        device.pressBack()
+    }
+
+    private fun declineModels() {
+        tapText("나중에")
+        gone(By.text("나중에"))
+    }
+
+    /** 인터넷을 쓰는 판(online)이다. */
+    private val canDownload: Boolean by lazy {
+        val asked = instrumentation.context.packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+        Manifest.permission.INTERNET in asked.orEmpty()
+    }
+
     /** 막 켠 기기에서 처음 여는 앱은 몇십 초가 걸리기도 한다. */
     private fun awaitWindow() = on(By.pkg(packageName), LAUNCH_TIMEOUT_MILLIS) {}
 
@@ -70,15 +101,16 @@ class MalgyeolRobot {
     /**
      * 시험용 앱의 녹음과 DB 를 비운다. 실제로 쓰는 app.malgyeol 에서는 아무것도 하지 않는다.
      *
-     * 첫 실행 안내는 이미 본 것으로 둔다. 언제 뜰지 모르는 창이 누르려는 단추를 가리지 않게 한다.
+     * 첫 실행 안내는 이미 본 것으로 두고 [models] 를 심는다. 언제 뜰지 모르는 창이 누르려는 단추를 가리지 않게 한다.
      *
      * `pm clear` 는 쓰지 않는다. 시스템이 1초쯤 뒤에 최근 작업을 지우면서 그 사이 새로 연 앱까지 끈다.
      */
-    fun clearTestData() {
+    fun clearTestData(models: List<String> = emptyList()) {
         if (!packageName.endsWith(".debug")) return
         forceStop()
         shell("run-as $packageName rm -rf files databases")
         turnOn("models", "guide_seen")
+        models.forEach(::seedModel)
     }
 
     /** 설정 파일 [store] 의 예 · 아니요 하나를 켠다. DataStore 가 저장하는 꼴(protobuf) 그대로 적는다. 앱을 열기 전에 부른다. */
@@ -87,9 +119,9 @@ class MalgyeolRobot {
         writeAppFile("files/datastore/$store.preferences_pb", "\n${entry.length.toChar()}$entry")
     }
 
-    /** 아무것도 없는 앱을 열 수 있게 기기를 갖춘다. 앱은 열지 않는다. */
-    fun prepare() {
-        clearTestData()
+    /** 녹음이 하나도 없는 앱을 열 수 있게 기기를 갖춘다. 앱은 열지 않는다. */
+    fun prepare(models: List<String> = listOf(ASR_MODEL, DIAR_MODEL)) {
+        clearTestData(models)
         device.wakeUp()
         shell("wm dismiss-keyguard")
         // 앞 시험이 알림창을 연 채 실패했을 수 있다.
@@ -126,6 +158,11 @@ class MalgyeolRobot {
         )
     }
 
+    /** 앱을 열기 전에 부른다. */
+    fun removeModel(id: String) {
+        shell("run-as $packageName rm -r files/models/$id")
+    }
+
     fun readAppFile(path: String): String = shell("run-as $packageName cat $path")
 
     fun appFiles(path: String): String = shell("run-as $packageName find $path")
@@ -143,6 +180,34 @@ class MalgyeolRobot {
         // 틀린 SQL 의 까닭은 표준 오류로 나가 여기서 볼 수 없다. 끝까지 갔는지로 안다.
         check(said.endsWith(SQL_DONE)) { "SQL 이 끝까지 가지 않았다: $said" }
         return said.removeSuffix(SQL_DONE).trim()
+    }
+
+    /**
+     * 글을 다 쓰고 [button] 을 누른다. 다른 일이 DB 를 쓰고 있어 적는 데 시간이 걸리고, 그동안 더 친 글자는 들어가지 않는다.
+     *
+     * 앱은 3초를 기다리다 적지 못했다고 하므로 그 안에 놓아준다.
+     */
+    fun saveWhileTyping(button: String = "저장") {
+        tap(INPUT) // 글을 바로 넣은 칸에는 커서가 없어, 친 글자가 갈 데가 없다.
+        val written = textOf(By.copy(INPUT).focused(true))
+        writeAppFile(
+            HOLD_SCRIPT,
+            """
+            (echo 'BEGIN IMMEDIATE;'; echo '.system touch $HELD'; while [ -e $HOLD_SCRIPT ]; do sleep 0.1; done; echo 'COMMIT;') |
+                sqlite3 databases/malgyeol.db
+            """.trimIndent(),
+        )
+        val holder = instrumentation.uiAutomation.executeShellCommand("run-as $packageName sh $HOLD_SCRIPT") // 끝나기를 기다리지 않는다.
+        try {
+            await("DB 를 쥐는 것") { Unit.takeIf { shell("run-as $packageName ls $HELD") == HELD } }
+            tapText(button)
+            shell("input text 123")
+            assertThat(textOf(By.copy(INPUT).focused(true))).isEqualTo(written)
+        } finally {
+            shell("run-as $packageName rm -f $HOLD_SCRIPT $HELD")
+            holder.close()
+        }
+        gone(By.text(button))
     }
 
     /** 메모리가 모자라 시스템이 끈 것처럼 프로세스만 죽인다. 「강제 종료」와 달리 맡겨 둔 작업은 남는다. */
@@ -201,6 +266,11 @@ class MalgyeolRobot {
         seeText("저장하지 못했어요")
         tapText("확인")
         gone(By.text("저장하지 못했어요"))
+    }
+
+    /** 앱이 모자랄 때 쓰려고 잡아 둔 자리도 없앤다. */
+    fun dropSpareSpace() {
+        shell("run-as $packageName truncate -s 0 files/spare")
     }
 
     private fun freeKilobytes(): Long = shell("df -k /data/local/tmp").lines().last().split(Regex("\\s+"))[3].toLong()
@@ -331,15 +401,25 @@ class MalgyeolRobot {
         if (device.wait(Until.hasObject(selector), AWAY_MILLIS)) throw AssertionError("보이지 말아야 한다: $selector")
     }
 
+    /** 아래에서 올라온 창을 뒤로 가기로 내린다. 자판이 올라와 있으면 첫 번째는 자판만 내린다. */
+    fun closeSheet() {
+        val sheet = By.desc("Close sheet")
+        see(sheet)
+        repeat(3) {
+            device.pressBack()
+            if (device.wait(Until.gone(sheet), AWAY_MILLIS)) return
+        }
+        throw AssertionError("창이 내려가지 않았다")
+    }
+
     /** 입력창에 [text] 를 넣는다. 여럿이면 위에서 [field] 번째(0 부터)에 넣는다. */
     fun typeText(text: String, field: Int = 0) {
-        val input = By.clazz("android.widget.EditText")
-        on(input) {
+        on(INPUT) {
             // 창이 올라오는 동안에는 찾자마자 없어질 수 있다.
-            val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
+            val fields = device.findObjects(INPUT).sortedBy { it.visibleBounds.top }
             (fields.getOrNull(field) ?: throw StaleObjectException()).text = text
         }
-        if (text.isNotEmpty()) see(By.clazz("android.widget.EditText").text(text))
+        if (text.isNotEmpty()) see(By.copy(INPUT).text(text))
         awaitKeyboard()
     }
 
@@ -482,12 +562,15 @@ class MalgyeolRobot {
         const val SQL_FILE = "files/statements.sql"
         const val SQL_DONE = "끝까지 실행함"
         const val FILLER = "/data/local/tmp/malgyeol_filler"
+        const val HOLD_SCRIPT = "files/hold.sh"
+        const val HELD = "files/held"
         const val TIMEOUT_MILLIS = 40_000L
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L
         const val SETTLE_CHECKS = 20
         const val SETTLE_MILLIS = 150L
         const val AWAY_MILLIS = 3_000L
         const val KEYBOARD_MILLIS = 3_000L
+        val INPUT: BySelector = By.clazz("android.widget.EditText")
         val SAVED_LENGTH: Pattern = Pattern.compile("\\d+초 · .*무손실")
         val CLOCK: Pattern = Pattern.compile("(\\d+:)?\\d{2}:\\d{2}")
     }

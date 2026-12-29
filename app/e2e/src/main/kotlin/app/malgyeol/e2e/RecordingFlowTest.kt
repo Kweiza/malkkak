@@ -38,7 +38,7 @@ class RecordingFlowTest {
         // 되살린 길이는 죽기 직전에 본 시계보다 짧지 않아야 한다.
         assertThat(app.savedSeconds()).isAtLeast(before)
         app.seeText("북마크")
-        app.seeText("전사 모델이 없어요")
+        app.seeText("아직 전사하지 않았어요")
 
         app.tapDescription("재생")
         app.see(By.desc("일시정지"))
@@ -79,7 +79,7 @@ class RecordingFlowTest {
         app.device.pressBack()
 
         app.launch()
-        app.seeText("전사 모델이 없어요")
+        app.seeText("아직 전사하지 않았어요")
         app.seeText("비어 있는 곳")
     }
 
@@ -136,6 +136,92 @@ class RecordingFlowTest {
     }
 
     @Test
+    fun 쓰던_메모는_최근_앱에서_쓸어내도_다시_열면_이어서_쓴다() {
+        app.startRecording()
+        app.waitForClock(atLeastSeconds = 1)
+        app.tapText("메모")
+        app.typeText("쓰다 만 생각")
+        app.swipeAway()
+
+        app.launch()
+        app.tapText("녹음 중")
+        app.seeText("쓰다 만 생각")
+        app.tapText("저장")
+        app.gone(By.text("저장"))
+        app.tapDescription("끝내기")
+        app.seeText("북마크와 메모")
+        app.seeText("쓰다 만 생각")
+    }
+
+    /** 메모 하나를 끝내 적지 못한 채 알림에서 녹음을 끝내고 앱으로 돌아온다. [seeds] 는 그 전에 DB 에 넣어 둔다. */
+    private fun endWithUnsavedMemo(vararg seeds: String) {
+        app.forceStop()
+        app.sql(seeds.toList() + refusing("INSERT", "markers", "NEW.text = '적지 못할 메모'"))
+        app.launch()
+        app.startRecording()
+        app.waitForClock(atLeastSeconds = 1)
+        app.tapText("메모")
+        app.typeText("적지 못할 메모")
+        app.device.pressHome()
+        app.device.openNotification()
+        app.tapText("끝내기")
+        app.device.pressBack()
+
+        app.launch()
+        app.acknowledgeNotSaved()
+        app.seeText("적지 못할 메모")
+    }
+
+    private fun saveInstead() {
+        app.typeText("예산 다시 보기")
+        app.tapText("저장")
+        app.gone(By.text("저장"))
+        app.forceStop()
+        assertThat(app.sql(listOf("SELECT text FROM markers"))).isEqualTo("예산 다시 보기")
+    }
+
+    @Test
+    fun 적지_못한_채_녹음이_끝나도_쓰던_메모를_다시_저장할_수_있다() {
+        endWithUnsavedMemo()
+        // 실수로 내려도 버리기 전에 묻는다.
+        app.closeSheet()
+        app.seeText("메모를 아직 저장하지 못했어요")
+        app.tapText("취소")
+        app.seeText("적지 못할 메모")
+        saveInstead()
+    }
+
+    @Test
+    fun 적지_못한_메모를_두고_휴지통에_다녀올_수_있다() {
+        endWithUnsavedMemo(app.seedAudio("old", "지운 녹음", seconds = 1), "UPDATE recordings SET trashed_at = 0 WHERE id = 'old'")
+        app.closeSheet()
+        app.tapText("휴지통 열기")
+        app.seeText("지운 녹음")
+        app.rotated { app.staysAway(By.text("적지 못할 메모")) }
+        app.tapDescription("뒤로")
+        app.seeText("적지 못할 메모")
+        saveInstead()
+    }
+
+    @Test
+    fun 메모와_이름을_적는_동안에는_더_친_글자가_들어가지_않는다() {
+        app.startRecording()
+        app.waitForClock(atLeastSeconds = 1)
+        app.tapText("메모")
+        app.typeText("예산 다시 보기")
+        app.saveWhileTyping()
+        app.tapDescription("끝내기")
+        app.seeText("북마크와 메모")
+        app.seeText("예산 다시 보기")
+
+        app.tapDescription("더 보기")
+        app.tapText("이름 바꾸기")
+        app.typeText("주간 회의")
+        app.saveWhileTyping()
+        app.seeText("주간 회의")
+    }
+
+    @Test
     fun 소리가_들어오지_않아도_메모를_적었으면_녹음이_남는다() = app.recordWithoutSound {
         app.tapText("메모")
         app.typeText("다시 전화하기로")
@@ -146,7 +232,7 @@ class RecordingFlowTest {
         app.seeText("다시 전화하기로")
         // 들을 소리도 옮길 말도 없다. 메모를 눌러 들으라고도, 전사하라고도 하지 않는다.
         app.staysAway(By.clickable(true).hasDescendant(By.text("다시 전화하기로")))
-        app.staysAway(By.text("전사 모델이 없어요"))
+        app.staysAway(By.text("아직 전사하지 않았어요"))
         app.tapDescription("뒤로")
         app.see(By.textContains("소리 없음"))
     }
@@ -156,7 +242,7 @@ class RecordingFlowTest {
         app.startRecording()
         app.waitForClock(atLeastSeconds = 1)
         app.tapDescription("끝내기")
-        app.seeText("전사 모델이 없어요")
+        app.seeText("아직 전사하지 않았어요")
 
         app.tapDescription("더 보기")
         app.tapText("이름 바꾸기")

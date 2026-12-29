@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 빌드, 설치, 실행 확인을 한 번에 한다. 앱을 지우지 않으므로 기기에 있던 녹음은 그대로 남는다.
 #
-#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition offline|online] [--record | --transcript | --models]
+#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition online|offline] [--record | --transcript | --models]
 #
 #   기본    설치하고 열어 홈 화면이 그려졌는지, 튕기지 않았는지 본다. 마이크를 켜지 않는다.
 #   --record  실제로 녹음하는 시험(강제 종료와 복구 포함)까지 한다. debug 앱에서만 되고, 그 앱의 자료를 비운다.
@@ -20,7 +20,7 @@ readonly SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 readonly ADB="$SDK/platform-tools/adb"
 readonly ACTIVITY="app.malgyeol.MainActivity"
 
-serial="" build="release" edition="offline" suite=""
+serial="" build="release" edition="online" suite=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -s) serial="$2"; shift 2 ;;
@@ -68,6 +68,8 @@ install() {
   fail "설치하지 못했습니다: $(tail -1 <<<"$said")"
 }
 prop() { on_device getprop "$1"; }
+# 앞의 명령이 내놓은 것에 $1 이 있는가. grep -q 는 찾자마자 끝나 앞의 명령을 죽이고, pipefail 은 그것을 「없다」로 읽는다.
+has() { [[ "$(cat)" == *"$1"* ]]; }
 
 battery() { on_device dumpsys battery | awk -F': ' -v key="$1" '$1 ~ "^ *"key"$" { print $2 + 0; exit }'; }
 thermal() { on_device dumpsys thermalservice | awk -F': ' '/^Thermal Status/ { print $2 + 0; exit }'; }
@@ -97,20 +99,20 @@ tasks=(":app:assemble$variant")
 (cd "$ROOT" && ./gradlew -q "${tasks[@]}")
 apk="$ROOT/app/build/outputs/apk/$edition/$build/app-$edition-$build.apk"
 aapt2="$(ls -d "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)"
-"$aapt2" dump permissions "$apk" | grep -q 'android.permission.INTERNET' && has_internet=true || has_internet=false
+"$aapt2" dump permissions "$apk" | has 'android.permission.INTERNET' && has_internet=true || has_internet=false
 [ "$has_internet" = "$([ "$edition" = online ] && echo true || echo false)" ] || fail "$edition 판의 인터넷 권한이 어긋납니다."
 echo "$(basename "$apk") $(($(stat -f %z "$apk" 2>/dev/null || stat -c %s "$apk") / 1024 / 1024))MB, 인터넷 권한 $has_internet"
 
 say "설치"
 # 덮어 깔면 도는 앱이 꺼진다.
-if on_device dumpsys activity services "$package" | grep -q 'isForeground=true'; then fail "앱이 녹음하거나 처리하는 중입니다."; fi
+if on_device dumpsys activity services "$package" | has 'isForeground=true'; then fail "앱이 녹음하거나 처리하는 중입니다."; fi
 # 앱이 떠 있을 때 덮어 깔면 시스템이 앱을 다시 띄운다. 그것이 아래의 실행과 겹치면 홈이 떴는지 알 수 없다.
 on_device am force-stop "$package"
 install "$apk"
 
 if [ "$is_emulator" = 1 ]; then
   on_device "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd statusbar collapse"
-elif ! on_device "dumpsys power" | grep -q 'mWakefulness=Awake' || on_device "dumpsys activity activities" | grep -q 'mKeyguardShowing=true'; then
+elif ! on_device "dumpsys power" | has 'mWakefulness=Awake' || on_device "dumpsys activity activities" | has 'mKeyguardShowing=true'; then
   echo "화면이 꺼져 있거나 잠겨 있어 실행은 확인하지 않았습니다(미검증). 화면을 켠 뒤 다시 돌려 주세요."
   exit 3
 fi
@@ -131,13 +133,18 @@ echo "홈 화면 표시: ${drawn##*: }"
 sleep 5
 pid="$(on_device pidof "$package")"
 [ -n "$pid" ] || fail "앱이 5초 안에 꺼졌습니다."
-if on_device "logcat -d -b crash -T '$started_at'" | grep -q "Process: $package,"; then fail "튕긴 기록이 있습니다."; fi
+if on_device "logcat -d -b crash -T '$started_at'" | has "Process: $package,"; then fail "튕긴 기록이 있습니다."; fi
 echo "5초 뒤에도 살아 있음 (pid $pid), 튕긴 기록 없음"
 
 if [[ "$suite" = ModelInstallTest* ]]; then
+  # adb 서버가 다시 뜨면 이 길도 사라지므로 시험하는 동안에도 부른다. 이미 있으면 그대로다.
+  reach_server() { "$ADB" -s "$serial" reverse tcp:8099 tcp:8099 >/dev/null 2>&1 || true; }
   python3 "$ROOT/scripts/models/test_server.py" --port 8099 &
   server_pid=$!
   trap 'kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || true; "$ADB" -s "$serial" reverse --remove tcp:8099 2>/dev/null || true' EXIT
+  # 첫 시험부터 서버를 부른다. 열린 뒤에 시작한다.
+  for _ in $(seq 50); do (: <>/dev/tcp/127.0.0.1/8099) 2>/dev/null && break; sleep 0.2; done
+  reach_server
 fi
 
 if [ -n "$suite" ]; then
@@ -152,8 +159,7 @@ if [ -n "$suite" ]; then
   shown=0 passed="" ended=""
   while [ -z "$ended" ]; do
     sleep 3
-    # adb 서버가 다시 뜨면 시험 서버로 가는 길도 사라진다. 이미 있으면 그대로다.
-    [[ "$suite" != ModelInstallTest* ]] || "$ADB" -s "$serial" reverse tcp:8099 tcp:8099 >/dev/null 2>&1 || true
+    [[ "$suite" != ModelInstallTest* ]] || reach_server
     while IFS= read -r line; do
       shown=$((shown + 1))
       [[ "$line" == "OK ("* ]] && passed=1

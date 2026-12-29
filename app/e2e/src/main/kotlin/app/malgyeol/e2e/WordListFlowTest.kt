@@ -85,6 +85,24 @@ class WordListFlowTest {
     }
 
     @Test
+    fun 적는_동안에는_더_친_글자가_들어가지_않는다() {
+        app.tapText("단어 넣기")
+        app.typeText("클로바노트", field = 0)
+        app.saveWhileTyping()
+        app.seeText("단어 1개")
+        app.seeText("클로바노트")
+
+        app.tapDescription("더 보기")
+        app.tapText("여러 개 붙여 넣기")
+        app.typeText("말결")
+        app.saveWhileTyping("단어 1개 넣기")
+        app.seeText("단어 1개를 넣었어요")
+        app.tapText("확인")
+        app.seeText("단어 2개")
+        app.seeText("말결")
+    }
+
+    @Test
     fun 여러_개를_붙여_넣고_찾아서_지운다() {
         app.tapDescription("더 보기")
         app.tapText("여러 개 붙여 넣기")

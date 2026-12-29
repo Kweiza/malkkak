@@ -162,6 +162,7 @@ fun NameDialog(title: String, initial: String, onSave: suspend (String) -> Boole
             error = error,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (canSave) save() }),
+            isLocked = saving.isLocked,
         )
     }
 }

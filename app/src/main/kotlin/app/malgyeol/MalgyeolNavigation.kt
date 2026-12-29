@@ -8,12 +8,14 @@ import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import app.malgyeol.feature.export.ExportNoticeHost
@@ -102,7 +104,7 @@ fun MalgyeolNavigation(
             val found = if (lineId != null && query != null) FoundPlace(lineId, query) else null
             TranscriptRoute(
                 id, found, onClose = close, onExport = { openExport(id) },
-                onOpenModels = { if (!download.askMissing()) openModels() },
+                onInstallModels = { if (!download.askMissing()) openModels() }, onManageModels = openModels,
             )
         }
         composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
@@ -128,6 +130,7 @@ fun MalgyeolNavigation(
         composable<Speed> { BenchmarkRoute(onClose = back) }
     }
 
+    val place by navigation.currentBackStackEntryAsState()
     RecordingOutcomeHost(
         onSettled = { savedId ->
             // 녹음 화면에 있었으면 방금 녹음한 것으로 옮긴다. 다른 화면을 보고 있었으면 그대로 둔다.
@@ -135,6 +138,7 @@ fun MalgyeolNavigation(
             if (savedId == null) close() else navigation.navigate(Transcript(savedId)) { popUpTo(Home) }
         },
         onOpenTrash = openTrash,
+        isFreeingSpace = place?.destination?.hasRoute<Trash>() != false, // 화면이 새로 만들어진 첫 순간에는 아직 모른다.
     )
     ModelGuideHost(onOpenModels = openModels)
     ModelDownloadHost(download)

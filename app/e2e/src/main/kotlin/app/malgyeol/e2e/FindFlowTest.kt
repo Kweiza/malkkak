@@ -23,10 +23,12 @@ class FindFlowTest {
     @After
     fun tearDown() = app.forceStop()
 
-    private fun open(version: Int = LATEST, then: List<String> = emptyList(), models: List<String> = emptyList()) {
+    private fun open(version: Int = LATEST, then: List<String> = emptyList(), missing: String? = null) {
         app.seedRecording(TITLE, SECONDS, LINES, version, then)
-        models.forEach(app::seedModel)
-        app.launch()
+        if (missing == null) app.launch() else {
+            app.removeModel(missing)
+            app.launchWithoutModels()
+        }
         app.seeText(TITLE)
     }
 
@@ -123,20 +125,22 @@ class FindFlowTest {
 
     @Test
     fun 화자_모델이_없으면_시작하기_전에_고른다() {
-        open(then = listOf("DELETE FROM processing_runs"), models = listOf(ASR_MODEL))
+        open(then = listOf("DELETE FROM processing_runs"), missing = DIAR_MODEL)
         app.gone(speakers(3))
         app.tapText(TITLE)
         app.seeText("아직 전사하지 않았어요")
         app.gone(By.text("처음부터 다시 전사"))
         app.tapText("전사 시작")
         app.seeText("화자 나누기 모델이 없어요")
-        app.tapText("모델 설치")
-        app.seeText("모델 관리")
-        app.device.pressBack()
+        app.visitModelInstall()
 
         app.tapText("전사 시작")
         app.tapText("화자 없이 전사")
         app.gone(By.text("전사 시작"))
+        // 심은 모델은 껍데기라 열지 못한다. 없는 화자 모델을 받자고 묻지 않고, 있는 전사 모델을 살피러 간다.
+        app.see(By.textStartsWith("모델 파일을 열지 못했어요"))
+        app.tapText("모델 관리")
+        app.seeText("말을 글로 옮기는 모델")
         app.forceStop()
         assertThat(app.sql(listOf("SELECT group_concat(stage, ' ') FROM (SELECT stage FROM processing_runs ORDER BY id)"))).isEqualTo("TRANSCRIBE DIARIZE")
     }
@@ -147,7 +151,7 @@ class FindFlowTest {
             "UPDATE processing_runs SET state = 'SKIPPED' WHERE stage = 'DIARIZE'",
             "UPDATE utterances SET speaker_id = NULL", "UPDATE word_speakers SET speaker_id = NULL", "DELETE FROM speakers",
         )
-        open(then = skipped)
+        open(then = skipped, missing = DIAR_MODEL)
         app.gone(By.textContains("명"))
         app.tapText(TITLE)
         app.seeText("화자는 나누지 못했어요")
@@ -178,8 +182,6 @@ class FindFlowTest {
         const val SECONDS = 90
         const val LISTEN_TIMEOUT_MILLIS = 30_000L
         const val FIND = "제목과 내용에서 찾기"
-        const val ASR_MODEL = "asr-q8_0"
-        const val DIAR_MODEL = "diar-bf16"
 
         val LINES = listOf(
             Spoken(0, 1000 to "오늘", 1500 to "회의를", 2000 to "시작합니다"),

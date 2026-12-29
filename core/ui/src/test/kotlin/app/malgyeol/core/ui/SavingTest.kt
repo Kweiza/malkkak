@@ -21,10 +21,12 @@ class SavingTest {
         press()
         runCurrent()
         assertThat(writes to closes).isEqualTo(1 to 0)
+        assertThat(saving.isLocked).isTrue()
 
         disk.complete(true)
         runCurrent()
         assertThat(closes).isEqualTo(1)
+        assertThat(saving.isLocked).isTrue() // 닫히는 동안 친 글도 남지 않는다.
         press()
         runCurrent()
         assertThat(writes to closes).isEqualTo(1 to 1)
@@ -40,6 +42,7 @@ class SavingTest {
         press()
         runCurrent()
         assertThat(closes).isEqualTo(0)
+        assertThat(saving.isLocked).isFalse()
         press()
         runCurrent()
         assertThat(closes).isEqualTo(1)
