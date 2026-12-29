@@ -18,6 +18,8 @@ class RecordingFlowTest {
         app.clearTestData()
         app.device.wakeUp()
         app.shell("wm dismiss-keyguard")
+        // 앞 시험이 알림창을 연 채 실패했을 수 있다.
+        app.shell("cmd statusbar collapse")
         app.grantPermissions()
         app.launch()
     }
@@ -41,7 +43,7 @@ class RecordingFlowTest {
         // 되살린 길이는 죽기 직전에 본 시계보다 짧지 않아야 한다.
         assertThat(app.savedSeconds()).isAtLeast(before)
         app.seeText("북마크")
-        app.seeText("전사 준비 중")
+        app.seeText("전사 모델이 없어요")
 
         app.tapDescription("재생")
         app.see(By.desc("일시정지"))
@@ -81,7 +83,7 @@ class RecordingFlowTest {
         app.device.pressBack()
 
         app.launch()
-        app.seeText("전사 준비 중")
+        app.seeText("전사 모델이 없어요")
         app.seeText("비어 있는 곳")
     }
 
@@ -103,7 +105,7 @@ class RecordingFlowTest {
         app.startRecording()
         app.waitForClock(atLeastSeconds = 1)
         app.tapDescription("끝내기")
-        app.seeText("전사 준비 중")
+        app.seeText("전사 모델이 없어요")
 
         app.tapDescription("더 보기")
         app.tapText("이름 바꾸기")

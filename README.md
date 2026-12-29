@@ -2,13 +2,15 @@
 
 녹음, 한국어 전사, 화자 분리를 모두 휴대폰 안에서 하는 Android 앱입니다. 소리와 글은 기기를 떠나지 않습니다.
 
-지금 되는 것은 **녹음과 다시 듣기**입니다. 전사와 화자 분리는 엔진이 아직 앱에 붙지 않아, 앱도 「전사 준비 중」이라고 보여 줍니다.
-전사와 화자 분리에 쓸 모델은 앱의 설정 > 모델 관리에서 미리 설치할 수 있습니다. 방법은 [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) 에 있습니다.
+지금 되는 것은 **녹음, 다시 듣기, 한국어 전사, 화자 나누기**입니다. 전사와 화자 나누기에 쓸 모델은 앱의 설정 > 모델 관리에서 설치합니다. 방법은 [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) 에 있습니다.
+화자 이름 바꾸기, 글 고치기, 내보내기는 아직 없습니다.
 요구사항은 [docs/SPEC.md](docs/SPEC.md), 구조와 설계 까닭은 [ARCHITECTURE.md](ARCHITECTURE.md), 진행 상황은 [PROGRESS.md](PROGRESS.md) 에 있습니다.
 
 ## 준비물
 
 - JDK 17 이상(확인은 21 로 했습니다), Android SDK. 필요한 플랫폼(API 37.2)은 Gradle 이 스스로 받습니다.
+- NDK 27.1.12297006, SDK 의 CMake 3.22.1, `glslc`(셰이더 컴파일러, `brew install shaderc`)
+- 고정한 외부 소스: `scripts/asr/fetch_assets.py`, `scripts/diar/fetch_assets.sh` 가 `~/Developments/malgyeol/third_party` 에 받습니다. 다른 자리면 `MALGYEOL_HOME` 으로 알립니다.
 - Android 14(API 34) 이상, arm64-v8a 기기
 
 ```sh
@@ -59,6 +61,16 @@ scripts/android/verify_emulator.sh 34         # Android 14
 
 # 같은 에뮬레이터에서 모델 설치를 확인합니다. 이 컴퓨터의 시험 서버에서 받습니다.
 scripts/android/verify_emulator.sh 37.0 --models
+```
+
+두 엔진과 화자 배정을 앱과 같은 모양으로 묶어 PC 에서 만들고, 실제 모델로 견줍니다.
+
+```sh
+cmake -S native -B native/build/host -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build native/build/host
+ctest --test-dir native/build/host --output-on-failure
+
+# 에뮬레이터에 깔린 디버그 앱으로 끝까지 처리해 PC 결과와 견줍니다. --kill 은 네 번 죽이고 이어서도 해 봅니다.
+uv run scripts/android/verify_pipeline.py -s <serial> --kill a.wav b.wav
 ```
 
 - `verify_device.sh` 는 설치된 앱을 지우지 않습니다. 배터리가 30% 아래이거나 Thermal Status 가 3 이상이면 시작하지 않습니다.

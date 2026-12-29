@@ -1,0 +1,284 @@
+package app.malgyeol.core.database.dao
+
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.Query
+import androidx.room3.Transaction
+import androidx.room3.Upsert
+import app.malgyeol.core.database.entity.EngineStateEntity
+import app.malgyeol.core.database.entity.ProcessingRunEntity
+import app.malgyeol.core.database.entity.SpeakerActivityEntity
+import app.malgyeol.core.database.entity.SpeakerEntity
+import app.malgyeol.core.database.entity.TranscriptPieceEntity
+import app.malgyeol.core.database.entity.UtteranceEntity
+import app.malgyeol.core.database.entity.WordEntity
+import app.malgyeol.core.database.entity.WordSpeakerEntity
+import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.inference.ComputeDevice
+import kotlinx.coroutines.flow.Flow
+
+/** 받아 적은 구간 하나와 그 단어. */
+internal data class PieceRows(val piece: TranscriptPieceEntity, val words: List<WordEntity>)
+
+/**
+ * 처리 대기열과, 처리하면서 쌓는 결과.
+ *
+ * 결과와 「어디까지 했나」는 늘 한 트랜잭션에 들어간다. 앱이 언제 죽어도 둘이 어긋나지 않는다.
+ * 단어와 확률을 고치는 함수는 두지 않는다. 지우는 길은 단계나 녹음을 통째로 지우는 것뿐이다.
+ */
+@Dao
+internal interface ProcessingDao {
+    // ---- 대기열 ----
+
+    @Query("SELECT * FROM processing_runs ORDER BY id")
+    fun observeAll(): Flow<List<ProcessingRunEntity>>
+
+    @Query("SELECT * FROM processing_runs WHERE recording_id = :recordingId ORDER BY id")
+    fun observe(recordingId: String): Flow<List<ProcessingRunEntity>>
+
+    @Query("SELECT * FROM processing_runs WHERE id = :runId")
+    fun observeRun(runId: Long): Flow<ProcessingRunEntity?>
+
+    @Query("SELECT * FROM processing_runs WHERE id = :runId")
+    suspend fun run(runId: Long): ProcessingRunEntity?
+
+    @Query("SELECT * FROM processing_runs WHERE recording_id = :recordingId AND stage = :stage")
+    suspend fun run(recordingId: String, stage: RunStage): ProcessingRunEntity?
+
+    /** 앞 단계가 끝나지 않은 단계는 차례가 오지 않는다. */
+    @Query(
+        """
+        SELECT * FROM processing_runs AS run WHERE state = 'QUEUED' AND NOT EXISTS (
+            SELECT 1 FROM processing_runs AS earlier
+            WHERE earlier.recording_id = run.recording_id AND earlier.id < run.id AND earlier.state != 'DONE'
+        ) ORDER BY id LIMIT 1
+        """,
+    )
+    suspend fun next(): ProcessingRunEntity?
+
+    /** 앞서 만든 결과까지 지우고 처음부터 다시 줄을 세운다. */
+    @Transaction
+    suspend fun replaceRuns(recordingId: String, runs: List<ProcessingRunEntity>) {
+        deleteRuns(recordingId)
+        runs.forEach { insertRun(it) }
+    }
+
+    @Query("DELETE FROM processing_runs WHERE recording_id = :recordingId")
+    suspend fun deleteRuns(recordingId: String)
+
+    @Insert
+    suspend fun insertRun(run: ProcessingRunEntity): Long
+
+    @Query(
+        """
+        UPDATE processing_runs SET state = 'CANCELLED', pause_reason = NULL, updated_at = :now
+        WHERE recording_id = :recordingId AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
+        """,
+    )
+    suspend fun cancel(recordingId: String, now: Long)
+
+    @Query(
+        """
+        UPDATE processing_runs
+        SET state = 'QUEUED', pause_reason = NULL, error_code = NULL, error_detail = NULL, idle_starts = 0, updated_at = :now
+        WHERE recording_id = :recordingId AND state IN ('PAUSED', 'FAILED', 'CANCELLED')
+        """,
+    )
+    suspend fun requeue(recordingId: String, now: Long)
+
+    /** 헛돈 횟수가 [maxIdleStarts] 에 이른 것은 줄을 세우지 않고 멈춰 둔다. */
+    @Query(
+        """
+        UPDATE processing_runs SET
+            state = CASE WHEN idle_starts < :maxIdleStarts THEN 'QUEUED' ELSE 'PAUSED' END,
+            pause_reason = CASE WHEN idle_starts < :maxIdleStarts THEN NULL ELSE 'INTERRUPTED' END,
+            updated_at = :now
+        WHERE state IN ('RUNNING', 'PAUSED')
+        """,
+    )
+    suspend fun requeueLeftBehind(maxIdleStarts: Int, now: Long)
+
+    @Query("UPDATE processing_runs SET state = 'PAUSED', pause_reason = :reason, updated_at = :now WHERE state IN ('RUNNING', 'PAUSED')")
+    suspend fun pauseAll(reason: String, now: Long)
+
+    @Query(
+        """
+        UPDATE processing_runs
+        SET state = 'QUEUED', pause_reason = NULL, updated_at = :now WHERE pause_reason = 'TIME_LIMIT'
+        """,
+    )
+    suspend fun requeueTimeLimited(now: Long)
+
+    // ---- 한 단계를 도는 동안. 그 사이 취소되거나 지워졌으면 0 을 돌려주고 아무것도 바꾸지 않는다 ----
+
+    @Query(
+        """
+        UPDATE processing_runs SET state = 'RUNNING', pause_reason = NULL, error_code = NULL, error_detail = NULL,
+            requested_device = :device, total_samples = :totalSamples, idle_starts = idle_starts + 1, updated_at = :now
+        WHERE id = :runId AND state = 'QUEUED'
+        """,
+    )
+    suspend fun begin(runId: Long, device: ComputeDevice, totalSamples: Long, now: Long): Int
+
+    @Query(
+        """
+        UPDATE processing_runs SET engine_model_id = :modelId, engine_model_revision = :modelRevision,
+            engine_model_sha256 = :modelSha256, engine_precision = :precision, engine_runtime = :runtime,
+            engine_settings = :settings, engine_device_name = :deviceName, updated_at = :now
+        WHERE id = :runId
+        """,
+    )
+    suspend fun setEngine(
+        runId: Long,
+        modelId: String,
+        modelRevision: String,
+        modelSha256: String,
+        precision: String,
+        runtime: String,
+        settings: String,
+        deviceName: String,
+        now: Long,
+    )
+
+    /** 살아 있는 단계([RunState.RUNNING][app.malgyeol.core.database.model.RunState.RUNNING], PAUSED)의 상태만 바꾼다. */
+    @Query(
+        """
+        UPDATE processing_runs SET state = :state, pause_reason = :pauseReason, error_code = :errorCode,
+            error_detail = :errorDetail, updated_at = :now
+        WHERE id = :runId AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
+        """,
+    )
+    suspend fun setState(
+        runId: Long,
+        state: String,
+        pauseReason: String?,
+        errorCode: String?,
+        errorDetail: String?,
+        now: Long,
+    ): Int
+
+    /** 구간과 단어의 순번은 여기서 정한다. */
+    @Transaction
+    suspend fun commitPieces(runId: Long, pieces: List<PieceRows>, nextSample: Long, now: Long) {
+        for ((piece, words) in pieces) {
+            val ordinal = pieceCount(runId)
+            val firstWord = wordCount(runId)
+            insertPiece(piece.copy(ordinal = ordinal))
+            insertWords(words.mapIndexed { i, word -> word.copy(ordinal = firstWord + i, piece = ordinal) })
+        }
+        advance(runId, nextSample, now)
+    }
+
+    @Transaction
+    suspend fun commitActivity(activity: SpeakerActivityEntity, state: EngineStateEntity, nextSample: Long, now: Long) {
+        insertActivity(activity)
+        saveEngineState(state)
+        advance(activity.runId, nextSample, now)
+    }
+
+    /** 이 단계의 결과를 모두 지우고 처음으로 돌린다. */
+    @Transaction
+    suspend fun reset(runId: Long, now: Long) {
+        deletePieces(runId)
+        deleteActivity(runId)
+        deleteEngineState(runId)
+        clearProgress(runId, now)
+    }
+
+    @Transaction
+    suspend fun finish(runId: Long, device: ComputeDevice?, acceleratorShare: Double, now: Long) {
+        deleteEngineState(runId)
+        markDone(runId, device, acceleratorShare, now)
+    }
+
+    @Transaction
+    suspend fun finishWithSpeakers(
+        runId: Long,
+        device: ComputeDevice?,
+        acceleratorShare: Double,
+        slots: List<Int>,
+        now: Long,
+        rows: (speakerIds: Map<Int, Long>) -> Pair<List<WordSpeakerEntity>, List<UtteranceEntity>>,
+    ) {
+        val ids = insertSpeakers(slots.map { SpeakerEntity(runId = runId, slot = it) })
+        val (wordSpeakers, utterances) = rows(slots.zip(ids).toMap())
+        insertWordSpeakers(wordSpeakers)
+        insertUtterances(utterances)
+        finish(runId, device, acceleratorShare, now)
+    }
+
+    // ---- 이어서 하거나 다음 단계가 읽을 것 ----
+
+    @Query("SELECT state FROM engine_states WHERE run_id = :runId")
+    suspend fun engineState(runId: Long): ByteArray?
+
+    @Query("SELECT * FROM words WHERE run_id = :runId ORDER BY ordinal")
+    suspend fun words(runId: Long): List<WordEntity>
+
+    /** 글이 있는데 시각을 모르는 구간과, 전사하지 못한 구간. */
+    @Query(
+        """
+        SELECT * FROM transcript_pieces AS piece WHERE run_id = :runId AND (text != '' OR is_failed) AND NOT EXISTS (
+            SELECT 1 FROM words WHERE words.run_id = piece.run_id AND words.piece = piece.ordinal
+        ) ORDER BY ordinal
+        """,
+    )
+    suspend fun untimedPieces(runId: Long): List<TranscriptPieceEntity>
+
+    /** 한 번에 하나만 읽는다. 한 시간이면 모두 합해 약 11.5MB 다. */
+    @Query("SELECT * FROM speaker_activity WHERE run_id = :runId AND first_frame > :after ORDER BY first_frame LIMIT 1")
+    suspend fun activityAfter(runId: Long, after: Long): SpeakerActivityEntity?
+
+    // ---- 위의 묶음 안에서만 쓰는 조각 ----
+
+    @Query("SELECT COUNT(*) FROM transcript_pieces WHERE run_id = :runId")
+    suspend fun pieceCount(runId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM words WHERE run_id = :runId")
+    suspend fun wordCount(runId: Long): Int
+
+    @Insert
+    suspend fun insertPiece(piece: TranscriptPieceEntity)
+
+    @Insert
+    suspend fun insertWords(words: List<WordEntity>)
+
+    @Insert
+    suspend fun insertActivity(activity: SpeakerActivityEntity)
+
+    @Upsert
+    suspend fun saveEngineState(state: EngineStateEntity)
+
+    @Insert
+    suspend fun insertSpeakers(speakers: List<SpeakerEntity>): List<Long>
+
+    @Insert
+    suspend fun insertWordSpeakers(wordSpeakers: List<WordSpeakerEntity>)
+
+    @Insert
+    suspend fun insertUtterances(utterances: List<UtteranceEntity>)
+
+    @Query("UPDATE processing_runs SET processed_samples = :nextSample, idle_starts = 0, updated_at = :now WHERE id = :runId")
+    suspend fun advance(runId: Long, nextSample: Long, now: Long)
+
+    @Query("UPDATE processing_runs SET processed_samples = 0, updated_at = :now WHERE id = :runId")
+    suspend fun clearProgress(runId: Long, now: Long)
+
+    @Query(
+        """
+        UPDATE processing_runs SET state = 'DONE', pause_reason = NULL, used_device = :device,
+            accelerator_share = :acceleratorShare, processed_samples = total_samples, updated_at = :now
+        WHERE id = :runId
+        """,
+    )
+    suspend fun markDone(runId: Long, device: ComputeDevice?, acceleratorShare: Double, now: Long)
+
+    @Query("DELETE FROM transcript_pieces WHERE run_id = :runId")
+    suspend fun deletePieces(runId: Long)
+
+    @Query("DELETE FROM speaker_activity WHERE run_id = :runId")
+    suspend fun deleteActivity(runId: Long)
+
+    @Query("DELETE FROM engine_states WHERE run_id = :runId")
+    suspend fun deleteEngineState(runId: Long)
+}

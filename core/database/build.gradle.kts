@@ -15,6 +15,7 @@ room3 {
 
 dependencies {
     testImplementation(libs.robolectric)
+    api(project(":core:inference"))
     implementation(project(":core:common"))
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.sqlite.bundled)

@@ -3,24 +3,30 @@ package app.malgyeol.feature.transcript
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -34,9 +40,9 @@ import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.Gap
 import app.malgyeol.core.database.model.GapKind
 import app.malgyeol.core.database.model.Marker
+import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingState
-import app.malgyeol.core.inference.EngineAvailability
 import app.malgyeol.core.ui.BackButton
 import app.malgyeol.core.ui.FolderChoice
 import app.malgyeol.core.ui.Panel
@@ -54,7 +60,7 @@ import app.malgyeol.core.ui.R as UiR
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TranscriptRoute(recordingId: String, onClose: () -> Unit) {
+fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onOpenModels: () -> Unit) {
     val viewModel = hiltViewModel<TranscriptViewModel, TranscriptViewModel.Factory>(key = recordingId) {
         it.create(recordingId)
     }
@@ -63,7 +69,10 @@ fun TranscriptRoute(recordingId: String, onClose: () -> Unit) {
     val playback by viewModel.player.state.collectAsStateWithLifecycle()
     val waveform by viewModel.waveform.collectAsStateWithLifecycle()
     val isRecorderBusy by viewModel.isRecorderBusy.collectAsStateWithLifecycle()
-    val availability by viewModel.transcriptionAvailability.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val hasModel by viewModel.hasModel.collectAsStateWithLifecycle()
+    val transcript by viewModel.transcript.collectAsStateWithLifecycle()
+    var isRestarting by rememberSaveable { mutableStateOf(false) }
 
     if (detail == DetailState.Deleted) LaunchedEffect(Unit) { onClose() }
     val shown = (detail as? DetailState.Shown)?.detail
@@ -90,35 +99,63 @@ fun TranscriptRoute(recordingId: String, onClose: () -> Unit) {
         },
     ) { insets ->
         if (shown == null) return@Scaffold
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(insets)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = ScreenPadding)
-                .padding(bottom = 24.dp),
+        val seek = { position: Long -> viewModel.player.seekTo(position, shown.recording.title) }
+        val lines = transcript?.lines.orEmpty()
+        LazyColumn(
+            Modifier.fillMaxSize().padding(insets),
+            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, bottom = 24.dp),
         ) {
-            Heading(shown.recording)
-            SectionTitle(stringResource(R.string.transcript_section_text))
-            Panel { TranscriptNotice(availability) }
+            item { Heading(shown.recording) }
+            val known = status
+            if (known != null && transcript != null && shown.recording.state == RecordingState.SAVED) {
+                item { SectionTitle(stringResource(R.string.transcript_section_text)) }
+                item {
+                    ProcessingPanel(
+                        status = known,
+                        hasModel = hasModel ?: return@item,
+                        onStart = viewModel::transcribe,
+                        onStop = viewModel::stopProcessing,
+                        onResume = viewModel::resumeProcessing,
+                        onOpenModels = onOpenModels,
+                    )
+                }
+                if (known == ProcessingStatus.Done && lines.isEmpty()) {
+                    item { Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(20.dp)) } }
+                }
+                if (lines.isNotEmpty()) {
+                    item { Legend(lines) }
+                    if (known != ProcessingStatus.Done) item { Spacer(Modifier.height(12.dp)) }
+                    transcriptLines(lines, if (playback.isPlaying) lines.at(playback.positionMillis)?.id else null, seek)
+                }
+                if (known == ProcessingStatus.Done || known.waitsForUser) {
+                    item {
+                        TextButton({ isRestarting = true }, Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                            Text(stringResource(R.string.transcript_restart))
+                        }
+                    }
+                }
+            }
             if (shown.markers.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.transcript_section_markers))
-                Panel {
-                    shown.markers.forEach { marker ->
-                        MarkerRow(
-                            marker,
-                            onClick = { viewModel.player.seekTo(marker.positionMillis, shown.recording.title) },
-                            onDelete = { viewModel.editor.deleteMarker(marker.id) },
-                        )
+                item { SectionTitle(stringResource(R.string.transcript_section_markers)) }
+                item {
+                    Panel {
+                        shown.markers.forEach { marker ->
+                            MarkerRow(
+                                marker,
+                                onClick = { seek(marker.positionMillis) },
+                                onDelete = { viewModel.editor.deleteMarker(marker.id) },
+                            )
+                        }
                     }
                 }
             }
             if (shown.gaps.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.transcript_section_gaps))
-                Panel(Modifier.padding(bottom = 4.dp)) { shown.gaps.forEach { GapRow(it) } }
+                item { SectionTitle(stringResource(R.string.transcript_section_gaps)) }
+                item { Panel(Modifier.padding(bottom = 4.dp)) { shown.gaps.forEach { GapRow(it) } } }
             }
         }
     }
+    if (isRestarting) RestartDialog(onRestart = viewModel::transcribe, onDismiss = { isRestarting = false })
 }
 
 @Composable
@@ -166,19 +203,6 @@ private fun Heading(recording: Recording) {
         }
         if (notice != null) Text(stringResource(notice), style = MaterialTheme.typography.bodyMedium)
     }
-}
-
-/** 전사 결과가 놓일 자리. 결과가 없을 때 왜 없는지를 있는 그대로 말한다. */
-@Composable
-private fun TranscriptNotice(availability: EngineAvailability) {
-    val (title, body) = when (availability) {
-        EngineAvailability.NotIncluded ->
-            R.string.transcript_engine_missing_title to R.string.transcript_engine_missing_body
-        EngineAvailability.ModelMissing ->
-            R.string.transcript_model_missing_title to R.string.transcript_model_missing_body
-        is EngineAvailability.Ready -> R.string.transcript_waiting_title to R.string.transcript_waiting_body
-    }
-    TitleAndDescription(stringResource(title), stringResource(body), Modifier.padding(20.dp))
 }
 
 @Composable

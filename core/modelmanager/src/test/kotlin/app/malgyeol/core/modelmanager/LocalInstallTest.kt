@@ -2,8 +2,10 @@ package app.malgyeol.core.modelmanager
 
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
 import app.malgyeol.core.modelmanager.catalog.ModelId
+import app.malgyeol.core.modelmanager.catalog.ModelTask
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
@@ -39,10 +41,22 @@ class LocalInstallTest {
     }
 
     @Test
+    fun `쓰지 않는 모델의 파일은 설치하지 않고, 전에 설치한 것도 엔진에 내주지 않는다`() = runBlocking<Unit> {
+        TestApp(folder.newFolder("f16"), spec(bytes, ModelId.ASR_F16)).use { f16 ->
+            val uri = picked("f16.gguf", bytes)
+            assertThat(f16.manager.installFiles(listOf(uri))).containsExactly("f16.gguf")
+            // 앱을 업데이트하기 전에 맡긴 설치가 이제 끝난 경우.
+            f16.jobs.start(InstallRequest.LocalFile(ModelId.ASR_F16, uri))
+            f16.awaitInstalled()
+            assertThat(f16.manager.available(ModelTask.TRANSCRIPTION).first()).isEmpty()
+        }
+    }
+
+    @Test
     fun `크기만 같은 다른 파일은 앞에서 알아채고 멈춘다`() = runBlocking<Unit> {
         app.manager.installFiles(listOf(picked("other.gguf", modelBytes(seed = 9))))
         assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.WRONG_FILE))
-        assertThat(app.manager.find(ModelId.ASR_F16)).isNull()
+        assertThat(app.manager.find(ModelId.ASR_Q8)).isNull()
     }
 
     @Test
@@ -58,9 +72,9 @@ class LocalInstallTest {
     @Test
     fun `앱이 죽었다 떠도 같은 파일에서 이어 간다`() = runBlocking<Unit> {
         val uri = picked("a.gguf", bytes)
-        app.jobs.scheduled[ModelId.ASR_F16] = InstallRequest.LocalFile(ModelId.ASR_F16, uri)
+        app.jobs.scheduled[ModelId.ASR_Q8] = InstallRequest.LocalFile(ModelId.ASR_Q8, uri)
         app.await { it.activity is InstallActivity.Waiting }
-        app.jobs.execute(app.jobs.scheduled.getValue(ModelId.ASR_F16))
+        app.jobs.execute(app.jobs.scheduled.getValue(ModelId.ASR_Q8))
         app.awaitInstalled()
         Unit
     }
@@ -68,7 +82,7 @@ class LocalInstallTest {
     @Test
     fun `읽던 파일이 사라지면 까닭을 알린다`() = runBlocking<Unit> {
         app.await { true }
-        app.jobs.start(InstallRequest.LocalFile(ModelId.ASR_F16, "/없는/파일"))
+        app.jobs.start(InstallRequest.LocalFile(ModelId.ASR_Q8, "/없는/파일"))
         assertThat(app.awaitProblem()).isEqualTo(InstallProblem(Kind.FILE_UNREADABLE))
     }
 }

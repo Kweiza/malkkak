@@ -2,9 +2,6 @@ package app.malgyeol.feature.settings.models
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.malgyeol.core.inference.EngineAvailability
-import app.malgyeol.core.inference.EngineProvider
-import app.malgyeol.core.inference.TranscriptionEngine
 import app.malgyeol.core.modelmanager.ModelManager
 import app.malgyeol.core.modelmanager.ModelSettings
 import app.malgyeol.core.modelmanager.ModelStatus
@@ -28,11 +25,9 @@ class ModelsViewModel @Inject constructor(
     private val manager: ModelManager,
     private val settings: ModelSettings,
     edition: AppEdition,
-    transcription: EngineProvider<@JvmSuppressWildcards TranscriptionEngine>,
 ) : ViewModel() {
     val canDownload: Boolean = edition.canUseNetwork
     val models: StateFlow<List<ModelStatus>?> = manager.statuses
-    val engine: StateFlow<EngineAvailability> = transcription.availability
 
     val isWifiOnly: StateFlow<Boolean> = settings.isWifiOnly.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 

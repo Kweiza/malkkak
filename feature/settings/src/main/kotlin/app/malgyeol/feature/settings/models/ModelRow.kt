@@ -36,6 +36,9 @@ internal fun ModelRow(status: ModelStatus, actions: List<ModelAction>, onAction:
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TitleAndDescription(stringResource(status.spec.id.title), status.summary())
+        if (!status.spec.id.isUsable) {
+            Text(stringResource(R.string.models_unusable), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
         status.activity?.let { activity ->
             Text(
                 resources.activityText(activity),

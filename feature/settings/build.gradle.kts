@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:inference"))
     implementation(project(":core:modelmanager"))
+    implementation(project(":core:processing"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
 

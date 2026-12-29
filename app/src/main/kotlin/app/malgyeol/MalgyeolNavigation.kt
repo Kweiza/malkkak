@@ -57,7 +57,7 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
             )
         }
         composable<Record> { RecordingRoute(onClose = close) }
-        composable<Transcript> { TranscriptRoute(it.toRoute<Transcript>().recordingId, onClose = close) }
+        composable<Transcript> { TranscriptRoute(it.toRoute<Transcript>().recordingId, onClose = close, onOpenModels = openModels) }
         composable<Settings> { SettingsRoute(onClose = close, onOpenModels = openModels) }
         composable<Models> { ModelsRoute(onClose = { navigation.popBackStack() }) }
     }

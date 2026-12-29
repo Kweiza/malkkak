@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "326432882cf47aba4ed73122a9bc64a4",
+    "identityHash": "a00d18f01eef85fe511003271f9d1526",
     "entities": [
       {
         "tableName": "folders",
@@ -320,7 +320,7 @@
       },
       {
         "tableName": "processing_runs",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `recording_id` TEXT NOT NULL, `stage` TEXT NOT NULL, `state` TEXT NOT NULL, `language` TEXT, `processed_ms` INTEGER NOT NULL, `total_ms` INTEGER NOT NULL, `error_code` TEXT, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `engine_model_id` TEXT NOT NULL, `engine_model_revision` TEXT NOT NULL, `engine_precision` TEXT NOT NULL, `engine_runtime` TEXT NOT NULL, `engine_backend` TEXT NOT NULL, FOREIGN KEY(`recording_id`) REFERENCES `recordings`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `recording_id` TEXT NOT NULL, `stage` TEXT NOT NULL, `state` TEXT NOT NULL, `language` TEXT, `style` TEXT, `requested_device` TEXT, `used_device` TEXT, `accelerator_share` REAL, `processed_samples` INTEGER NOT NULL, `total_samples` INTEGER NOT NULL, `pause_reason` TEXT, `error_code` TEXT, `error_detail` TEXT, `idle_starts` INTEGER NOT NULL, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `engine_model_id` TEXT, `engine_model_revision` TEXT, `engine_model_sha256` TEXT, `engine_precision` TEXT, `engine_runtime` TEXT, `engine_settings` TEXT, `engine_device_name` TEXT, FOREIGN KEY(`recording_id`) REFERENCES `recordings`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -352,21 +352,57 @@
             "affinity": "TEXT"
           },
           {
-            "fieldPath": "processedMillis",
-            "columnName": "processed_ms",
+            "fieldPath": "style",
+            "columnName": "style",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "requestedDevice",
+            "columnName": "requested_device",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "usedDevice",
+            "columnName": "used_device",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "acceleratorShare",
+            "columnName": "accelerator_share",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "processedSamples",
+            "columnName": "processed_samples",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "totalMillis",
-            "columnName": "total_ms",
+            "fieldPath": "totalSamples",
+            "columnName": "total_samples",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "pauseReason",
+            "columnName": "pause_reason",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "errorCode",
             "columnName": "error_code",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "errorDetail",
+            "columnName": "error_detail",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "idleStarts",
+            "columnName": "idle_starts",
+            "affinity": "INTEGER",
+            "notNull": true
           },
           {
             "fieldPath": "createdAt",
@@ -383,32 +419,37 @@
           {
             "fieldPath": "engine.modelId",
             "columnName": "engine_model_id",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "engine.modelRevision",
             "columnName": "engine_model_revision",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "engine.modelSha256",
+            "columnName": "engine_model_sha256",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "engine.precision",
             "columnName": "engine_precision",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "engine.runtime",
             "columnName": "engine_runtime",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
-            "fieldPath": "engine.backend",
-            "columnName": "engine_backend",
-            "affinity": "TEXT",
-            "notNull": true
+            "fieldPath": "engine.settings",
+            "columnName": "engine_settings",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "engine.deviceName",
+            "columnName": "engine_device_name",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -420,13 +461,22 @@
         "indices": [
           {
             "name": "index_processing_runs_recording_id_stage",
-            "unique": false,
+            "unique": true,
             "columnNames": [
               "recording_id",
               "stage"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_processing_runs_recording_id_stage` ON `${TABLE_NAME}` (`recording_id`, `stage`)"
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_processing_runs_recording_id_stage` ON `${TABLE_NAME}` (`recording_id`, `stage`)"
+          },
+          {
+            "name": "index_processing_runs_state",
+            "unique": false,
+            "columnNames": [
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_processing_runs_state` ON `${TABLE_NAME}` (`state`)"
           }
         ],
         "foreignKeys": [
@@ -444,8 +494,8 @@
         ]
       },
       {
-        "tableName": "processing_checkpoints",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `next_chunk` INTEGER NOT NULL, `processed_ms` INTEGER NOT NULL, `engine_state` BLOB, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`run_id`), FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "tableName": "engine_states",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `state` BLOB NOT NULL, PRIMARY KEY(`run_id`), FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "runId",
@@ -454,26 +504,9 @@
             "notNull": true
           },
           {
-            "fieldPath": "nextChunk",
-            "columnName": "next_chunk",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "processedMillis",
-            "columnName": "processed_ms",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "engineState",
-            "columnName": "engine_state",
-            "affinity": "BLOB"
-          },
-          {
-            "fieldPath": "updatedAt",
-            "columnName": "updated_at",
-            "affinity": "INTEGER",
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "BLOB",
             "notNull": true
           }
         ],
@@ -498,15 +531,9 @@
         ]
       },
       {
-        "tableName": "words",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `run_id` INTEGER NOT NULL, `ordinal` INTEGER NOT NULL, `start_ms` INTEGER NOT NULL, `end_ms` INTEGER NOT NULL, `text` TEXT NOT NULL, `confidence` REAL, `time_source` TEXT NOT NULL, FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "tableName": "transcript_pieces",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `ordinal` INTEGER NOT NULL, `begin_sample` INTEGER NOT NULL, `end_sample` INTEGER NOT NULL, `text` TEXT NOT NULL, `is_failed` INTEGER NOT NULL, PRIMARY KEY(`run_id`, `ordinal`), FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
           {
             "fieldPath": "runId",
             "columnName": "run_id",
@@ -516,6 +543,74 @@
           {
             "fieldPath": "ordinal",
             "columnName": "ordinal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "beginSample",
+            "columnName": "begin_sample",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endSample",
+            "columnName": "end_sample",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isFailed",
+            "columnName": "is_failed",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "run_id",
+            "ordinal"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "processing_runs",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "run_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "words",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `ordinal` INTEGER NOT NULL, `piece` INTEGER NOT NULL, `start_ms` INTEGER NOT NULL, `end_ms` INTEGER NOT NULL, `text` TEXT NOT NULL, `time_source` TEXT NOT NULL, PRIMARY KEY(`run_id`, `ordinal`), FOREIGN KEY(`run_id`, `piece`) REFERENCES `transcript_pieces`(`run_id`, `ordinal`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "runId",
+            "columnName": "run_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ordinal",
+            "columnName": "ordinal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "piece",
+            "columnName": "piece",
             "affinity": "INTEGER",
             "notNull": true
           },
@@ -538,11 +633,6 @@
             "notNull": true
           },
           {
-            "fieldPath": "confidence",
-            "columnName": "confidence",
-            "affinity": "REAL"
-          },
-          {
             "fieldPath": "timeSource",
             "columnName": "time_source",
             "affinity": "TEXT",
@@ -550,40 +640,43 @@
           }
         ],
         "primaryKey": {
-          "autoGenerate": true,
+          "autoGenerate": false,
           "columnNames": [
-            "id"
+            "run_id",
+            "ordinal"
           ]
         },
         "indices": [
           {
-            "name": "index_words_run_id_ordinal",
-            "unique": true,
+            "name": "index_words_run_id_piece",
+            "unique": false,
             "columnNames": [
               "run_id",
-              "ordinal"
+              "piece"
             ],
             "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_words_run_id_ordinal` ON `${TABLE_NAME}` (`run_id`, `ordinal`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_words_run_id_piece` ON `${TABLE_NAME}` (`run_id`, `piece`)"
           }
         ],
         "foreignKeys": [
           {
-            "table": "processing_runs",
+            "table": "transcript_pieces",
             "onDelete": "CASCADE",
             "onUpdate": "NO ACTION",
             "columns": [
-              "run_id"
+              "run_id",
+              "piece"
             ],
             "referencedColumns": [
-              "id"
+              "run_id",
+              "ordinal"
             ]
           }
         ]
       },
       {
         "tableName": "speaker_activity",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `chunk` INTEGER NOT NULL, `start_us` INTEGER NOT NULL, `frame_us` INTEGER NOT NULL, `frame_count` INTEGER NOT NULL, `speaker_count` INTEGER NOT NULL, `probabilities` BLOB NOT NULL, PRIMARY KEY(`run_id`, `chunk`), FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `first_frame` INTEGER NOT NULL, `frame_us` INTEGER NOT NULL, `speaker_count` INTEGER NOT NULL, `probabilities` BLOB NOT NULL, PRIMARY KEY(`run_id`, `first_frame`), FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "runId",
@@ -592,26 +685,14 @@
             "notNull": true
           },
           {
-            "fieldPath": "chunk",
-            "columnName": "chunk",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "startMicros",
-            "columnName": "start_us",
+            "fieldPath": "firstFrame",
+            "columnName": "first_frame",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
             "fieldPath": "frameMicros",
             "columnName": "frame_us",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "frameCount",
-            "columnName": "frame_count",
             "affinity": "INTEGER",
             "notNull": true
           },
@@ -632,7 +713,7 @@
           "autoGenerate": false,
           "columnNames": [
             "run_id",
-            "chunk"
+            "first_frame"
           ]
         },
         "foreignKeys": [
@@ -736,38 +817,54 @@
       },
       {
         "tableName": "word_speakers",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`word_id` INTEGER NOT NULL, `speaker_id` INTEGER NOT NULL, `probability` REAL NOT NULL, `overlap_ms` INTEGER NOT NULL, PRIMARY KEY(`word_id`, `speaker_id`), FOREIGN KEY(`word_id`) REFERENCES `words`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`speaker_id`) REFERENCES `speakers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`run_id` INTEGER NOT NULL, `word` INTEGER NOT NULL, `speaker_id` INTEGER, `confidence` REAL NOT NULL, `is_uncertain` INTEGER NOT NULL, `is_overlapped` INTEGER NOT NULL, `other_speaker_id` INTEGER, PRIMARY KEY(`run_id`, `word`), FOREIGN KEY(`run_id`, `word`) REFERENCES `words`(`run_id`, `ordinal`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`speaker_id`) REFERENCES `speakers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`other_speaker_id`) REFERENCES `speakers`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
         "fields": [
           {
-            "fieldPath": "wordId",
-            "columnName": "word_id",
+            "fieldPath": "runId",
+            "columnName": "run_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "word",
+            "columnName": "word",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
             "fieldPath": "speakerId",
             "columnName": "speaker_id",
-            "affinity": "INTEGER",
-            "notNull": true
+            "affinity": "INTEGER"
           },
           {
-            "fieldPath": "probability",
-            "columnName": "probability",
+            "fieldPath": "confidence",
+            "columnName": "confidence",
             "affinity": "REAL",
             "notNull": true
           },
           {
-            "fieldPath": "overlapMillis",
-            "columnName": "overlap_ms",
+            "fieldPath": "isUncertain",
+            "columnName": "is_uncertain",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "isOverlapped",
+            "columnName": "is_overlapped",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "otherSpeakerId",
+            "columnName": "other_speaker_id",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
-            "word_id",
-            "speaker_id"
+            "run_id",
+            "word"
           ]
         },
         "indices": [
@@ -779,6 +876,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_word_speakers_speaker_id` ON `${TABLE_NAME}` (`speaker_id`)"
+          },
+          {
+            "name": "index_word_speakers_other_speaker_id",
+            "unique": false,
+            "columnNames": [
+              "other_speaker_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_word_speakers_other_speaker_id` ON `${TABLE_NAME}` (`other_speaker_id`)"
           }
         ],
         "foreignKeys": [
@@ -787,10 +893,12 @@
             "onDelete": "CASCADE",
             "onUpdate": "NO ACTION",
             "columns": [
-              "word_id"
+              "run_id",
+              "word"
             ],
             "referencedColumns": [
-              "id"
+              "run_id",
+              "ordinal"
             ]
           },
           {
@@ -803,12 +911,23 @@
             "referencedColumns": [
               "id"
             ]
+          },
+          {
+            "table": "speakers",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "other_speaker_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
           }
         ]
       },
       {
         "tableName": "utterances",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `run_id` INTEGER NOT NULL, `first_word` INTEGER NOT NULL, `last_word` INTEGER NOT NULL, `start_ms` INTEGER NOT NULL, `end_ms` INTEGER NOT NULL, `speaker_id` INTEGER, `is_overlapped` INTEGER NOT NULL, `edited_text` TEXT, FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`speaker_id`) REFERENCES `speakers`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `run_id` INTEGER NOT NULL, `first_word` INTEGER, `last_word` INTEGER, `piece` INTEGER, `start_ms` INTEGER NOT NULL, `end_ms` INTEGER NOT NULL, `speaker_id` INTEGER, `edited_text` TEXT, FOREIGN KEY(`run_id`) REFERENCES `processing_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`speaker_id`) REFERENCES `speakers`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
         "fields": [
           {
             "fieldPath": "id",
@@ -825,14 +944,17 @@
           {
             "fieldPath": "firstWord",
             "columnName": "first_word",
-            "affinity": "INTEGER",
-            "notNull": true
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "lastWord",
             "columnName": "last_word",
-            "affinity": "INTEGER",
-            "notNull": true
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "piece",
+            "columnName": "piece",
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "startMillis",
@@ -850,12 +972,6 @@
             "fieldPath": "speakerId",
             "columnName": "speaker_id",
             "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "isOverlapped",
-            "columnName": "is_overlapped",
-            "affinity": "INTEGER",
-            "notNull": true
           },
           {
             "fieldPath": "editedText",
@@ -989,7 +1105,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '326432882cf47aba4ed73122a9bc64a4')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a00d18f01eef85fe511003271f9d1526')"
     ]
   }
 }

@@ -11,6 +11,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -88,6 +91,27 @@ fun SwitchRow(title: String, description: String, isOn: Boolean, onChange: (Bool
     ) {
         TitleAndDescription(title, description, Modifier.weight(1f))
         Switch(checked = isOn, onCheckedChange = null)
+    }
+}
+
+/** 두셋 가운데 하나를 고른다. */
+@Composable
+fun <T> ChoiceRow(
+    options: List<T>,
+    chosen: T,
+    label: @Composable (T) -> String,
+    onChoose: (T) -> Unit,
+    isEnabled: (T) -> Boolean = { true },
+) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, option ->
+            SegmentedButton(
+                selected = option == chosen,
+                onClick = { onChoose(option) },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                enabled = isEnabled(option),
+            ) { Text(label(option)) }
+        }
     }
 }
 

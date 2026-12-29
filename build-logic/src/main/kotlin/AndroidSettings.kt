@@ -11,6 +11,9 @@ internal object AndroidSettings {
     const val COMPILE_SDK_MINOR = 2
     const val TARGET_SDK = 37
     const val MIN_SDK = 34
+
+    /** scripts/asr 와 scripts/diar 가 엔진을 검사할 때 쓰는 판과 같다. 앱 모듈도 이것으로 라이브러리의 기호를 벗긴다. */
+    const val NDK = "27.1.12297006"
     val JAVA = JavaVersion.VERSION_17
 }
 
@@ -23,6 +26,7 @@ internal fun CommonExtension.applyCommonSettings() {
     compileSdk {
         version = release(AndroidSettings.COMPILE_SDK) { minorApiLevel = AndroidSettings.COMPILE_SDK_MINOR }
     }
+    ndkVersion = AndroidSettings.NDK
     defaultConfig.apply {
         minSdk = AndroidSettings.MIN_SDK
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

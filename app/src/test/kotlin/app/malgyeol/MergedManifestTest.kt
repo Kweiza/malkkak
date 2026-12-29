@@ -54,12 +54,22 @@ class MergedManifestTest {
     }
 
     @Test
-    fun `녹음 서비스는 밖에서 부를 수 없고 마이크 형으로 선언되어 있다`() {
+    fun `우리 서비스는 밖에서 부를 수 없고 하는 일에 맞는 종류로 선언되어 있다`() {
         val services = manifest.elements("service").associateBy { it.android("name") }
-        val recording = services.getValue("app.malgyeol.feature.recording.RecordingService")
-        assertThat(recording.android("foregroundServiceType")).isEqualTo("microphone")
-        assertThat(services.values.filter { it.android("name").startsWith("app.malgyeol") }.map { it.android("exported") }.toSet())
-            .containsExactly("false")
+        fun type(name: String) = services.getValue("app.malgyeol.$name").android("foregroundServiceType")
+        assertThat(type("feature.recording.RecordingService")).isEqualTo("microphone")
+        assertThat(type("core.processing.ProcessingService")).isEqualTo("dataSync|mediaProcessing")
+
+        val ours = services.values.filter { it.android("name").startsWith("app.malgyeol") }
+        assertThat(ours.map { it.android("exported") }.toSet()).containsExactly("false")
+    }
+
+    @Test
+    fun `추론만 다른 프로세스에서 돈다`() {
+        val processes = listOf("service", "activity", "receiver", "provider").flatMap { manifest.elements(it) }
+            .filter { it.android("process").isNotEmpty() }
+            .associate { it.android("name") to it.android("process") }
+        assertThat(processes).containsExactly("app.malgyeol.core.engine.host.EngineService", ":engine")
     }
 
     private fun Document.elements(tag: String): List<Element> =
@@ -75,7 +85,9 @@ class MergedManifestTest {
             "android.permission.MODIFY_AUDIO_SETTINGS",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
             "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.POST_PROMOTED_NOTIFICATIONS",
             "android.permission.WAKE_LOCK",

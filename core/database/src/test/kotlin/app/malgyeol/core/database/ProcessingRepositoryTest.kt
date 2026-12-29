@@ -1,0 +1,310 @@
+package app.malgyeol.core.database
+
+import androidx.room3.Room
+import androidx.sqlite.SQLiteException
+import app.malgyeol.core.common.ProcessSession
+import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.dao.PieceRows
+import app.malgyeol.core.database.entity.ProcessingRunEntity
+import app.malgyeol.core.database.entity.TranscriptPieceEntity
+import app.malgyeol.core.database.entity.WordEntity
+import app.malgyeol.core.database.model.EditSource
+import app.malgyeol.core.database.model.LineSpeaker
+import app.malgyeol.core.database.model.NewRecording
+import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.database.model.RunState
+import app.malgyeol.core.database.model.TranscriptOptions
+import app.malgyeol.core.database.model.WordTimeSource
+import app.malgyeol.core.inference.Attribution
+import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.EngineException
+import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.Placement
+import app.malgyeol.core.inference.RecognizedWord
+import app.malgyeol.core.inference.ResumePoint
+import app.malgyeol.core.inference.SpeakerActivity
+import app.malgyeol.core.inference.SpeechAudio
+import app.malgyeol.core.inference.SpokenUtterance
+import app.malgyeol.core.inference.TranscriptPiece
+import app.malgyeol.core.inference.WordSpeaker
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ProcessingRepositoryTest {
+    @get:Rule val folder = TemporaryFolder()
+    private lateinit var database: MalgyeolDatabase
+    private lateinit var recordings: RecordingRepository
+    private lateinit var processing: ProcessingRepository
+    private lateinit var transcripts: TranscriptRepository
+
+    @Before
+    fun setUp() {
+        database = Room.databaseBuilder<MalgyeolDatabase>(RuntimeEnvironment.getApplication(), File(folder.root, "test.db").path)
+            .configured(Dispatchers.IO)
+            .build()
+        recordings = RecordingRepository(database, ProcessSession("시험"), RecordingFiles(folder.root), Dispatchers.IO)
+        processing = ProcessingRepository(database)
+        transcripts = TranscriptRepository(database)
+    }
+
+    @After
+    fun tearDown() = database.close()
+
+    private val audio = SpeechAudio(File("없음"), totalSamples = 1_600_000)
+    private val cpu = Placement(ComputeDevice.CPU, 0.0)
+
+    private suspend fun enqueue(id: String): ProcessingRunEntity {
+        recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
+        processing.enqueue(id, TranscriptOptions(), now = 0)
+        return processing.next()!!
+    }
+
+    private suspend fun begin(run: ProcessingRunEntity) = processing.begin(run.id, ComputeDevice.CPU, audio, now = 1)
+
+    private fun piece(begin: Long, vararg words: RecognizedWord, text: String = words.joinToString(" ") { it.text }) =
+        TranscriptPiece(begin, begin + 16_000, text, words.toList())
+
+    private suspend fun save(run: ProcessingRunEntity, vararg pieces: TranscriptPiece, now: Long) =
+        processing.savePieces(run.id, pieces.toList(), pieces.last().endSample, now)
+
+    private fun word(text: String, start: Long) = RecognizedWord(text, start, start + 300)
+
+    private suspend fun status(id: String) = processing.observeStatus(id).first()
+
+    // ---- 대기열 ----
+
+    @Test
+    fun `앞 단계가 끝나야 다음 단계의 차례가 온다`() = runTest {
+        val transcribe = enqueue("a")
+        assertThat(transcribe.stage).isEqualTo(RunStage.TRANSCRIBE)
+        assertThat(begin(transcribe)).isTrue()
+        assertThat(processing.next()).isNull()
+
+        processing.finishTranscription(transcribe.id, cpu, now = 2)
+        assertThat(processing.next()!!.stage).isEqualTo(RunStage.DIARIZE)
+
+        processing.enqueue("a", TranscriptOptions(), now = 3)
+        processing.fail(processing.next()!!.id, EngineException(EngineFailure.MODEL_MISSING, "시험"), now = 4)
+        assertThat(processing.next()).isNull()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Failed(RunStage.TRANSCRIBE, 0f, EngineFailure.MODEL_MISSING))
+    }
+
+    @Test
+    fun `취소하면 자리가 남고 이어서 하면 거기서 시작한다`() = runTest {
+        val run = enqueue("a")
+        begin(run)
+        save(run, piece(0, word("하나", 0)), now = 2)
+        processing.cancel("a", now = 3)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0.01f))
+        assertThat(processing.next()).isNull()
+        // 늦게 닿은 실패가 취소를 덮어쓰지 않는다.
+        processing.fail(run.id, EngineException(EngineFailure.INTERNAL, "늦음"), now = 4)
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Cancelled::class.java)
+
+        processing.resume("a", now = 5)
+        val again = processing.next()!!
+        assertThat(again.id).isEqualTo(run.id)
+        assertThat(processing.resumePoint(again).nextSample).isEqualTo(16_000)
+    }
+
+    @Test
+    fun `죽은 프로세스가 남긴 것을 잇되 헛돌기만 하면 멈춰 둔다`() = runTest {
+        val run = enqueue("a")
+        repeat(2) {
+            begin(processing.next()!!)
+            processing.requeueLeftBehind(now = 1)
+            assertThat(status("a")).isEqualTo(ProcessingStatus.Queued(RunStage.TRANSCRIBE, 0f))
+        }
+        begin(processing.next()!!)
+        processing.requeueLeftBehind(now = 2)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0f, PauseReason.INTERRUPTED))
+
+        // 한 조각이라도 저장했으면 헛돈 것이 아니다.
+        processing.resume("a", now = 3)
+        begin(processing.next()!!)
+        save(run, piece(0, word("하나", 0)), now = 4)
+        assertThat(processing.observeRun(run.id).first()!!.idleStarts).isEqualTo(0)
+    }
+
+    @Test
+    fun `시간이 다 되어 멈춘 것은 앱을 열면 다시 줄을 선다`() = runTest {
+        begin(enqueue("a"))
+        processing.pauseAll(PauseReason.TIME_LIMIT, now = 1)
+        assertThat(processing.next()).isNull()
+        processing.requeueTimeLimited(now = 2)
+        assertThat(processing.next()).isNotNull()
+    }
+
+    // ---- 결과 ----
+
+    @Test
+    fun `조각의 결과와 이어 갈 자리는 함께 남거나 함께 없다`() = runTest {
+        val run = enqueue("a")
+        begin(run)
+        val dao = database.processing()
+        save(run, piece(0, word("안녕하세요", 0), word("여러분", 400)), now = 2)
+        // 저장하는 도중에 실패하도록 없는 처리의 단어를 섞는다.
+        val broken = WordEntity(run.id + 99, 0, 0, 0, 1, "섞임", WordTimeSource.ALIGNER)
+        val thrown = runCatching {
+            val rows = PieceRows(TranscriptPieceEntity(run.id, 0, 16_000, 32_000, "오늘은", isFailed = false), listOf(broken))
+            dao.commitPieces(run.id, listOf(rows), nextSample = 32_000, now = 3)
+        }.exceptionOrNull()
+        assertThat(thrown).isInstanceOf(SQLiteException::class.java)
+
+        assertThat(processing.words("a").map { it.text }).containsExactly("안녕하세요", "여러분").inOrder()
+        assertThat(processing.observeRun(run.id).first()!!.processedSamples).isEqualTo(16_000)
+        assertThat(transcripts.observe("a").first().lines).hasSize(1)
+    }
+
+    @Test
+    fun `화자 확률과 엔진 상태가 값 그대로 돌아오고 끝나면 상태만 지운다`() = runTest {
+        processing.finishTranscription(enqueue("a").id, cpu, now = 1)
+        val run = processing.next()!!
+        begin(run)
+        val parts = List(3) { part -> SpeakerActivity(part * 2L, 10_000, 8, FloatArray(16) { (part * 16 + it) / 64f }) }
+        parts.forEachIndexed { i, it -> processing.saveActivity(run.id, it, ResumePoint((i + 1) * 320L, byteArrayOf(i.toByte())), now = 2) }
+
+        val resumed = processing.resumePoint(processing.observeRun(run.id).first()!!)
+        assertThat(resumed.nextSample).isEqualTo(960)
+        assertThat(resumed.engineState).isEqualTo(byteArrayOf(2))
+        val read = processing.activity(run.id).toList()
+        assertThat(read.map { it.firstFrame }).containsExactly(0L, 2L, 4L).inOrder()
+        assertThat(read.map { it.probabilities.toList() }).isEqualTo(parts.map { it.probabilities.toList() })
+
+        processing.finishDiarization(run, cpu, Attribution(emptyList(), emptyList()), now = 3)
+        assertThat(database.processing().engineState(run.id)).isNull()
+        assertThat(processing.activity(run.id).toList()).hasSize(3)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+    }
+
+    /** 첫 조각, 그리고 다시 풀어 세 토막이 된 조각: 시각을 못 맞춘 토막, 단어가 있는 토막, 전사하지 못한 토막. */
+    private suspend fun transcribed(): ProcessingRunEntity {
+        val transcribe = enqueue("a")
+        begin(transcribe)
+        save(transcribe, piece(0, word("시작할까요", 0), word("네", 500)), now = 2)
+        save(
+            transcribe,
+            piece(16_000, text = " 시각을 모르는 글 "),
+            piece(32_000, word("그럼", 2_000), word("먼저", 2_400)),
+            piece(48_000, text = "").copy(isFailed = true),
+            now = 3,
+        )
+        assertThat(processing.observeRun(transcribe.id).first()!!.processedSamples).isEqualTo(64_000)
+        processing.finishTranscription(transcribe.id, cpu, now = 5)
+        return processing.next()!!
+    }
+
+    @Test
+    fun `화자를 나누기 전에는 받아 적은 구간 그대로 보인다`() = runTest {
+        transcribed()
+        val transcript = transcripts.observe("a").first()
+        assertThat(transcript.speakers).isEmpty()
+        assertThat(transcript.lines.map { it.text }).containsExactly("시작할까요 네", "시각을 모르는 글", "그럼 먼저", "").inOrder()
+        assertThat(transcript.lines.map { it.speaker }.toSet()).containsExactly(LineSpeaker.Pending)
+        assertThat(transcript.lines.map { it.startMillis }).containsExactly(0L, 1_000L, 2_000L, 3_000L).inOrder()
+        assertThat(transcript.lines.map { it.words.size }).containsExactly(2, 0, 2, 0).inOrder()
+        assertThat(transcript.lines.map { it.isFailed }).containsExactly(false, false, false, true).inOrder()
+    }
+
+    private val attribution = Attribution(
+        words = listOf(
+            WordSpeaker(3, 0.98f, isUncertain = false, isOverlapped = false, otherSlot = null),
+            WordSpeaker(0, 0.4f, isUncertain = true, isOverlapped = true, otherSlot = 3),
+            WordSpeaker(3, 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null),
+            WordSpeaker(3, 0.45f, isUncertain = true, isOverlapped = false, otherSlot = null),
+        ),
+        utterances = listOf(
+            SpokenUtterance(3, 0, 1, 0, 0, 0, 300),
+            SpokenUtterance(0, 1, 1, 1, 1, 500, 800),
+            SpokenUtterance(3, 2, 2, 1, 0, 2_000, 2_700),
+        ),
+    )
+
+    @Test
+    fun `불확실한 화자를 확정된 화자로 보여 주지 않는다`() = runTest {
+        processing.finishDiarization(transcribed(), cpu, attribution, now = 6)
+        val transcript = transcripts.observe("a").first()
+        val (first, second) = transcript.speakers
+        assertThat(transcript.speakers.map { it.number }).containsExactly(1, 2).inOrder()
+
+        assertThat(transcript.lines.map { it.text })
+            .containsExactly("시작할까요", "네", "시각을 모르는 글", "그럼 먼저", "").inOrder()
+        assertThat(transcript.lines.map { it.speaker }).containsExactly(
+            LineSpeaker.Known(second), LineSpeaker.Likely(first), LineSpeaker.Unknown, LineSpeaker.Known(second), LineSpeaker.Unknown,
+        ).inOrder()
+        // 확실한 줄 안에서도 불확실한 단어는 따로 표시된다.
+        assertThat(transcript.lines[3].words.map { it.isSpeakerUncertain }).containsExactly(false, true).inOrder()
+        assertThat(transcript.lines[1].words.single().isOverlapped).isTrue()
+    }
+
+    @Test
+    fun `전사하지 못한 구간은 자리를 남기고 사람이 적어 넣을 수 있다`() = runTest {
+        processing.finishDiarization(transcribed(), cpu, attribution, now = 6)
+        val failed = transcripts.observe("a").first().lines.single { it.isFailed }
+        assertThat(failed.startMillis to failed.endMillis).isEqualTo(3_000L to 4_000L)
+        transcripts.editUtterance(failed.id, "들어 보니 이 말", EditSource.USER, now = 7)
+        val written = transcripts.observe("a").first().lines.single { it.id == failed.id }
+        assertThat(written.isFailed to written.text).isEqualTo(false to "들어 보니 이 말")
+    }
+
+    @Test
+    fun `고쳐도 원문은 그대로이고 기록을 따라 되돌릴 수 있다`() = runTest {
+        processing.finishDiarization(transcribed(), cpu, attribution, now = 6)
+        val line = transcripts.observe("a").first().lines[3]
+        transcripts.editUtterance(line.id, "그럼 먼저요", EditSource.DICTIONARY, now = 7)
+        transcripts.editUtterance(line.id, "그럼 먼저요", EditSource.USER, now = 8) // 같은 글이면 기록하지 않는다.
+        val edited = transcripts.observe("a").first().lines[3]
+        assertThat(edited.text).isEqualTo("그럼 먼저요")
+        assertThat(edited.words.map { it.text }).containsExactly("그럼", "먼저").inOrder()
+
+        transcripts.editUtterance(line.id, null, EditSource.USER, now = 9)
+        assertThat(transcripts.observe("a").first().lines[3].text).isEqualTo("그럼 먼저")
+        assertThat(database.transcripts().edits(line.id).map { Triple(it.previousText, it.newText, it.source) }).containsExactly(
+            Triple(null, "그럼 먼저요", EditSource.DICTIONARY),
+            Triple("그럼 먼저요", null, EditSource.USER),
+        ).inOrder()
+    }
+
+    @Test
+    fun `다시 전사하거나 녹음을 지우면 앞의 결과가 모두 지워진다`() = runTest {
+        processing.finishDiarization(transcribed(), cpu, attribution, now = 6)
+        processing.enqueue("a", TranscriptOptions(), now = 7)
+        assertThat(transcripts.observe("a").first().lines).isEmpty()
+        assertThat(transcripts.observe("a").first().speakers).isEmpty()
+
+        recordings.delete("a")
+        assertThat(status("a")).isEqualTo(ProcessingStatus.None)
+        assertThat(processing.next()).isNull()
+    }
+
+    @Test
+    fun `실제로 돈 장치는 끝난 뒤에만 적힌다`() = runTest {
+        val run = enqueue("a")
+        processing.begin(run.id, ComputeDevice.GPU, audio, now = 1)
+        val running = processing.observeRun(run.id).first()!!
+        assertThat(running.requestedDevice).isEqualTo(ComputeDevice.GPU)
+        assertThat(running.usedDevice).isNull()
+        processing.finishTranscription(run.id, Placement(ComputeDevice.MIXED, 0.97), now = 2)
+        val done = processing.observeRun(run.id).first()!!
+        assertThat(done.state).isEqualTo(RunState.DONE)
+        assertThat(done.usedDevice).isEqualTo(ComputeDevice.MIXED)
+        assertThat(done.acceleratorShare).isEqualTo(0.97)
+    }
+}

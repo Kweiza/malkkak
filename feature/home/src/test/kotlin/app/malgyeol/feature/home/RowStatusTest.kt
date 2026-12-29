@@ -1,0 +1,41 @@
+package app.malgyeol.feature.home
+
+import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.database.model.Recording
+import app.malgyeol.core.database.model.RecordingState
+import app.malgyeol.core.database.model.RunStage
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class RowStatusTest {
+    @Test
+    fun `모델이 없어도 이미 전사한 녹음은 전사됨이다`() {
+        assertThat(status(ProcessingStatus.Done, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_done))
+        assertThat(status(null, hasModel = false)).isEqualTo(RowStatus(R.string.home_status_model_missing))
+        assertThat(status(null, hasModel = true)).isEqualTo(RowStatus(R.string.home_status_waiting))
+    }
+
+    @Test
+    fun `진행률은 그 단계 안에서의 것이고 올림하지 않는다`() {
+        assertThat(status(ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.999f)))
+            .isEqualTo(RowStatus(R.string.home_status_transcribing, 99))
+        assertThat(status(ProcessingStatus.Running(RunStage.DIARIZE, 0f)))
+            .isEqualTo(RowStatus(R.string.home_status_diarizing, 0))
+    }
+
+    @Test
+    fun `녹음 중이면 처리 상태보다 녹음이 먼저다`() {
+        assertThat(rowStatus(recording(RecordingState.RECORDING), isActive = true, null, hasModel = true))
+            .isEqualTo(RowStatus(R.string.home_status_recording))
+        assertThat(rowStatus(recording(RecordingState.RECORDING), isActive = false, null, hasModel = true))
+            .isEqualTo(RowStatus(R.string.home_status_unfinished))
+    }
+
+    private fun status(processing: ProcessingStatus?, hasModel: Boolean = true) =
+        rowStatus(recording(RecordingState.SAVED), isActive = false, processing, hasModel)
+
+    private fun recording(state: RecordingState) = Recording(
+        id = "a", title = "회의", createdAt = 0, durationMillis = 1_000, sizeBytes = 1, state = state,
+        isRecovered = false, isFavorite = false, folderId = null, sampleRateHz = 48_000, channels = 1, inputName = null,
+    )
+}

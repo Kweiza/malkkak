@@ -7,13 +7,19 @@ import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.audio.waveform.WaveformStore
+import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.TranscriptRepository
 import app.malgyeol.core.database.model.Folder
+import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RecordingDetail
-import app.malgyeol.core.inference.EngineAvailability
-import app.malgyeol.core.inference.EngineProvider
-import app.malgyeol.core.inference.TranscriptionEngine
+import app.malgyeol.core.database.model.Transcript
+import app.malgyeol.core.database.model.TranscriptOptions
+import app.malgyeol.core.inference.ModelRole
+import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.inference.VerifiedModels
+import app.malgyeol.core.processing.Processing
 import app.malgyeol.feature.transcript.playback.RecordingPlayer
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -42,7 +48,10 @@ class TranscriptViewModel @AssistedInject constructor(
     repository: RecordingRepository,
     waveforms: WaveformStore,
     recorder: Recorder,
-    transcription: EngineProvider<@JvmSuppressWildcards TranscriptionEngine>,
+    models: VerifiedModels,
+    statuses: ProcessingRepository,
+    transcripts: TranscriptRepository,
+    private val processing: Processing,
     val editor: RecordingEditor,
 ) : ViewModel() {
     @AssistedFactory
@@ -72,12 +81,21 @@ class TranscriptViewModel @AssistedInject constructor(
 
     val isRecorderBusy: StateFlow<Boolean> = recorder.state.map { it.isBusy }.whileVisible(false)
 
-    val transcriptionAvailability: StateFlow<EngineAvailability> = transcription.availability
+    /** 읽기 전이면 null. */
+    val hasModel: StateFlow<Boolean?> = models.observe(ModelRole.TRANSCRIPTION).map { it != null }.whileVisible(null)
+    val status: StateFlow<ProcessingStatus?> = statuses.observeStatus(recordingId).whileVisible(null)
+    val transcript: StateFlow<Transcript?> = transcripts.observe(recordingId).whileVisible(null)
 
     init {
         // 화면이 뒤에 있어도 지워진 녹음의 재생은 멈춘다.
         viewModelScope.launch { repository.observeDetail(recordingId).first { it == null }; player.stopIfLoaded() }
     }
+
+    fun transcribe(style: TranscriptStyle) = processing.start(recordingId, TranscriptOptions(style = style))
+
+    fun resumeProcessing() = processing.resume(recordingId)
+
+    fun stopProcessing() = processing.cancel(recordingId)
 
     override fun onCleared() = player.release()
 

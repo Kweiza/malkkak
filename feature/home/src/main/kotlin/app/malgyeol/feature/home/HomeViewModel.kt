@@ -10,15 +10,16 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
+import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Folder
+import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingQuery
 import app.malgyeol.core.database.model.RecordingSort
-import app.malgyeol.core.inference.EngineAvailability
-import app.malgyeol.core.inference.EngineProvider
-import app.malgyeol.core.inference.TranscriptionEngine
+import app.malgyeol.core.inference.ModelRole
+import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -48,6 +49,9 @@ data class HomeUiState(
     val filter: HomeFilter = HomeFilter.All,
     val sort: RecordingSort = RecordingSort.NEWEST,
     val searchText: String = "",
+    /** 전사를 청한 적이 있는 녹음만 들어 있다. */
+    val processing: Map<String, ProcessingStatus> = emptyMap(),
+    val hasModel: Boolean = true,
 ) {
     val isNarrowed: Boolean get() = filter != HomeFilter.All || searchText.isNotBlank()
 }
@@ -60,10 +64,9 @@ class HomeViewModel @Inject constructor(
     private val repository: RecordingRepository,
     val editor: RecordingEditor,
     val recorder: Recorder,
-    transcription: EngineProvider<@JvmSuppressWildcards TranscriptionEngine>,
+    processing: ProcessingRepository,
+    models: VerifiedModels,
 ) : ViewModel() {
-    val transcriptionAvailability: StateFlow<EngineAvailability> = transcription.availability
-
     private val searchText = savedState.getStateFlow(KEY_SEARCH, "")
     private val favoritesOnly = savedState.getStateFlow(KEY_FAVORITES, false)
     private val folderId = savedState.getStateFlow<Long?>(KEY_FOLDER, null)
@@ -76,8 +79,12 @@ class HomeViewModel @Inject constructor(
         query,
         query.flatMapLatest(repository::observe),
         repository.observeFolders(),
-    ) { query, recordings, folders ->
-        HomeUiState(recordings, folders, query.toFilter(), query.sort, query.titleContains)
+        processing.observeStatuses(),
+        models.observe(ModelRole.TRANSCRIPTION),
+    ) { query, recordings, folders, statuses, model ->
+        HomeUiState(
+            recordings, folders, query.toFilter(), query.sort, query.titleContains, statuses, hasModel = model != null,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     fun search(text: String) {

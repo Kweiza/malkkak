@@ -22,7 +22,7 @@ class DownloadTest {
     @get:Rule val folder = TemporaryFolder()
 
     private val bytes = modelBytes()
-    private val id = ModelId.ASR_F16
+    private val id = ModelId.ASR_Q8
     private val server = ModelServer(bytes)
     private val app by lazy { TestApp(folder.root, spec(bytes), origin = server.origin) }
 

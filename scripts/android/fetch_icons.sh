@@ -45,6 +45,7 @@ sort swap_vert
 star star
 star_fill star _fill1
 stop stop _fill1
+text article
 usb usb
 warning warning
 LIST

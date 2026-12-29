@@ -26,9 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.malgyeol.core.inference.EngineAvailability
 import app.malgyeol.core.modelmanager.ModelStatus
-import app.malgyeol.core.modelmanager.catalog.DEFAULT_TRANSCRIPTION_MODEL
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelTask
 import app.malgyeol.core.ui.BackButton
@@ -54,7 +52,6 @@ private enum class Question { DELETE, DISCARD }
 @Composable
 fun ModelsRoute(onClose: () -> Unit, viewModel: ModelsViewModel = hiltViewModel()) {
     val models by viewModel.models.collectAsStateWithLifecycle()
-    val engine by viewModel.engine.collectAsStateWithLifecycle()
     val isWifiOnly by viewModel.isWifiOnly.collectAsStateWithLifecycle()
     val freeBytes by viewModel.freeBytes.collectAsStateWithLifecycle()
     val unknownFiles by viewModel.unknownFiles.collectAsStateWithLifecycle()
@@ -90,11 +87,9 @@ fun ModelsRoute(onClose: () -> Unit, viewModel: ModelsViewModel = hiltViewModel(
                 .padding(bottom = 24.dp),
         ) {
             val all = models ?: return@Column
-            if (engine is EngineAvailability.NotIncluded) Note(stringResource(R.string.models_engine_missing))
             ModelSection(
                 stringResource(R.string.models_section_transcription), all, ModelTask.TRANSCRIPTION, viewModel.canDownload, onAction,
             )
-            if (DEFAULT_TRANSCRIPTION_MODEL == null) Note(stringResource(R.string.models_choice_note))
             ModelSection(
                 stringResource(R.string.models_section_diarization), all, ModelTask.DIARIZATION, viewModel.canDownload, onAction,
             )
@@ -145,7 +140,7 @@ private fun ModelSection(
     canDownload: Boolean,
     onAction: (ModelId, ModelAction) -> Unit,
 ) {
-    val rows = models.filter { it.spec.id.task == task }
+    val rows = models.filter { it.spec.id.task == task }.sortedByDescending { it.spec.id.isUsable }
     SectionTitle(title)
     Panel {
         rows.forEachIndexed { index, status ->

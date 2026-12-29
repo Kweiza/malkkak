@@ -22,9 +22,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.RecordingEditor
+import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingState
-import app.malgyeol.core.inference.EngineAvailability
+import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.ui.FolderChoice
 import app.malgyeol.core.ui.RecordingMenu
 import app.malgyeol.core.ui.currentLocale
@@ -34,26 +35,40 @@ import app.malgyeol.core.ui.timeText
 import app.malgyeol.core.ui.toLocalDateTime
 import app.malgyeol.core.ui.R as UiR
 
-internal enum class RowStatus(@param:StringRes val label: Int) {
-    RECORDING(R.string.home_status_recording),
-    UNFINISHED(R.string.home_status_unfinished),
-    ENGINE_MISSING(R.string.home_status_engine_missing),
-    MODEL_MISSING(R.string.home_status_model_missing),
-    WAITING(R.string.home_status_waiting),
-}
+/** @property percent 진행률을 함께 말하는 상태에만 있다. */
+internal data class RowStatus(@param:StringRes val label: Int, val percent: Int? = null)
 
-internal fun rowStatus(recording: Recording, isActive: Boolean, engine: EngineAvailability): RowStatus = when {
-    isActive -> RowStatus.RECORDING
-    recording.state == RecordingState.RECORDING -> RowStatus.UNFINISHED
-    engine is EngineAvailability.NotIncluded -> RowStatus.ENGINE_MISSING
-    engine is EngineAvailability.ModelMissing -> RowStatus.MODEL_MISSING
-    else -> RowStatus.WAITING
+internal fun rowStatus(
+    recording: Recording,
+    isActive: Boolean,
+    processing: ProcessingStatus?,
+    hasModel: Boolean,
+): RowStatus = when {
+    isActive -> RowStatus(R.string.home_status_recording)
+    recording.state == RecordingState.RECORDING -> RowStatus(R.string.home_status_unfinished)
+    else -> when (processing) {
+        null, ProcessingStatus.None ->
+            RowStatus(if (hasModel) R.string.home_status_waiting else R.string.home_status_model_missing)
+        is ProcessingStatus.Queued -> RowStatus(R.string.home_status_queued)
+        is ProcessingStatus.Running -> when (processing.stage) {
+            RunStage.TRANSCRIBE -> RowStatus(R.string.home_status_transcribing, (processing.progress * 100).toInt())
+            RunStage.DIARIZE -> RowStatus(R.string.home_status_diarizing, (processing.progress * 100).toInt())
+        }
+        is ProcessingStatus.Paused -> RowStatus(R.string.home_status_paused)
+        is ProcessingStatus.Cancelled -> RowStatus(R.string.home_status_cancelled)
+        is ProcessingStatus.Failed -> when (processing.stage) {
+            RunStage.TRANSCRIBE -> RowStatus(R.string.home_status_transcribe_failed)
+            RunStage.DIARIZE -> RowStatus(R.string.home_status_diarize_failed)
+        }
+        ProcessingStatus.Done -> RowStatus(R.string.home_status_done)
+    }
 }
 
 @Composable
 internal fun RecordingRow(
     recording: Recording,
     status: RowStatus,
+    isActive: Boolean,
     folders: List<FolderChoice>,
     shape: Shape,
     hasDivider: Boolean,
@@ -88,7 +103,7 @@ internal fun RecordingRow(
                     }
                     Text(recording.summary(status), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
-                if (status != RowStatus.RECORDING) {
+                if (!isActive) {
                     RecordingMenu(
                         title = recording.title,
                         isFavorite = recording.isFavorite,
@@ -112,5 +127,5 @@ private fun Recording.summary(status: RowStatus): String = listOfNotNull(
     createdAt.toLocalDateTime().timeText(currentLocale()),
     durationText(durationMillis).takeIf { state == RecordingState.SAVED },
     stringResource(R.string.home_status_recovered).takeIf { isRecovered },
-    stringResource(status.label),
+    if (status.percent == null) stringResource(status.label) else stringResource(status.label, status.percent),
 ).joinToString(" · ")

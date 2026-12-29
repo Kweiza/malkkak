@@ -15,6 +15,9 @@ class RecordingFiles(private val root: File) {
 
     fun waveform(recordingId: String): File = File(directory(recordingId), "waveform.bin")
 
+    /** 처리하는 동안만 있는 16kHz 소리. 녹음을 지우면 함께 지워진다. */
+    fun speech(recordingId: String): File = File(directory(recordingId), "speech16k.wav")
+
     /** 녹음 파일이 있는 모든 id. 지우기로 한 것은 빠진다. */
     fun storedIds(): List<String> =
         directories().filter { !it.name.endsWith(DELETED) && File(it, AUDIO_NAME).isFile }.map(File::getName)

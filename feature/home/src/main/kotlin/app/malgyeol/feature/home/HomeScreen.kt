@@ -87,7 +87,6 @@ fun HomeRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recorderState by viewModel.recorder.state.collectAsStateWithLifecycle()
-    val availability by viewModel.transcriptionAvailability.collectAsStateWithLifecycle()
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var isManagingFolders by rememberSaveable { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -131,7 +130,10 @@ fun HomeRoute(
                     itemsIndexed(items, key = { _, item -> item.id }) { index, recording ->
                         RecordingRow(
                             recording = recording,
-                            status = rowStatus(recording, recording.id == activeId, availability),
+                            status = rowStatus(
+                                recording, recording.id == activeId, state.processing[recording.id], state.hasModel,
+                            ),
+                            isActive = recording.id == activeId,
                             folders = folders,
                             shape = panelSliceShape(index == 0, index == items.lastIndex),
                             hasDivider = index < items.lastIndex,

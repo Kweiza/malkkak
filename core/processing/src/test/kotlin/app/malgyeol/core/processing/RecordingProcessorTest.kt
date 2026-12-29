@@ -1,0 +1,379 @@
+package app.malgyeol.core.processing
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room3.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import app.malgyeol.core.audio.PcmFormat
+import app.malgyeol.core.audio.wav.WavWriter
+import app.malgyeol.core.common.ProcessSession
+import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.database.MalgyeolDatabase
+import app.malgyeol.core.database.ProcessingRepository
+import app.malgyeol.core.database.RecordingRepository
+import app.malgyeol.core.database.TranscriptRepository
+import app.malgyeol.core.database.model.NewRecording
+import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.database.model.TranscriptOptions
+import app.malgyeol.core.inference.Attribution
+import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.DiarizationEngine
+import app.malgyeol.core.inference.DiarizationRequest
+import app.malgyeol.core.inference.EngineEvent
+import app.malgyeol.core.inference.EngineException
+import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.EngineReport
+import app.malgyeol.core.inference.ModelRole
+import app.malgyeol.core.inference.Placement
+import app.malgyeol.core.inference.RecognizedWord
+import app.malgyeol.core.inference.ResumePoint
+import app.malgyeol.core.inference.SpeakerActivity
+import app.malgyeol.core.inference.SpeakerAttributor
+import app.malgyeol.core.inference.SpokenUtterance
+import app.malgyeol.core.inference.TranscriptPiece
+import app.malgyeol.core.inference.TranscriptionEngine
+import app.malgyeol.core.inference.TranscriptionRequest
+import app.malgyeol.core.inference.VerifiedModel
+import app.malgyeol.core.inference.VerifiedModels
+import app.malgyeol.core.inference.WordSpeaker
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** 엔진만 가짜다. DB, 녹음 파일, 소리 변환은 앱과 같은 것을 쓴다. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RecordingProcessorTest {
+    @get:Rule val folder = TemporaryFolder()
+    private lateinit var database: MalgyeolDatabase
+    private lateinit var files: RecordingFiles
+    private val recordings by lazy { RecordingRepository(database, ProcessSession("시험"), files, Dispatchers.IO) }
+    private val processing by lazy { ProcessingRepository(database) }
+    private val transcripts by lazy { TranscriptRepository(database) }
+
+    private val log = CopyOnWriteArrayList<String>()
+    private val speech = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("asr.gguf"), "asr", "r1", "q8_0", "aaa"))
+    private val voices = MutableStateFlow<VerifiedModel?>(VerifiedModel(File("diar.gguf"), "diar", "r1", "bf16", "bbb"))
+    private val gate = MutableStateFlow<PauseReason?>(null)
+    private val saved by lazy { PreferenceDataStoreFactory.create { folder.root.resolve("s.preferences_pb") } }
+    private val settings by lazy { ProcessingSettings(saved, usable = TRANSCRIPTION_DEVICES.toSet()) }
+    private val transcriber = FakeTranscriber()
+    private val diarizer = FakeDiarizer()
+
+    @Before
+    fun setUp() {
+        files = RecordingFiles(folder.newFolder("recordings"))
+        database = Room.databaseBuilder<MalgyeolDatabase>(
+            RuntimeEnvironment.getApplication(), folder.root.resolve("test.db").path,
+        ).setDriver(BundledSQLiteDriver()).build()
+    }
+
+    @After
+    fun tearDown() = database.close()
+
+    /** 앱을 새로 켠 것과 같다. 상태는 DB 와 파일에만 있다. */
+    private fun processor() = RecordingProcessor(
+        processing,
+        object : VerifiedModels {
+            override fun observe(role: ModelRole): Flow<VerifiedModel?> = if (role == ModelRole.TRANSCRIPTION) speech else voices
+            override suspend fun find(role: ModelRole) = observe(role).first()
+            override fun reportUnusable(role: ModelRole, model: VerifiedModel) {
+                log += "못 엶 ${model.id}"
+            }
+        },
+        settings, transcriber, diarizer, FakeAttributor, SpeechAudioMaker { Long.MAX_VALUE }, files,
+        object : ProcessingGate {
+            override val blockedBy: Flow<PauseReason?> = gate
+        },
+        Dispatchers.IO,
+    )
+
+    /** 5초짜리 녹음을 만들어 줄을 세운다. 가짜 엔진은 1초를 한 조각으로 본다. */
+    private suspend fun enqueue(id: String) {
+        val format = PcmFormat(48_000)
+        files.directory(id).mkdirs()
+        val bytes = ByteArray(5 * format.bytesPerSecond) { (it * 7).toByte() }
+        WavWriter.create(files.audio(id), format).run { append(bytes, bytes.size); finish() }
+        recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
+        processing.enqueue(id, TranscriptOptions(), now = 0)
+    }
+
+    private suspend fun status(id: String) = processing.observeStatus(id).first()
+
+    private suspend fun awaitStatus(id: String, wanted: (ProcessingStatus) -> Boolean) =
+        withTimeout(20_000) { processing.observeStatus(id).first(wanted) }
+
+    /** 견줄 수 있도록 DB 번호를 뺀 결과 전부. */
+    private suspend fun result(id: String): List<Any> {
+        val transcript = transcripts.observe(id).first()
+        return transcript.lines.map { line -> listOf(line.startMillis, line.endMillis, line.text, line.words) } +
+            processing.activity(diarizeRun(id)).toList().map { listOf(it.firstFrame, it.probabilities.toList()) }
+    }
+
+    private suspend fun diarizeRun(id: String): Long {
+        // 녹음마다 단계가 둘이고 화자 분리의 id 가 뒤다.
+        var last = 0L
+        for (runId in 1L..50L) if (processing.observeRun(runId).first()?.recordingId == id) last = runId
+        return last
+    }
+
+    @Test
+    fun `전사 모델을 내린 뒤에 화자 분리 모델을 올린다`() = runBlocking<Unit> {
+        enqueue("a")
+        processor().drain()
+        assertThat(log).containsExactly(
+            "전사 열기 0", "전사 닫기", "분리 열기 0", "분리 닫기",
+        ).inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        val transcript = transcripts.observe("a").first()
+        assertThat(transcript.lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
+        assertThat(transcript.speakers).hasSize(2)
+        assertThat(files.speech("a").exists()).isFalse()
+    }
+
+    @Test
+    fun `어느 조각에서 앱이 죽어도 이어서 끝낸 결과가 한 번에 끝낸 것과 같다`() = runBlocking<Unit> {
+        enqueue("기준")
+        processor().drain()
+        val expected = result("기준")
+
+        for (stage in RunStage.entries) for (chunk in 0..4) {
+            val id = "$stage-$chunk"
+            enqueue(id)
+            val engine = if (stage == RunStage.TRANSCRIBE) transcriber else diarizer
+            engine.hangAfter = chunk
+            log.clear()
+            val process = launch(Dispatchers.Default) { processor().drain() }
+            withTimeout(20_000) { engine.hung.await() }
+            // 프로세스가 사라진 것과 같다. 정리하는 코드가 DB 에 아무것도 적지 않아야 한다.
+            process.cancelAndJoin()
+            assertThat(status(id)).isInstanceOf(ProcessingStatus.Running::class.java)
+
+            engine.reset()
+            processing.requeueLeftBehind(now = 1)
+            processor().drain()
+            assertThat(status(id)).isEqualTo(ProcessingStatus.Done)
+            assertThat(log.filter { "열기" in it }.drop(if (stage == RunStage.TRANSCRIBE) 1 else 2).first())
+                .endsWith(" ${chunk * 16_000L}")
+            assertThat(result(id)).isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `취소하면 엔진이 멈추고 이어서 하면 저장한 자리부터 간다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.hangAfter = 2
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        withTimeout(20_000) { transcriber.hung.await() }
+        processing.cancel("a", now = 1)
+        withTimeout(20_000) { process.join() } // 취소하면 줄을 비우고 스스로 끝난다
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0.4f))
+        assertThat(files.speech("a").exists()).isFalse()
+
+        transcriber.reset()
+        processing.resume("a", now = 2)
+        processor().drain()
+        assertThat(log[2]).isEqualTo("전사 열기 32000")
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+    }
+
+    @Test
+    fun `뜨거우면 조각 사이에서 쉬고 식으면 잇는다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.HEAT) }
+        gate.value = PauseReason.RECORDING
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.RECORDING) }
+        assertThat(transcriber.made).isEqualTo(2) // 쉬는 동안 다음 조각을 만들지 않았다
+        gate.value = null
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1)
+    }
+
+    @Test
+    fun `엔진이 실패해도 까닭을 남기고 다음 녹음으로 간다`() = runBlocking<Unit> {
+        enqueue("a")
+        enqueue("b")
+        transcriber.failOnceWith = EngineException(EngineFailure.OUT_OF_MEMORY, "종료 까닭 3")
+        processor().drain()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Failed(RunStage.TRANSCRIBE, 0.2f, EngineFailure.OUT_OF_MEMORY))
+        assertThat(processing.observeRun(1).first()!!.errorDetail).isEqualTo("종료 까닭 3")
+        assertThat(status("b")).isEqualTo(ProcessingStatus.Done)
+        // 이미 받아 적은 앞부분은 남는다.
+        assertThat(transcripts.observe("a").first().lines.map { it.text }).containsExactly("w0")
+        assertThat(log.filter { "못 엶" in it }).isEmpty()
+
+        // 모델 탓일 때만 모델을 다시 확인하게 한다.
+        diarizer.failOnceWith = EngineException(EngineFailure.MODEL_UNUSABLE, "시험")
+        processing.resume("a", now = 1)
+        processor().drain()
+        assertThat(log.filter { "못 엶" in it }).containsExactly("못 엶 diar")
+    }
+
+    @Test
+    fun `모델이 없으면 없다고 하고, 모델이 바뀌면 섞지 않고 처음부터 한다`() = runBlocking<Unit> {
+        enqueue("a")
+        val installed = speech.value
+        speech.value = null
+        processor().drain()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Failed(RunStage.TRANSCRIBE, 0f, EngineFailure.MODEL_MISSING))
+
+        speech.value = installed
+        transcriber.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험")
+        processing.resume("a", now = 1)
+        processor().drain()
+        speech.value = installed!!.copy(sha256 = "다른 파일")
+        processing.resume("a", now = 2)
+        processor().drain()
+        assertThat(log.filter { it.startsWith("전사 열기") }).containsExactly("전사 열기 0", "전사 열기 0")
+        assertThat(transcripts.observe("a").first().lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
+    }
+
+    @Test
+    fun `고른 장치는 새로 시작하는 전사부터 쓰고, 하던 것은 하던 장치에서 마친다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험")
+        processor().drain()
+        settings.setTranscriptionDevice(ComputeDevice.GPU)
+        processing.resume("a", now = 1)
+        processor().drain()
+        assertThat(transcriber.devices).containsExactly(DEFAULT_TRANSCRIPTION_DEVICE, DEFAULT_TRANSCRIPTION_DEVICE)
+
+        enqueue("b")
+        processor().drain()
+        assertThat(transcriber.devices.last()).isEqualTo(ComputeDevice.GPU)
+
+        // 골라 둔 장치를 이제 쓸 수 없으면 기본값으로 돌아간다.
+        assertThat(ProcessingSettings(saved, usable = setOf(ComputeDevice.CPU)).transcriptionDevice.first()).isEqualTo(ComputeDevice.CPU)
+    }
+
+    @Test
+    fun `엔진 설정이 달라졌거나 상태를 거절하면 그 단계만 처음부터 한다`() = runBlocking<Unit> {
+        for (change in listOf<() -> Unit>({ diarizer.settings = "바뀐 설정" }, { diarizer.rejectsState = true })) {
+            val id = "녹음 ${log.size}"
+            enqueue(id)
+            diarizer.failOnceWith = EngineException(EngineFailure.ENGINE_DIED, "시험")
+            processor().drain()
+            log.clear()
+            change()
+            processing.resume(id, now = 1)
+            processor().drain()
+            assertThat(log.filter { "열기" in it }).containsExactly("분리 열기 16000", "분리 열기 0").inOrder()
+            assertThat(status(id)).isEqualTo(ProcessingStatus.Done)
+            assertThat(processing.activity(diarizeRun(id)).toList().map { it.firstFrame }).containsExactly(0L, 100L, 200L, 300L, 400L).inOrder()
+        }
+    }
+
+    @Test
+    fun `처리하는 도중에 녹음을 지워도 조용히 멈춘다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.hangAfter = 1
+        val process = launch(Dispatchers.Default) { processor().drain() }
+        withTimeout(20_000) { transcriber.hung.await() }
+        recordings.delete("a")
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.None)
+        assertThat(files.directory("a").exists()).isFalse()
+    }
+
+    // ---- 가짜 엔진. 1초를 한 조각으로 내고, 시킨 자리에서 멈추거나 실패한다 ----
+
+    private abstract inner class FakeEngine(private val name: String) {
+        var hangAfter = Int.MAX_VALUE
+        var hung = CompletableDeferred<Unit>()
+        var failOnceWith: EngineException? = null
+        var onChunk: (Int) -> Unit = {}
+        var made = 0
+        var settings = "설정"
+
+        fun reset() {
+            hangAfter = Int.MAX_VALUE
+            hung = CompletableDeferred()
+        }
+
+        protected fun <T> events(from: Long, total: Long, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
+            log += "$name 열기 $from"
+            try {
+                emit(EngineEvent.Started(EngineReport("q8_0", "가짜", settings, "CPU")))
+                for (second in (from / 16_000).toInt() until (total / 16_000).toInt()) {
+                    if (second == hangAfter) {
+                        hung.complete(Unit)
+                        awaitCancellation()
+                    }
+                    made++
+                    onChunk(second)
+                    emit(chunk(second))
+                    failOnceWith?.let { failOnceWith = null; throw it }
+                }
+            } finally {
+                log += "$name 닫기"
+            }
+            emit(EngineEvent.Finished(Placement(ComputeDevice.CPU, 0.0)))
+        }
+    }
+
+    private inner class FakeTranscriber : FakeEngine("전사"), TranscriptionEngine {
+        val devices = mutableListOf<ComputeDevice>()
+
+        override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
+            devices += request.device
+            return events(request.startSample, request.audio.totalSamples) { second ->
+                val end = (second + 1) * 16_000L
+                val word = RecognizedWord("w$second", second * 1_000L, second * 1_000L + 500)
+                EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end))
+            }
+        }
+    }
+
+    private inner class FakeDiarizer : FakeEngine("분리"), DiarizationEngine {
+        var rejectsState = false
+
+        override fun diarize(request: DiarizationRequest): Flow<EngineEvent<SpeakerActivity>> {
+            val from = request.resumeFrom
+            // 상태에는 어디까지 했는지가 들어 있다. 엉뚱한 상태를 받으면 진짜 엔진처럼 거절한다.
+            val isMatching = from.nextSample == 0L || from.engineState?.single()?.toLong() == from.nextSample / 16_000
+            if (from.nextSample > 0 && (rejectsState || !isMatching)) return flow {
+                log += "분리 열기 ${from.nextSample}"
+                throw EngineException(EngineFailure.STATE_REJECTED, "시험")
+            }
+            return events(from.nextSample, request.audio.totalSamples) { second ->
+                EngineEvent.Chunk(
+                    SpeakerActivity(second * 100L, 10_000, 8, FloatArray(800) { second + it / 800f }),
+                    ResumePoint((second + 1) * 16_000L, byteArrayOf((second + 1).toByte())),
+                )
+            }
+        }
+    }
+
+    private object FakeAttributor : SpeakerAttributor {
+        override suspend fun attribute(words: List<RecognizedWord>, activity: Flow<SpeakerActivity>) = Attribution(
+            words.indices.map { WordSpeaker(it % 2, 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null) },
+            words.mapIndexed { i, word -> SpokenUtterance(i % 2, i, 1, 0, 0, word.startMillis, word.endMillis) },
+        )
+    }
+}

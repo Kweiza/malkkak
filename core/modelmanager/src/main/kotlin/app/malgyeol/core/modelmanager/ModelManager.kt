@@ -84,7 +84,7 @@ class ModelManager internal constructor(
 
     override fun available(task: ModelTask): Flow<List<InstalledModel>> = state.filterNotNull().map { all ->
         all.mapNotNull(ModelStatus::installed)
-            .filter { it.id.task == task }
+            .filter { it.id.task == task && it.id.isUsable }
             .sortedBy { it.id != DEFAULT_TRANSCRIPTION_MODEL }
     }.distinctUntilChanged()
 
@@ -102,7 +102,7 @@ class ModelManager internal constructor(
     /**
      * 고른 파일을 크기로 알아보고 설치한다.
      *
-     * @return 어느 모델도 아니거나 읽을 수 없는 파일의 이름
+     * @return 이 앱이 쓰는 모델이 아니거나 읽을 수 없는 파일의 이름
      */
     suspend fun installFiles(uris: List<String>): List<String> = withContext(io) {
         uris.mapNotNull { uri ->
@@ -111,7 +111,7 @@ class ModelManager internal constructor(
             } catch (_: IOException) {
                 return@mapNotNull uri.substringAfterLast('/')
             }
-            val spec = picked.size?.let(catalog::matching) ?: return@mapNotNull picked.name
+            val spec = picked.size?.let(catalog::matching)?.takeIf { it.id.isUsable } ?: return@mapNotNull picked.name
             files.hold(uri)
             enqueue(InstallRequest.LocalFile(spec.id, uri))
             null

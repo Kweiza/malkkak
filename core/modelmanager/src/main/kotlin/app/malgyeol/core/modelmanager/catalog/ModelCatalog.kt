@@ -7,20 +7,24 @@ import kotlinx.serialization.json.Json
 /** 모델이 하는 일. 한 가지 일에 모델이 여럿일 수 있다. */
 enum class ModelTask { TRANSCRIPTION, DIARIZATION }
 
-/** 이 앱이 아는 모델. 어느 파일인지는 목록(`catalog.json`)이 정한다. */
+/**
+ * 이 앱이 아는 모델. 어느 파일인지는 목록(`catalog.json`)이 정한다.
+ *
+ * @property isUsable 거짓이면 설치를 권하지 않고 엔진에 내주지도 않는다. 전에 설치한 것은 지울 수 있다
+ */
 @Serializable
-enum class ModelId(val key: String, val task: ModelTask) {
-    @SerialName("asr-f16") ASR_F16("asr-f16", ModelTask.TRANSCRIPTION),
+enum class ModelId(val key: String, val task: ModelTask, val isUsable: Boolean = true) {
+    /**
+     * S24 Ultra 에서 돌릴 길이 없다. GPU 에서는 비울 수 없는 메모리를 4.3GB 잡아 다른 앱이 무더기로 끝나고 엔진도 커널 OOM 으로
+     * 죽었다. CPU 에서는 ggml 이 F32 로 올려 약 13GB 를 쓴다(docs/ACCURACY_REPORT.md 「S24 Ultra 실측」).
+     */
+    @SerialName("asr-f16") ASR_F16("asr-f16", ModelTask.TRANSCRIPTION, isUsable = false),
     @SerialName("asr-q8_0") ASR_Q8("asr-q8_0", ModelTask.TRANSCRIPTION),
     @SerialName("diar-bf16") DIARIZATION("diar-bf16", ModelTask.DIARIZATION),
 }
 
-/**
- * 기본으로 쓸 전사 모델. 아직 정하지 않았다.
- *
- * F16 과 Q8_0 의 S24 Ultra 실측이 끝나면 여기만 바꾼다. 화면의 안내와 엔진에 내주는 차례가 이 값을 따른다.
- */
-val DEFAULT_TRANSCRIPTION_MODEL: ModelId? = null
+/** 기본으로 쓸 전사 모델. 근거는 docs/ACCURACY_REPORT.md 의 「S24 Ultra 실측」. 엔진에 내주는 차례가 이 값을 따른다. */
+val DEFAULT_TRANSCRIPTION_MODEL = ModelId.ASR_Q8
 
 /**
  * 내용까지 고정한 파일. 블록마다 해시가 있어 틀린 자리만 다시 채울 수 있다.

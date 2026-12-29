@@ -56,8 +56,10 @@ android {
 dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:common"))
+    implementation(project(":core:engine"))
     implementation(project(":core:inference"))
     implementation(project(":core:modelmanager"))
+    implementation(project(":core:processing"))
     implementation(project(":core:ui"))
     implementation(project(":feature:home"))
     implementation(project(":feature:recording"))

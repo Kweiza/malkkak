@@ -1,0 +1,117 @@
+package app.malgyeol.core.inference
+
+import kotlinx.coroutines.flow.Flow
+
+/** 연산 장치. 전사와 화자 분리가 서로 다른 것을 쓸 수 있다. */
+enum class ComputeDevice { CPU, GPU, NPU, MIXED }
+
+/** 엔진이 모델을 연 뒤에 스스로 밝히는 것. */
+data class EngineReport(
+    val precision: String,
+    val runtime: String,
+    /** 결과를 바꾸는 설정. 이어서 하려면 이것도 같아야 한다. */
+    val settings: String,
+    val deviceName: String,
+)
+
+/**
+ * 연산이 실제로 돈 자리. 엔진이 다 끝나야 안다. 요청한 장치가 아니다.
+ *
+ * @property device 일부가 CPU 로 넘어갔으면 [ComputeDevice.MIXED]. 이번에 새로 돌린 것이 없으면 null.
+ * @property acceleratorShare 행렬곱 연산량 가운데 가속기의 몫, 0~1.
+ */
+data class Placement(val device: ComputeDevice?, val acceleratorShare: Double)
+
+/**
+ * 이어서 할 자리. 표본 수로 적는다. ms 로 바꿨다가 되돌리면 자리가 어긋난다.
+ *
+ * [engineState] 의 내용은 만든 엔진만 안다. 모델 파일과 [EngineReport.settings] 가 같을 때만 다시 넣는다.
+ */
+class ResumePoint(val nextSample: Long, val engineState: ByteArray? = null)
+
+/** 엔진이 차례로 내놓는 것: 열림 한 번, 조각 여러 번, 끝남 한 번. */
+sealed interface EngineEvent<out T> {
+    data class Started(val report: EngineReport) : EngineEvent<Nothing>
+
+    /** 받는 쪽은 [output] 과 [resume] 을 한 트랜잭션에 저장한다. 돌아올 때까지 다음 조각을 시작하지 않는다. */
+    class Chunk<out T>(val output: T, val resume: ResumePoint) : EngineEvent<T>
+
+    /** 모델을 메모리에서 내린 뒤에 나온다. */
+    data class Finished(val placement: Placement) : EngineEvent<Nothing>
+}
+
+enum class TranscriptStyle {
+    /** 말한 그대로. 군말과 되풀이를 남긴다. */
+    VERBATIM,
+
+    /** 군말과 되풀이를 뺀다. */
+    CLEAN,
+}
+
+/** @property language null 이면 자동으로 알아낸다. */
+data class TranscriptionRequest(
+    val model: VerifiedModel,
+    val device: ComputeDevice,
+    val audio: SpeechAudio,
+    val language: String? = "ko",
+    val style: TranscriptStyle = TranscriptStyle.VERBATIM,
+    val startSample: Long = 0,
+)
+
+/**
+ * 받아 적은 구간(35초 이하). 이어 붙이면 소리를 빈틈없이 덮는다.
+ *
+ * 시각을 맞추지 못한 구간은 [text] 만 있고 [words] 가 비어 있다. 시각을 지어내 채우지 않는다.
+ */
+data class TranscriptPiece(
+    val beginSample: Long,
+    val endSample: Long,
+    val text: String,
+    val words: List<RecognizedWord>,
+    /** 모델이 같은 말만 되풀이해 전사하지 못했다. [text] 는 비어 있다. */
+    val isFailed: Boolean = false,
+)
+
+/** 모델이 들은 그대로의 단어. 다듬은 글은 여기 넣지 않는다. */
+data class RecognizedWord(val text: String, val startMillis: Long, val endMillis: Long)
+
+data class DiarizationRequest(
+    val model: VerifiedModel,
+    val audio: SpeechAudio,
+    val resumeFrom: ResumePoint = ResumePoint(0),
+)
+
+/**
+ * 프레임마다 각 화자가 말하고 있을 확률.
+ *
+ * 합이 1 이 아니다. 둘이 함께 말하면 둘 다 높다. [probabilities] 는 `[프레임][화자]` 순서다.
+ */
+class SpeakerActivity(
+    val firstFrame: Long,
+    val frameMicros: Int,
+    val speakerCount: Int,
+    val probabilities: FloatArray,
+) {
+    init {
+        require(speakerCount > 0 && probabilities.size % speakerCount == 0) {
+            "확률 ${probabilities.size}개가 화자 ${speakerCount}명으로 나누어지지 않는다"
+        }
+    }
+
+    val frameCount: Int get() = probabilities.size / speakerCount
+}
+
+/**
+ * 흐름을 모으기 시작하면 모델을 열고, 끝나거나 취소되면 닫는다. 그래서 두 엔진을 차례로 모으면
+ * 두 모델이 함께 메모리에 있는 때가 없다.
+ *
+ * 실패하면 [EngineException] 으로 끝난다. 취소하면 하던 조각을 버리고, 엔진이 멈춘 뒤에 돌아온다.
+ */
+interface TranscriptionEngine {
+    fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>>
+}
+
+interface DiarizationEngine {
+    /** 화자 칸 번호는 녹음 전체에서 같은 사람을 가리킨다. 그 책임은 엔진에 있다. */
+    fun diarize(request: DiarizationRequest): Flow<EngineEvent<SpeakerActivity>>
+}

@@ -21,8 +21,9 @@ internal enum class ModelAction(@param:StringRes val label: Int) {
 
 /** 지금 할 수 있는 것을 권하는 차례로. 인터넷 권한이 없는 판에서는 파일로 설치하는 길만 남는다. */
 internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
-    fun receive(download: ModelAction, vararg others: ModelAction) =
-        listOfNotNull(download.takeIf { canDownload }, ModelAction.PICK_FILE, *others)
+    fun receive(download: ModelAction, vararg others: ModelAction) = listOfNotNull(
+        download.takeIf { canDownload && spec.id.isUsable }, ModelAction.PICK_FILE.takeIf { spec.id.isUsable }, *others,
+    )
     return when (val now = activity) {
         is InstallActivity.Waiting, is InstallActivity.Receiving -> listOf(ModelAction.PAUSE)
         is InstallActivity.Verifying -> emptyList()

@@ -1,6 +1,7 @@
 package app.malgyeol.feature.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +24,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.settings.CaptureSettings
 import app.malgyeol.core.audio.settings.VoiceProcessing
+import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.processing.ProcessingSettings
+import app.malgyeol.core.processing.TRANSCRIPTION_DEVICES
+import app.malgyeol.core.processing.USABLE_TRANSCRIPTION_DEVICES
 import app.malgyeol.core.ui.BackButton
+import app.malgyeol.core.ui.ChoiceRow
 import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.ScreenPadding
@@ -44,13 +50,22 @@ data class AppEdition(val versionName: String, val canUseNetwork: Boolean)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settings: CaptureSettings,
+    private val processingSettings: ProcessingSettings,
     val edition: AppEdition,
 ) : ViewModel() {
     val processing: StateFlow<VoiceProcessing> = settings.preferences.map { it.processing }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VoiceProcessing())
 
+    /** 읽기 전이면 null. */
+    val transcriptionDevice: StateFlow<ComputeDevice?> = processingSettings.transcriptionDevice
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     fun update(processing: VoiceProcessing) {
         viewModelScope.launch { settings.setProcessing(processing) }
+    }
+
+    fun transcribeOn(device: ComputeDevice) {
+        viewModelScope.launch { processingSettings.setTranscriptionDevice(device) }
     }
 }
 
@@ -58,6 +73,7 @@ class SettingsViewModel @Inject constructor(
 @Composable
 fun SettingsRoute(onClose: () -> Unit, onOpenModels: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val processing by viewModel.processing.collectAsStateWithLifecycle()
+    val device by viewModel.transcriptionDevice.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -96,6 +112,17 @@ fun SettingsRoute(onClose: () -> Unit, onOpenModels: () -> Unit, viewModel: Sett
                     stringResource(R.string.settings_models_title), stringResource(R.string.settings_models_body),
                     Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenModels).padding(20.dp),
                 )
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    TitleAndDescription(
+                        stringResource(R.string.settings_device_title), stringResource(R.string.settings_device_body),
+                    )
+                    device?.let {
+                        ChoiceRow(
+                            TRANSCRIPTION_DEVICES, it, { device -> device.name }, viewModel::transcribeOn,
+                            isEnabled = USABLE_TRANSCRIPTION_DEVICES::contains,
+                        )
+                    }
+                }
             }
             SectionTitle(stringResource(R.string.settings_section_privacy))
             Panel {

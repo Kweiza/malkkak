@@ -21,8 +21,10 @@
 | `cohere-transcribe-2.0-Q8_0.gguf` | `5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca` |
 | `nemotron3-diar-bf16.gguf` (기기에서 만듦, 198,540,544 바이트) | `724dfd7f502e04a36b1db55bf84c88b2e5f61bf17a035e646e09b131b967e421` |
 
-전사는 둘 중 하나만 있으면 된다. 기본 모델은 아직 정하지 않았다. S24 Ultra 실측이 끝나면
-`core/modelmanager/.../catalog/ModelCatalog.kt` 의 `DEFAULT_TRANSCRIPTION_MODEL` 한 줄로 정한다.
+전사에는 **Q8_0 을 쓴다.** S24 Ultra 에서 잰 결과로 정했다([ACCURACY_REPORT.md](ACCURACY_REPORT.md) 「S24 Ultra 실측」).
+F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메모리를 4.3GB 잡아 다른 앱이 무더기로 끝났고, CPU 에서는 약 13GB 가 든다.
+전에 설치한 F16 은 화면에서 지울 수 있다. 이 둘은 `core/modelmanager/.../catalog/ModelCatalog.kt` 의
+`DEFAULT_TRANSCRIPTION_MODEL` 과 `ModelId.isUsable` 이 정한다.
 
 ### 화자 분리 모델은 왜 기기에서 만드나
 
@@ -50,7 +52,7 @@
 
 ```sh
 # 컴퓨터에서 받고 SHA-256 을 확인한다
-python3 scripts/asr/fetch_assets.py gguf-q8        # 또는 gguf-f16
+python3 scripts/asr/fetch_assets.py gguf-q8
 scripts/diar/fetch_assets.sh model
 
 # 휴대폰의 Download 폴더로 옮긴다 (USB 로 끌어다 놓아도 된다)

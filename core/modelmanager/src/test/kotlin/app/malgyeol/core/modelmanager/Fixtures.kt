@@ -45,8 +45,8 @@ internal fun pinned(bytes: ByteArray, name: String = "model.gguf") = PinnedFile(
     bytes.toList().chunked(BLOCK).joinToString("") { PartialFile.sha256(it.toByteArray(), it.size) },
 )
 
-internal fun spec(bytes: ByteArray, id: ModelId = ModelId.ASR_F16, revision: String = "r1") =
-    ModelSpec(id, "someone/model", revision, "Apache-2.0", "F16", pinned(bytes))
+internal fun spec(bytes: ByteArray, id: ModelId = ModelId.ASR_Q8, revision: String = "r1") =
+    ModelSpec(id, "someone/model", revision, "Apache-2.0", "Q8_0", pinned(bytes))
 
 internal fun ByteArray.flipped(at: Int): ByteArray = copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
 

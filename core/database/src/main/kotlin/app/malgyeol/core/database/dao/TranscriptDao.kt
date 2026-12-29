@@ -1,79 +1,43 @@
 package app.malgyeol.core.database.dao
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.Transaction
-import androidx.room3.Upsert
-import app.malgyeol.core.database.entity.CheckpointEntity
-import app.malgyeol.core.database.entity.ProcessingRunEntity
-import app.malgyeol.core.database.entity.SpeakerActivityEntity
 import app.malgyeol.core.database.entity.SpeakerEntity
+import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEditEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
-import app.malgyeol.core.database.entity.WordEntity
-import app.malgyeol.core.database.entity.WordSpeakerEntity
 import app.malgyeol.core.database.model.EditSource
-import app.malgyeol.core.database.model.RunState
-import kotlinx.coroutines.flow.Flow
 
-/**
- * 전사와 화자 분리 결과.
- *
- * 단어와 확률에는 고치는 함수를 두지 않는다. 원본은 지울 수만 있고, 지우는 길도 처리나 녹음을
- * 통째로 지우는 것뿐이다. 결과와 체크포인트는 늘 한 트랜잭션에 들어가므로 앱이 언제 죽어도
- * 둘이 어긋나지 않는다.
- */
+/** 단어 하나와 그 화자. 화자를 정하기 전이면 [speakerId] 부터는 모두 비어 있다. */
+internal data class WordRow(
+    val ordinal: Int,
+    val piece: Int,
+    @ColumnInfo(name = "start_ms") val startMillis: Long,
+    @ColumnInfo(name = "end_ms") val endMillis: Long,
+    val text: String,
+    @ColumnInfo(name = "speaker_id") val speakerId: Long?,
+    @ColumnInfo(name = "is_uncertain") val isUncertain: Boolean?,
+    @ColumnInfo(name = "is_overlapped") val isOverlapped: Boolean?,
+    @ColumnInfo(name = "other_speaker_id") val otherSpeakerId: Long?,
+)
+
+/** 한순간의 결과 전부. 따로 읽으면 화자와 단어가 서로 다른 때의 것일 수 있다. */
+internal class TranscriptSnapshot(
+    val pieces: List<TranscriptPieceEntity>,
+    val words: List<WordRow>,
+    val speakers: List<SpeakerEntity>,
+    val utterances: List<UtteranceEntity>,
+)
+
+/** 전사 결과를 보고 고친다. 고치는 것은 발화의 글뿐이다. */
 @Dao
-interface TranscriptDao {
-    @Insert
-    suspend fun insertRun(run: ProcessingRunEntity): Long
-
-    @Query("SELECT * FROM processing_runs WHERE recording_id = :recordingId ORDER BY created_at DESC, id DESC")
-    fun observeRuns(recordingId: String): Flow<List<ProcessingRunEntity>>
-
-    @Query("UPDATE processing_runs SET state = :state, error_code = :errorCode, updated_at = :now WHERE id = :runId")
-    suspend fun setRunState(runId: Long, state: RunState, errorCode: String?, now: Long)
-
-    @Query("SELECT * FROM processing_checkpoints WHERE run_id = :runId")
-    suspend fun checkpoint(runId: Long): CheckpointEntity?
-
+internal interface TranscriptDao {
     @Transaction
-    suspend fun commitWords(words: List<WordEntity>, checkpoint: CheckpointEntity) {
-        insertWords(words)
-        advance(checkpoint)
-    }
-
-    @Transaction
-    suspend fun commitSpeakerActivity(activity: SpeakerActivityEntity, checkpoint: CheckpointEntity) {
-        insertSpeakerActivity(activity)
-        advance(checkpoint)
-    }
-
-    @Query("SELECT * FROM words WHERE run_id = :runId ORDER BY ordinal")
-    suspend fun words(runId: Long): List<WordEntity>
-
-    @Query("SELECT * FROM speaker_activity WHERE run_id = :runId ORDER BY chunk")
-    suspend fun speakerActivity(runId: Long): List<SpeakerActivityEntity>
-
-    @Insert
-    suspend fun insertSpeakers(speakers: List<SpeakerEntity>): List<Long>
-
-    @Insert
-    suspend fun insertWordSpeakers(wordSpeakers: List<WordSpeakerEntity>)
-
-    @Insert
-    suspend fun insertUtterances(utterances: List<UtteranceEntity>): List<Long>
-
-    @Query("SELECT * FROM utterances WHERE run_id = :runId ORDER BY start_ms, id")
-    fun observeUtterances(runId: Long): Flow<List<UtteranceEntity>>
-
-    /** 발화의 원문. 고친 뒤에도 늘 모델이 낸 단어에서 다시 만든다. */
-    @Transaction
-    suspend fun originalText(utteranceId: Long): String {
-        val utterance = utterance(utteranceId)
-        return wordTexts(utterance.runId, utterance.firstWord, utterance.lastWord).joinToString(" ")
-    }
+    suspend fun snapshot(recordingId: String) =
+        TranscriptSnapshot(pieces(recordingId), words(recordingId), speakers(recordingId), utterances(recordingId))
 
     /** 발화를 고치고 기록을 남긴다. [text] 가 null 이면 원문으로 되돌린다. */
     @Transaction
@@ -93,29 +57,43 @@ interface TranscriptDao {
 
     // ---- 위의 묶음 안에서만 쓰는 조각 ----
 
-    @Transaction
-    suspend fun advance(checkpoint: CheckpointEntity) {
-        saveCheckpoint(checkpoint)
-        setProcessed(checkpoint.runId, checkpoint.processedMillis, checkpoint.updatedAt)
-    }
+    @Query(
+        """
+        SELECT piece.* FROM transcript_pieces AS piece JOIN processing_runs AS run ON run.id = piece.run_id
+        WHERE run.recording_id = :recordingId ORDER BY piece.ordinal
+        """,
+    )
+    suspend fun pieces(recordingId: String): List<TranscriptPieceEntity>
 
-    @Insert
-    suspend fun insertWords(words: List<WordEntity>)
+    @Query(
+        """
+        SELECT word.ordinal, word.piece, word.start_ms, word.end_ms, word.text,
+            said.speaker_id, said.is_uncertain, said.is_overlapped, said.other_speaker_id
+        FROM words AS word JOIN processing_runs AS run ON run.id = word.run_id
+        LEFT JOIN word_speakers AS said ON said.run_id = word.run_id AND said.word = word.ordinal
+        WHERE run.recording_id = :recordingId ORDER BY word.ordinal
+        """,
+    )
+    suspend fun words(recordingId: String): List<WordRow>
 
-    @Insert
-    suspend fun insertSpeakerActivity(activity: SpeakerActivityEntity)
+    @Query(
+        """
+        SELECT speaker.* FROM speakers AS speaker JOIN processing_runs AS run ON run.id = speaker.run_id
+        WHERE run.recording_id = :recordingId ORDER BY speaker.slot
+        """,
+    )
+    suspend fun speakers(recordingId: String): List<SpeakerEntity>
 
-    @Upsert
-    suspend fun saveCheckpoint(checkpoint: CheckpointEntity)
-
-    @Query("UPDATE processing_runs SET processed_ms = :processedMillis, updated_at = :now WHERE id = :runId")
-    suspend fun setProcessed(runId: Long, processedMillis: Long, now: Long)
+    @Query(
+        """
+        SELECT said.* FROM utterances AS said JOIN processing_runs AS run ON run.id = said.run_id
+        WHERE run.recording_id = :recordingId ORDER BY said.start_ms, said.id
+        """,
+    )
+    suspend fun utterances(recordingId: String): List<UtteranceEntity>
 
     @Query("SELECT * FROM utterances WHERE id = :id")
     suspend fun utterance(id: Long): UtteranceEntity
-
-    @Query("SELECT text FROM words WHERE run_id = :runId AND ordinal BETWEEN :first AND :last ORDER BY ordinal")
-    suspend fun wordTexts(runId: Long, first: Int, last: Int): List<String>
 
     @Query("UPDATE utterances SET edited_text = :text WHERE id = :id")
     suspend fun setEditedText(id: Long, text: String?)

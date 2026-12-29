@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 모델이 몇 GB 를 쓰다 시스템에 죽어도 앱 본체와 DB 는 살아 있도록 프로세스를 나눈다. -->
+        <service
+            android:name=".host.EngineService"
+            android:exported="false"
+            android:process=":engine" />
+    </application>
+</manifest>

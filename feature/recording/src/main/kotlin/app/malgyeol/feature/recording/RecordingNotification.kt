@@ -1,18 +1,18 @@
 package app.malgyeol.feature.recording
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.PackageManager
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import app.malgyeol.core.audio.capture.CapturePhase
 import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.audio.recorder.RecorderState.Outcome
 import app.malgyeol.core.common.clockText
+import app.malgyeol.core.ui.canNotify
+import app.malgyeol.core.ui.openAppIntent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -48,7 +48,7 @@ class RecordingNotification @Inject constructor(@param:ApplicationContext privat
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setRequestPromotedOngoing(true)
-            .setContentIntent(openApp())
+            .setContentIntent(context.openAppIntent())
         if (isRunning) {
             // 시계는 시스템이 돌린다. 매초 알림을 다시 만들지 않는다.
             builder.setUsesChronometer(true).setShowWhen(true).setWhen(System.currentTimeMillis() - elapsedMillis)
@@ -70,9 +70,7 @@ class RecordingNotification @Inject constructor(@param:ApplicationContext privat
     /** 사용자가 끝내지 않은 녹음만 따로 알린다. 화면을 안 보고 있었을 수 있기 때문이다. */
     fun showOutcome(outcome: Outcome?) {
         val message = (outcome as? Outcome.Saved)?.reason?.message() ?: return
-        val isAllowed = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!isAllowed) return
+        if (!context.canNotify()) return
         val body = context.getString(message)
         manager.notify(
             ALERT_ID,
@@ -82,7 +80,7 @@ class RecordingNotification @Inject constructor(@param:ApplicationContext privat
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
-                .setContentIntent(openApp())
+                .setContentIntent(context.openAppIntent())
                 .build(),
         )
     }
@@ -91,12 +89,6 @@ class RecordingNotification @Inject constructor(@param:ApplicationContext privat
         icon,
         context.getString(label),
         PendingIntent.getService(context, 0, RecordingService.intent(context, action), PendingIntent.FLAG_IMMUTABLE),
-    )
-
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(
-        context, 0,
-        checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)),
-        PendingIntent.FLAG_IMMUTABLE,
     )
 
     companion object {

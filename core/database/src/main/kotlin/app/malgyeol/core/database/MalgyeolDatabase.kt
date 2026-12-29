@@ -8,9 +8,10 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.database.dao.FolderDao
+import app.malgyeol.core.database.dao.ProcessingDao
 import app.malgyeol.core.database.dao.RecordingDao
 import app.malgyeol.core.database.dao.TranscriptDao
-import app.malgyeol.core.database.entity.CheckpointEntity
+import app.malgyeol.core.database.entity.EngineStateEntity
 import app.malgyeol.core.database.entity.FolderEntity
 import app.malgyeol.core.database.entity.GapEntity
 import app.malgyeol.core.database.entity.MarkerEntity
@@ -18,6 +19,7 @@ import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.entity.RecordingEntity
 import app.malgyeol.core.database.entity.SpeakerActivityEntity
 import app.malgyeol.core.database.entity.SpeakerEntity
+import app.malgyeol.core.database.entity.TranscriptPieceEntity
 import app.malgyeol.core.database.entity.UtteranceEditEntity
 import app.malgyeol.core.database.entity.UtteranceEntity
 import app.malgyeol.core.database.entity.WordEntity
@@ -39,7 +41,8 @@ import kotlinx.coroutines.CoroutineDispatcher
         MarkerEntity::class,
         GapEntity::class,
         ProcessingRunEntity::class,
-        CheckpointEntity::class,
+        EngineStateEntity::class,
+        TranscriptPieceEntity::class,
         WordEntity::class,
         SpeakerActivityEntity::class,
         SpeakerEntity::class,
@@ -51,7 +54,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 abstract class MalgyeolDatabase : RoomDatabase() {
     internal abstract fun recordings(): RecordingDao
     internal abstract fun folders(): FolderDao
-    abstract fun transcripts(): TranscriptDao
+    internal abstract fun processing(): ProcessingDao
+    internal abstract fun transcripts(): TranscriptDao
 
     companion object {
         const val FILE_NAME = "malgyeol.db"
@@ -76,7 +80,4 @@ internal object DatabaseModule {
     @Provides
     @Singleton
     fun recordingFiles(@ApplicationContext context: Context) = RecordingFiles(File(context.filesDir, "recordings"))
-
-    @Provides
-    fun transcripts(database: MalgyeolDatabase): TranscriptDao = database.transcripts()
 }

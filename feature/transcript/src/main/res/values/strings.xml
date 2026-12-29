@@ -5,12 +5,47 @@
     <string name="transcript_format">%1$d kHz 무손실</string>
 
     <string name="transcript_section_text">전사</string>
-    <string name="transcript_engine_missing_title">전사 준비 중</string>
-    <string name="transcript_engine_missing_body">이 버전에는 말을 글로 바꾸는 기능이 아직 들어 있지 않아요. 녹음은 원본 그대로 보관되고, 기능이 들어오면 이 녹음도 전사할 수 있어요.</string>
     <string name="transcript_model_missing_title">전사 모델이 없어요</string>
     <string name="transcript_model_missing_body">모델을 기기에 설치하면 이 녹음을 글로 바꿀 수 있어요.</string>
     <string name="transcript_waiting_title">아직 전사하지 않았어요</string>
-    <string name="transcript_waiting_body">녹음은 원본 그대로 보관되어 있어요.</string>
+    <string name="transcript_waiting_body">소리와 글은 이 기기 밖으로 나가지 않아요. 오래 걸리면 화면을 꺼 두어도 돼요.</string>
+    <string name="transcript_style_verbatim">말한 그대로</string>
+    <string name="transcript_style_clean">군말 빼기</string>
+    <string name="transcript_open_models">모델 관리</string>
+    <string name="transcript_start">전사 시작</string>
+    <string name="transcript_stop">멈추기</string>
+    <string name="transcript_resume">이어서 하기</string>
+    <string name="transcript_restart">처음부터 다시 전사</string>
+    <string name="transcript_restart_title">처음부터 다시 전사할까요?</string>
+    <string name="transcript_restart_body">지금 있는 글과 화자는 지워져요. 녹음은 그대로 남아요.</string>
+    <string name="transcript_restart_action">지우고 다시 전사</string>
+
+    <string name="transcript_queued">차례를 기다리고 있어요</string>
+    <string name="transcript_transcribing">말을 글로 바꾸는 중</string>
+    <string name="transcript_diarizing">화자를 나누는 중</string>
+    <string name="transcript_percent">%1$d%%</string>
+    <string name="transcript_paused">전사를 잠깐 멈췄어요</string>
+    <string name="transcript_cancelled">전사를 멈췄어요</string>
+    <string name="transcript_cancelled_body">멈춘 곳까지는 저장되어 있어요.</string>
+    <string name="transcript_transcribe_failed">글로 바꾸지 못했어요</string>
+    <string name="transcript_diarize_failed">화자를 나누지 못했어요</string>
+    <string name="transcript_no_speech">들리는 말이 없었어요</string>
+
+    <string name="transcript_failure_model_missing">이 일에 쓰는 모델이 기기에 없어요. 모델을 설치한 뒤 이어서 할 수 있어요.</string>
+    <string name="transcript_failure_model_unusable">모델 파일을 열지 못했어요. 손상됐을 수 있으니 설치한 모델의 상태를 확인해 주세요.</string>
+    <string name="transcript_failure_device">고른 연산 장치를 이 기기에서 쓸 수 없어요. 설정에서 장치를 바꿔 주세요.</string>
+    <string name="transcript_failure_precision">이 모델은 지금 고른 연산 장치에서 틀린 글을 낼 수 있어 시작하지 않았어요. 설정에서 장치를 바꿔 주세요.</string>
+    <string name="transcript_failure_audio">녹음 파일을 읽지 못했어요. 파일이 없거나 손상됐을 수 있어요.</string>
+    <string name="transcript_failure_storage">저장 공간이 모자라요. 공간을 비운 뒤 이어서 할 수 있어요.</string>
+    <string name="transcript_failure_memory">메모리가 모자라 멈췄어요. 다른 앱을 닫고 이어서 하면 저장된 곳부터 다시 해요.</string>
+    <string name="transcript_failure_other">처리하다 문제가 생겼어요. 이어서 하면 저장된 곳부터 다시 해요.</string>
+
+    <string name="transcript_speaker">화자 %1$d</string>
+    <string name="transcript_speaker_likely">%1$s 추정</string>
+    <string name="transcript_speaker_unknown">화자 모름</string>
+    <string name="transcript_failed_line">여기부터 %1$s까지는 전사하지 못했어요. 녹음을 들어 보세요.</string>
+    <string name="transcript_legend_uncertain">흐린 글자는 누가 한 말인지 확실하지 않은 부분이에요.</string>
+    <string name="transcript_legend_overlapped">밑줄은 여러 사람이 함께 말한 부분이에요. 묻힌 말은 글에 없을 수 있어요.</string>
 
     <string name="transcript_section_markers">북마크와 메모</string>
     <string name="transcript_marker_bookmark">북마크</string>

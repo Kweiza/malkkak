@@ -12,6 +12,8 @@
     <string name="settings_section_models">전사와 화자 분리</string>
     <string name="settings_models_title">모델 관리</string>
     <string name="settings_models_body">말을 글로 옮기는 데 쓰는 파일을 설치하고 지워요.</string>
+    <string name="settings_device_title">연산 장치</string>
+    <string name="settings_device_body">말을 글로 옮기는 계산을 어디서 할지예요. GPU는 메모리를 너무 많이 써서 다른 앱이 꺼지거나 CPU보다 느려서, 지금은 고를 수 없어요. 화자 나누기는 늘 CPU에서 해요.</string>
     <string name="settings_section_privacy">개인정보</string>
     <string name="settings_offline_title">인터넷을 쓰지 않는 버전</string>
     <string name="settings_offline_body">이 앱에는 인터넷 권한이 아예 없어요.</string>
@@ -26,9 +28,8 @@
     <string name="models_name_asr_q8" translatable="false">Cohere Transcribe 2.0 Q8_0</string>
     <string name="models_name_diarization" translatable="false">Nemotron 3 Diarization</string>
 
-    <string name="models_engine_missing">전사와 화자 분리는 아직 준비 중이에요. 모델은 미리 설치해 둘 수 있어요.</string>
     <string name="models_section_transcription">말을 글로 옮기는 모델</string>
-    <string name="models_choice_note">둘 중 하나만 있으면 돼요. 컴퓨터에서 잰 정확도는 같았고, 휴대폰에서 어느 쪽이 나은지는 아직 재는 중이에요.</string>
+    <string name="models_unusable">이 앱에서는 쓰지 않아요. 휴대폰의 GPU로 돌리면 메모리를 4.3GB나 잡아 다른 앱이 꺼져요.</string>
     <string name="models_section_diarization">누가 말했는지 가르는 모델</string>
     <string name="models_section_install">설치 방법</string>
     <string name="models_wifi_title">Wi-Fi에서만 받기</string>
@@ -70,8 +71,8 @@
     <string name="models_delete_body">‘%1$s’ 파일을 지워요. 녹음과 전사한 글은 그대로 남아요. 다시 쓰려면 새로 설치해야 해요.</string>
     <string name="models_discard_title">받던 파일을 지울까요?</string>
     <string name="models_discard_body">‘%1$s’에서 지금까지 받은 부분을 지워요. 다음에는 처음부터 받아야 해요.</string>
-    <string name="models_unknown_title">모델 파일이 아니에요</string>
-    <string name="models_unknown_body">이 앱이 아는 모델과 크기가 달라서 설치하지 않았어요.
+    <string name="models_unknown_title">설치하지 않은 파일이 있어요</string>
+    <string name="models_unknown_body">이 앱에서 쓰는 모델 파일이 아니에요.
 
 %1$s</string>
     <string name="models_notify_installed">설치가 끝났어요.</string>

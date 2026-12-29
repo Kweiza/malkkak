@@ -1,0 +1,120 @@
+package app.malgyeol.core.processing
+
+import android.annotation.SuppressLint
+import app.malgyeol.core.audio.capture.StoragePolicy
+import app.malgyeol.core.audio.resample.Resampler
+import app.malgyeol.core.audio.wav.WavReader
+import app.malgyeol.core.inference.EngineException
+import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.SpeechAudio
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import javax.inject.Inject
+
+/**
+ * 원본 녹음에서 엔진이 읽을 16kHz 모노 소리를 만든다. 원본은 읽기만 한다.
+ *
+ * 조금씩 읽고 조금씩 쓴다. 한 시간이면 약 230MB 이고, 다 쓴 뒤에야 [target][make] 이름이 붙으므로
+ * 그 이름의 파일이 있으면 온전한 것이다. 같은 원본에서는 늘 같은 파일이 나온다.
+ */
+class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> Long) {
+    @SuppressLint("UsableSpace")
+    @Inject
+    constructor() : this(File::getUsableSpace)
+
+    /** @param checkActive 조각마다 불린다. 취소됐으면 예외를 던진다. */
+    fun make(source: File, target: File, checkActive: () -> Unit = {}): SpeechAudio = try {
+        WavReader(source).use { reader ->
+            val resampler = Resampler(reader.format.sampleRateHz, SpeechAudio.SAMPLE_RATE_HZ)
+            val audio = SpeechAudio(target, resampler.outputFrames(reader.frames))
+            if (!audio.isComplete()) write(reader, resampler, audio, checkActive)
+            audio
+        }
+    } catch (e: IOException) {
+        throw EngineException(EngineFailure.AUDIO_UNREADABLE, e.javaClass.simpleName, e)
+    }
+
+    private fun write(reader: WavReader, resampler: Resampler, audio: SpeechAudio, checkActive: () -> Unit) {
+        if (audio.totalSamples == 0L) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "소리가 없다")
+        if (audio.bytes > MAX_WAV_BYTES) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "한 번에 다룰 수 있는 길이를 넘었다")
+        val partial = File(audio.file.path + ".part")
+        // 앞서 쓰다 만 것이 차지한 자리부터 돌려받는다.
+        partial.delete()
+        val directory = checkNotNull(audio.file.absoluteFile.parentFile)
+        if (usableBytes(directory) < audio.bytes + StoragePolicy.RESERVE_BYTES) {
+            throw EngineException(EngineFailure.STORAGE_FULL, "${audio.bytes} 바이트가 필요하다")
+        }
+        try {
+            FileOutputStream(partial).channel.use { channel ->
+                channel.writeFully(header(audio.totalSamples))
+                convert(reader, resampler, channel, checkActive)
+                channel.force(true)
+            }
+            if (!partial.renameTo(audio.file)) throw IOException("이름을 바꾸지 못했다")
+        } finally {
+            partial.delete()
+        }
+    }
+
+    private fun convert(reader: WavReader, resampler: Resampler, channel: FileChannel, checkActive: () -> Unit) {
+        val channels = reader.format.channels
+        val pcm = ByteArray(FRAMES_PER_READ * reader.format.frameBytes)
+        val shorts = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val mono = FloatArray(FRAMES_PER_READ)
+        var out = ByteBuffer.allocate(0)
+        val sink = { samples: FloatArray, count: Int ->
+            val bytes = count * SpeechAudio.BYTES_PER_SAMPLE
+            if (out.capacity() < bytes) out = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            out.clear().limit(bytes)
+            out.asFloatBuffer().put(samples, 0, count)
+            channel.writeFully(out)
+        }
+        while (true) {
+            checkActive()
+            val bytes = reader.read(pcm)
+            if (bytes < 0) break
+            val frames = bytes / reader.format.frameBytes
+            for (frame in 0 until frames) {
+                var sum = 0
+                for (channelIndex in 0 until channels) sum += shorts.get(frame * channels + channelIndex)
+                mono[frame] = sum / (FULL_SCALE * channels)
+            }
+            resampler.process(mono, frames, sink)
+        }
+        resampler.finish(sink)
+    }
+
+    private fun FileChannel.writeFully(buffer: ByteBuffer) {
+        while (buffer.hasRemaining()) write(buffer)
+    }
+
+    private fun SpeechAudio.isComplete() = file.length() == bytes
+
+    private val SpeechAudio.bytes: Long get() = SpeechAudio.HEADER_BYTES + totalSamples * SpeechAudio.BYTES_PER_SAMPLE
+
+    /** float32 모노 WAV 머리. */
+    private fun header(samples: Long): ByteBuffer {
+        val dataBytes = samples * SpeechAudio.BYTES_PER_SAMPLE
+        val buffer = ByteBuffer.allocate(SpeechAudio.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.put("RIFF".toByteArray()).putInt((dataBytes + SpeechAudio.HEADER_BYTES - 8).toInt()).put("WAVE".toByteArray())
+        buffer.put("fmt ".toByteArray()).putInt(16).putShort(IEEE_FLOAT).putShort(1)
+        buffer.putInt(SpeechAudio.SAMPLE_RATE_HZ).putInt(SpeechAudio.SAMPLE_RATE_HZ * SpeechAudio.BYTES_PER_SAMPLE)
+        buffer.putShort(SpeechAudio.BYTES_PER_SAMPLE.toShort()).putShort(32)
+        buffer.put("data".toByteArray()).putInt(dataBytes.toInt())
+        buffer.flip()
+        return buffer
+    }
+
+    private companion object {
+        const val FRAMES_PER_READ = 16_384
+        const val FULL_SCALE = 32_768f
+        const val IEEE_FLOAT: Short = 3
+
+        /** WAV 의 크기 칸은 32비트다. 16kHz float32 로 약 18.6시간. */
+        const val MAX_WAV_BYTES = 0xFFFF_FFFFL
+    }
+}
