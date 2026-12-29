@@ -42,17 +42,22 @@ import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.ScrolledUnder
 import app.malgyeol.core.ui.SectionTitle
+import app.malgyeol.core.ui.rememberSaving
 import app.malgyeol.core.ui.R as UiR
 
-/** 줄 하나를 들으면서 고치는 화면. */
+/**
+ * 줄 하나를 들으면서 고치는 화면.
+ *
+ * @param onSave 적었으면 true. [onSplit] 도 같다. 그때만 닫는다.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LineEditor(
     line: TranscriptLine,
     isRepeating: Boolean,
     onListen: (Boolean) -> Unit,
-    onSave: (String) -> Unit,
-    onSplit: (LineSplit) -> Unit,
+    onSave: suspend (String) -> Boolean,
+    onSplit: suspend (LineSplit) -> Boolean,
     onClose: () -> Unit,
 ) {
     var value by rememberSaveable(line.id, stateSaver = TextFieldValue.Saver) {
@@ -60,6 +65,7 @@ internal fun LineEditor(
     }
     var isLeaving by rememberSaveable { mutableStateOf(false) }
     val isChanged = value.text.tidy() != line.text
+    val saving = rememberSaving()
     val close = { if (isChanged) isLeaving = true else onClose() }
     BackHandler(onBack = close)
     val scroll = rememberScrollState()
@@ -69,7 +75,7 @@ internal fun LineEditor(
                 TopAppBar(
                     title = { Text(stringResource(if (line.isFailed) R.string.transcript_write else R.string.transcript_edit)) },
                     navigationIcon = { IconButton(close) { Icon(painterResource(UiR.drawable.ic_close), stringResource(R.string.transcript_close)) } },
-                    actions = { TextButton({ onSave(value.text); onClose() }, enabled = isChanged) { Text(stringResource(UiR.string.ui_save)) } },
+                    actions = { TextButton({ saving.start(onClose) { onSave(value.text) } }, enabled = isChanged) { Text(stringResource(UiR.string.ui_save)) } },
                 )
             }
         },
@@ -96,7 +102,7 @@ internal fun LineEditor(
             }
             if (line.words.size > 1) {
                 val split = remember(line, value) { line.splitAt(value.text, value.selection.end) }
-                FilledTonalButton({ split?.let { onSplit(it); onClose() } }, Modifier.fillMaxWidth(), enabled = split != null) {
+                FilledTonalButton({ split?.let { saving.start(onClose) { onSplit(it) } } }, Modifier.fillMaxWidth(), enabled = split != null) {
                     Text(stringResource(R.string.transcript_split_here))
                 }
                 Text(

@@ -32,6 +32,12 @@ internal class LineReader(private val options: ExportOptions, private val labels
     /** 빈 글이면 빈 문자열. 줄바꿈은 남긴다. */
     fun text(utterance: ExportUtterance): String = utterance.text.withoutControls()
 
+    /** 북마크인지 메모인지. */
+    fun kind(mark: ExportMark): String = if (mark.memo == null) labels.bookmark else labels.memo
+
+    /** 북마크면 null. 빈 줄 뒤의 글이 말한 글처럼 보이지 않게 한 문단으로 붙인다. */
+    fun memo(mark: ExportMark): String? = mark.memo?.withoutControls()?.lines()?.filter(String::isNotBlank)?.joinToString("\n")
+
     /** 글 대신 적을 말. 전사하지 못한 구간이 아니면 null. */
     fun failure(utterance: ExportUtterance): String? = "(${labels.failed})".takeIf { utterance.isFailed }
 

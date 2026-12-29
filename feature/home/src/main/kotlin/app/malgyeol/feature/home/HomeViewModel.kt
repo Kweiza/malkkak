@@ -145,11 +145,14 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { context.homeStore.edit { it[OLDEST_FIRST] = sort == RecordingSort.OLDEST } }
     }
 
-    fun createFolder(name: String) = edits.launch { repository.createFolder(name, System.currentTimeMillis()) }
+    /** 적었으면 true. */
+    suspend fun createFolder(name: String): Boolean = edits.run { repository.createFolder(name, System.currentTimeMillis()) } != null
 
-    /** @param onDone 같은 이름이 이미 있으면 false 로 불린다. 적지 못했으면 부르지 않는다. */
-    fun renameFolder(id: Long, name: String, onDone: (Boolean) -> Unit) {
-        viewModelScope.launch { edits.run { repository.renameFolder(id, name) }?.let(onDone) }
+    /** 적었으면 true. 다른 폴더가 이미 쓰는 이름이면 [onTaken] 을 부른다. */
+    suspend fun renameFolder(id: Long, name: String, onTaken: () -> Unit): Boolean {
+        val isRenamed = edits.run { repository.renameFolder(id, name) } ?: return false
+        if (!isRenamed) onTaken()
+        return isRenamed
     }
 
     fun deleteFolder(id: Long) {

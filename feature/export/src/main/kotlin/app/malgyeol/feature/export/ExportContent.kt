@@ -15,10 +15,6 @@ import java.io.File
 sealed interface ExportChoice {
     data object Audio : ExportChoice
     data class Text(val format: ExportFormat) : ExportChoice
-
-    companion object {
-        val texts: List<Text> = ExportFormat.entries.map(::Text)
-    }
 }
 
 /** 내보낼 소리 파일. [isImported] 면 밖에서 가져온 파일 그대로이고, 아니면 이 앱의 WAV 다. */
@@ -41,8 +37,11 @@ internal fun Resources.exportLabels() = ExportLabels(
     partlyUncertain = getString(R.string.export_label_partly_uncertain),
     overlapped = getString(R.string.export_label_overlapped),
     failed = getString(R.string.export_label_failed),
+    bookmark = getString(R.string.export_label_bookmark),
+    memo = getString(R.string.export_label_memo),
     details = { startedAt, millis ->
         val moment = startedAt.toZonedDateTime()
-        "${moment.dateText(textLocale)} ${moment.timeText(textLocale)} · ${durationText(millis)}"
+        // 소리 없이 북마크와 메모만 남은 녹음에는 적을 길이가 없다.
+        listOfNotNull("${moment.dateText(textLocale)} ${moment.timeText(textLocale)}", durationText(millis).takeIf { millis > 0 }).joinToString(" · ")
     },
 )

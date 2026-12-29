@@ -62,9 +62,6 @@ private object PickSaveTarget : ActivityResultContract<ExportPayload, Uri?>() {
 fun ExportRoute(recordingId: String, onClose: () -> Unit) {
     val viewModel = hiltViewModel<ExportViewModel, ExportViewModel.Factory>(key = recordingId) { it.create(recordingId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val choice by viewModel.choice.collectAsStateWithLifecycle()
-    val version by viewModel.version.collectAsStateWithLifecycle()
-    val options by viewModel.options.collectAsStateWithLifecycle()
     val isWorking by viewModel.isWorking.collectAsStateWithLifecycle()
     val hasShareFailed by viewModel.hasShareFailed.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -79,7 +76,7 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
         stringResource(R.string.export_title), isScrolled = scroll.canScrollBackward, onClose,
         bottomBar = {
             ExportBar(
-                isEnabled = state?.canExport(choice) == true && !isWorking,
+                isEnabled = state?.canExport == true && !isWorking,
                 isWorking = isWorking,
                 onSave = { viewModel.payload()?.let { pending = it; picker.launch(it) } },
                 onShare = { viewModel.payload()?.let { viewModel.share(it, context::startActivity) } },
@@ -95,9 +92,9 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
                 .padding(horizontal = ScreenPadding)
                 .padding(bottom = 24.dp),
         ) {
-            Choices(shown, choice, viewModel::choose)
-            if (!shown.hasText) Note(stringResource(R.string.export_no_text))
-            (choice as? ExportChoice.Text)?.let { Options(shown, it.format, version, viewModel::choose, options, viewModel::change) }
+            Choices(shown) { choice -> viewModel.pick { it.copy(choice = choice) } }
+            if (!shown.hasText) Note(stringResource(if (shown.hasMarks) R.string.export_only_marks else R.string.export_no_text))
+            (shown.choice as? ExportChoice.Text)?.let { Options(shown, it.format, viewModel::pick) }
         }
     }
 
@@ -109,26 +106,17 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
     }
 }
 
-private fun ExportState.canExport(choice: ExportChoice): Boolean = when (choice) {
-    ExportChoice.Audio -> audio != null
-    is ExportChoice.Text -> hasText
-}
-
 @Composable
-private fun Choices(state: ExportState, selected: ExportChoice, onSelect: (ExportChoice) -> Unit) {
+private fun Choices(state: ExportState, onSelect: (ExportChoice) -> Unit) {
     SectionTitle(stringResource(R.string.export_section_what))
     Panel(Modifier.selectableGroup()) {
-        RadioRow(
-            stringResource(R.string.export_audio), state.audio.description(),
-            isSelected = selected == ExportChoice.Audio, isEnabled = state.audio != null,
-        ) { onSelect(ExportChoice.Audio) }
-        ExportChoice.texts.forEach { choice ->
-            PanelDivider()
-            val (title, description) = choice.format.texts()
-            RadioRow(
-                stringResource(title), stringResource(description),
-                isSelected = selected == choice, isEnabled = state.hasText,
-            ) { onSelect(choice) }
+        state.choices.forEachIndexed { i, choice ->
+            if (i > 0) PanelDivider()
+            val (title, description) = when (choice) {
+                ExportChoice.Audio -> stringResource(R.string.export_audio) to state.source.audio.description()
+                is ExportChoice.Text -> choice.format.texts().let { (title, body) -> stringResource(title) to stringResource(body) }
+            }
+            RadioRow(title, description, isSelected = state.choice == choice, isEnabled = state.offers(choice)) { onSelect(choice) }
         }
     }
 }
@@ -152,18 +140,14 @@ private fun ExportFormat.texts(): Pair<Int, Int> = when (this) {
 
 /** 이 녹음과 이 형식에서 뜻이 있는 것만 보인다. */
 @Composable
-private fun Options(
-    state: ExportState,
-    format: ExportFormat,
-    version: TextVersion,
-    onVersion: (TextVersion) -> Unit,
-    options: ExportOptions,
-    onChange: ((ExportOptions) -> ExportOptions) -> Unit,
-) {
-    if (!state.hasSpeakers && !state.hasEdits && format.isSubtitle) return
+private fun Options(state: ExportState, format: ExportFormat, onPick: ((ExportPicks) -> ExportPicks) -> Unit) {
+    val options = state.options
     val rows = buildList<OptionRow> {
+        fun pick(@StringRes title: Int, @StringRes body: Int, isOn: Boolean, change: (ExportPicks, Boolean) -> ExportPicks) =
+            add(OptionRow(title, body, isOn) { isNowOn -> onPick { change(it, isNowOn) } })
+
         fun option(@StringRes title: Int, @StringRes body: Int, isOn: Boolean, change: (ExportOptions, Boolean) -> ExportOptions) =
-            add(OptionRow(title, body, isOn) { isNowOn -> onChange { change(it, isNowOn) } })
+            pick(title, body, isOn) { old, isNowOn -> old.copy(options = change(old.options, isNowOn)) }
 
         if (state.hasSpeakers) {
             option(R.string.export_option_speakers, R.string.export_option_speakers_body, options.includeSpeakers) { old, isOn ->
@@ -175,24 +159,32 @@ private fun Options(
                 }
             }
         }
-        if (!format.isSubtitle) {
+        if (state.hasText && !format.isSubtitle) {
             option(R.string.export_option_times, R.string.export_option_times_body, options.includeTimestamps) { old, isOn ->
                 old.copy(includeTimestamps = isOn)
             }
         }
         if (state.hasEdits) {
-            add(OptionRow(R.string.export_option_edited, R.string.export_option_edited_body, version == TextVersion.EDITED) { isOn ->
-                onVersion(if (isOn) TextVersion.EDITED else TextVersion.ORIGINAL)
-            })
+            pick(R.string.export_option_edited, R.string.export_option_edited_body, state.version == TextVersion.EDITED) { old, isOn ->
+                old.copy(version = if (isOn) TextVersion.EDITED else TextVersion.ORIGINAL)
+            }
+        }
+        if (state.hasMarks && !format.isSubtitle) {
+            pick(R.string.export_option_marks, R.string.export_option_marks_body, options.includeMarks) { old, isOn ->
+                old.copy(includeMarks = isOn)
+            }
         }
     }
-    SectionTitle(stringResource(R.string.export_section_options))
-    Panel {
-        rows.forEachIndexed { i, row ->
-            if (i > 0) PanelDivider()
-            SwitchRow(stringResource(row.title), stringResource(row.body), row.isOn, row.onChange)
+    if (rows.isNotEmpty()) {
+        SectionTitle(stringResource(R.string.export_section_options))
+        Panel {
+            rows.forEachIndexed { i, row ->
+                if (i > 0) PanelDivider()
+                SwitchRow(stringResource(row.title), stringResource(row.body), row.isOn, row.onChange)
+            }
         }
     }
+    if (state.hasMarks && format.isSubtitle) Note(stringResource(R.string.export_no_marks_in_subtitles))
 }
 
 private class OptionRow(@param:StringRes val title: Int, @param:StringRes val body: Int, val isOn: Boolean, val onChange: (Boolean) -> Unit)

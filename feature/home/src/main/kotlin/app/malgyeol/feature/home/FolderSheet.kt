@@ -35,8 +35,8 @@ private enum class FolderDialog { CREATE, RENAME, DELETE }
 @Composable
 internal fun FolderSheet(
     folders: List<Folder>,
-    onCreate: (String) -> Unit,
-    onRename: (Long, String, (Boolean) -> Unit) -> Unit,
+    onCreate: suspend (String) -> Boolean,
+    onRename: suspend (Long, String, onTaken: () -> Unit) -> Boolean,
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -76,13 +76,13 @@ internal fun FolderSheet(
         FolderDialog.CREATE -> NameDialog(
             title = stringResource(UiR.string.ui_folder_new),
             initial = "",
-            onSave = { onCreate(it); close() },
+            onSave = onCreate,
             onDismiss = close,
         )
         FolderDialog.RENAME -> if (opened != null) NameDialog(
             title = stringResource(R.string.home_folder_rename),
             initial = opened.name,
-            onSave = { name -> onRename(opened.id, name) { isDone -> if (isDone) close() else isNameTaken = true } },
+            onSave = { onRename(opened.id, it) { isNameTaken = true } },
             onDismiss = close,
             error = if (isNameTaken) stringResource(R.string.home_folder_name_taken) else null,
         )

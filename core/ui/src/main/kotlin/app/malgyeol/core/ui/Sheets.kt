@@ -47,7 +47,8 @@ private val LocalSheetExit = staticCompositionLocalOf<SheetExit> { { first, act 
 /**
  * 시트 안의 단추가 할 일. 시트가 다 내려간 뒤에 한다. 바로 하면 시트가 움직임 없이 사라진다.
  *
- * @param first 기다리지 않고 바로 할 일. 사용자가 적거나 고른 값을 저장하는 일은 여기에 둔다. 내려가는 사이에 앱을 떠나도 잃지 않는다.
+ * @param first 기다리지 않고 바로 할 일. 사용자가 고른 값을 저장하는 일은 여기에 둔다. 내려가는 사이에 앱을 떠나도 잃지 않는다.
+ *   쓴 글을 저장하는 시트는 [Saving] 으로 다 적은 뒤에 내린다.
  */
 @Composable
 fun afterSheet(first: () -> Unit = {}, act: () -> Unit): () -> Unit {

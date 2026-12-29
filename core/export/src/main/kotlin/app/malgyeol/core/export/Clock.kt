@@ -18,7 +18,7 @@ internal class ReadingClock(longestMillis: Long) {
 
     companion object {
         fun of(document: ExportDocument) =
-            ReadingClock(maxOf(document.durationMillis, document.utterances.maxOfOrNull { it.startMillis } ?: 0))
+            ReadingClock(maxOf(document.durationMillis, document.timeline.lastOrNull()?.startMillis ?: 0))
     }
 }
 

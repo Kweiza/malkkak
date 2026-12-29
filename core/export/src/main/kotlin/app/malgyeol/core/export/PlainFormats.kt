@@ -4,31 +4,44 @@ internal fun renderText(document: ExportDocument, options: ExportOptions, lines:
     val clock = ReadingClock.of(document)
     append(document.title.withoutControls().toSingleLine()).append('\n')
     append(lines.details(document)).append('\n')
-    for (utterance in document.utterances) {
-        val text = lines.failure(utterance) ?: lines.text(utterance).ifEmpty { continue }
+    for (entry in document.timeline) {
+        val line = when (entry) {
+            is ExportUtterance -> listOfNotNull(lines.speaker(entry), lines.said(entry) ?: continue).joinToString(": ")
+            is ExportMark -> listOfNotNull("(${lines.kind(entry)})", lines.memo(entry)).joinToString(" ")
+        }
         append('\n')
-        if (options.includeTimestamps) append('[').append(clock.text(utterance.startMillis)).append("] ")
-        lines.speaker(utterance)?.let { append(it).append(": ") }
-        append(text).append('\n')
+        if (options.includeTimestamps) append('[').append(clock.text(entry.startMillis)).append("] ")
+        append(line).append('\n')
     }
 }
 
 internal fun renderMarkdown(document: ExportDocument, options: ExportOptions, lines: LineReader): String = buildString {
     val clock = ReadingClock.of(document)
+    fun block(name: String?, entry: ExportEntry, text: String?): String {
+        val heading = listOfNotNull(
+            name?.let { "**${it.escapeMarkdown()}**" },
+            "`${clock.text(entry.startMillis)}`".takeIf { options.includeTimestamps },
+        )
+        return listOfNotNull(heading.joinToString(" ").ifEmpty { null }, text?.toMarkdownParagraph()).joinToString("\n\n")
+    }
     append("# ").append(document.title.withoutControls().toSingleLine().escapeMarkdown()).append("\n\n")
     append(lines.details(document).escapeMarkdown()).append('\n')
-    for (utterance in document.utterances) {
-        val text = lines.failure(utterance) ?: lines.text(utterance).ifEmpty { continue }
-        val heading = listOfNotNull(
-            lines.speaker(utterance)?.let { "**${it.escapeMarkdown()}**" },
-            "`${clock.text(utterance.startMillis)}`".takeIf { options.includeTimestamps },
-        )
-        append('\n')
-        if (heading.isNotEmpty()) append(heading.joinToString(" ")).append("\n\n")
-        // 줄 끝의 역슬래시는 문단을 나누지 않고 줄만 바꾼다(CommonMark).
-        append(text.lines().filter(String::isNotBlank).joinToString("\\\n") { it.trim().escapeMarkdown() }).append('\n')
+    for (entry in document.timeline) {
+        val block = when (entry) {
+            is ExportUtterance -> block(lines.speaker(entry), entry, lines.said(entry) ?: continue)
+            // 인용으로 적어 말한 글과 섞여 보이지 않게 한다.
+            is ExportMark -> block(lines.kind(entry), entry, lines.memo(entry)).lines().joinToString("\n") { "> $it".trimEnd() }
+        }
+        append('\n').append(block).append('\n')
     }
 }
+
+/** 발화의 글. 전사하지 못한 구간이면 그렇다는 말이고, 적을 것이 없으면 null. */
+private fun LineReader.said(utterance: ExportUtterance): String? = failure(utterance) ?: text(utterance).ifEmpty { null }
+
+/** 줄 끝의 역슬래시는 문단을 나누지 않고 줄만 바꾼다(CommonMark). */
+private fun String.toMarkdownParagraph(): String =
+    lines().filter(String::isNotBlank).joinToString("\\\n") { it.trim().escapeMarkdown() }
 
 private val MARKDOWN_MARKS = Regex("""[\\`*_\[\]<>|~&]""")
 private val MARKDOWN_LINE_START = Regex("""^(#{1,6}(?=\s|$)|[-+=]|\d{1,9}[.)](?=\s|$))""")

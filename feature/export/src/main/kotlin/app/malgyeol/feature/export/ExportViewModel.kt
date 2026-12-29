@@ -11,10 +11,6 @@ import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.RecordingState
-import app.malgyeol.core.export.ExportDocument
-import app.malgyeol.core.export.ExportOptions
-import app.malgyeol.core.export.ExportSpeaker
-import app.malgyeol.core.export.TextVersion
 import app.malgyeol.core.export.exportFileName
 import app.malgyeol.core.export.render
 import dagger.assisted.Assisted
@@ -36,31 +32,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** 같은 전사의 두 판. 어느 쪽을 고르든 글, 화자, 줄이 한 판에서만 나온다. */
-data class ExportVersions(val original: ExportDocument, val edited: ExportDocument) {
-    /** 고친 것이 하나라도 있어 두 판이 다르다. */
-    val differ: Boolean = original.utterances != edited.utterances
-
-    operator fun get(version: TextVersion): ExportDocument = when (version) {
-        TextVersion.ORIGINAL -> original
-        TextVersion.EDITED -> edited
-    }
-}
-
-/** 녹음의 전사 결과를 내보낼 꼴로 준다. 결과가 없으면 null 이고, 그러면 화면은 소리만 내보낸다. */
+/** 녹음의 전사 결과와 북마크, 메모를 내보낼 꼴로 준다. 끝까지 전사하지 않았으면 발화가 비어 있다. 녹음이 없으면 null. */
 fun interface TranscriptsForExport {
     fun observe(recordingId: String): Flow<ExportVersions?>
-}
-
-internal data class ExportState(
-    val title: String,
-    /** 파일이 없거나 아직 마무리하지 못한 녹음이면 null. */
-    val audio: AudioToExport?,
-    val transcript: ExportVersions?,
-) {
-    val hasText: Boolean get() = transcript != null && transcript.original.utterances.isNotEmpty()
-    val hasSpeakers: Boolean get() = transcript != null && transcript.original.utterances.any { it.speaker != ExportSpeaker.NotSeparated }
-    val hasEdits: Boolean get() = transcript?.differ == true
 }
 
 @HiltViewModel(assistedFactory = ExportViewModel.Factory::class)
@@ -74,24 +48,20 @@ internal class ExportViewModel @AssistedInject constructor(
     private val saver: ExportSaver,
     @IoDispatcher io: CoroutineDispatcher,
 ) : ViewModel() {
+    private val picks = MutableStateFlow(ExportPicks())
+
     /** 녹음이 지워졌거나 아직 읽지 못했으면 null. */
     val state: StateFlow<ExportState?> = combine(
         repository.observeDetail(recordingId).map { it?.recording }.map { recording ->
             recording to recording?.takeIf { it.state == RecordingState.SAVED }?.let { files.audioToExport(recordingId) }
         }.flowOn(io),
         transcripts.observe(recordingId),
-    ) { (recording, audio), transcript ->
-        recording?.let { ExportState(it.title, audio, transcript) }
+        picks,
+    ) { (recording, audio), versions, picks ->
+        if (recording == null || versions == null) return@combine null
+        val hasSound = recording.hasSound || recording.state != RecordingState.SAVED
+        ExportState(ExportSource(recording.title, hasSound, audio, versions), picks)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    private val _choice = MutableStateFlow<ExportChoice>(ExportChoice.Audio)
-    val choice: StateFlow<ExportChoice> = _choice.asStateFlow()
-
-    private val _version = MutableStateFlow(TextVersion.EDITED)
-    val version: StateFlow<TextVersion> = _version.asStateFlow()
-
-    private val _options = MutableStateFlow(ExportOptions())
-    val options: StateFlow<ExportOptions> = _options.asStateFlow()
 
     private val isPreparingShare = MutableStateFlow(false)
 
@@ -102,15 +72,7 @@ internal class ExportViewModel @AssistedInject constructor(
     private val _hasShareFailed = MutableStateFlow(false)
     val hasShareFailed: StateFlow<Boolean> = _hasShareFailed.asStateFlow()
 
-    fun choose(choice: ExportChoice) {
-        _choice.value = choice
-    }
-
-    fun choose(version: TextVersion) {
-        _version.value = version
-    }
-
-    fun change(edit: (ExportOptions) -> ExportOptions) = _options.update(edit)
+    fun pick(change: (ExportPicks) -> ExportPicks) = picks.update(change)
 
     fun acknowledgeShareFailure() {
         _hasShareFailed.value = false
@@ -118,16 +80,15 @@ internal class ExportViewModel @AssistedInject constructor(
 
     /** 고른 것의 이름과 내용. 내보낼 수 없으면 null. */
     fun payload(): ExportPayload? {
-        val state = state.value ?: return null
-        val fallback = context.getString(R.string.export_untitled)
-        return when (val choice = choice.value) {
-            ExportChoice.Audio -> state.audio?.let {
-                ExportPayload.Stored(exportFileName(state.title, it.extension, fallback), it.mimeType, it.file)
-            }
-            is ExportChoice.Text -> state.transcript?.takeIf { state.hasText }?.get(version.value)?.let {
-                val (options, labels) = options.value to context.resources.exportLabels()
-                ExportPayload.Written(exportFileName(state.title, choice.format.extension, fallback), choice.format.mimeType) {
-                    it.render(choice.format, options, labels)
+        // 화면이 다시 그려지기 전에 눌러도 방금 고른 대로 내보낸다.
+        val state = state.value?.let { ExportState(it.source, picks.value) }?.takeIf { it.canExport } ?: return null
+        fun name(extension: String) = exportFileName(state.source.title, extension, fallback = context.getString(R.string.export_untitled))
+        return when (val choice = state.choice) {
+            ExportChoice.Audio -> state.source.audio?.let { ExportPayload.Stored(name(it.extension), it.mimeType, it.file) }
+            is ExportChoice.Text -> {
+                val labels = context.resources.exportLabels()
+                ExportPayload.Written(name(choice.format.extension), choice.format.mimeType) {
+                    state.source.versions[state.version].render(choice.format, state.options, labels)
                 }
             }
         }

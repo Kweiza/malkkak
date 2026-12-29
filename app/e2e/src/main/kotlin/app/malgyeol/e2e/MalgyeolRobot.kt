@@ -158,6 +158,13 @@ class MalgyeolRobot {
         assertThat(freeKilobytes()).isEqualTo(0)
     }
 
+    /** 저장하지 못했다고 알리는 창을 닫는다. */
+    fun acknowledgeNotSaved() {
+        seeText("저장하지 못했어요")
+        tapText("확인")
+        gone(By.text("저장하지 못했어요"))
+    }
+
     private fun freeKilobytes(): Long = shell("df -k /data/local/tmp").lines().last().split(Regex("\\s+"))[3].toLong()
 
     fun freeStorage() {
@@ -284,7 +291,11 @@ class MalgyeolRobot {
     /** 입력창에 [text] 를 넣는다. 여럿이면 위에서 [field] 번째(0 부터)에 넣는다. */
     fun typeText(text: String, field: Int = 0) {
         val input = By.clazz("android.widget.EditText")
-        on(input) { device.findObjects(input).sortedBy { it.visibleBounds.top }[field].text = text }
+        on(input) {
+            // 창이 올라오는 동안에는 찾자마자 없어질 수 있다.
+            val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
+            (fields.getOrNull(field) ?: throw StaleObjectException()).text = text
+        }
         if (text.isNotEmpty()) see(By.clazz("android.widget.EditText").text(text))
         awaitKeyboard()
     }

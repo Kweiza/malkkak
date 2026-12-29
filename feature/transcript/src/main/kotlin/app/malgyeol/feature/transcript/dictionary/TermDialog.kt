@@ -32,13 +32,14 @@ import app.malgyeol.core.ui.DialogAction
 import app.malgyeol.core.ui.MenuItem
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.cancelAction
+import app.malgyeol.core.ui.rememberSaving
 import app.malgyeol.feature.transcript.R
 import app.malgyeol.core.ui.R as UiR
 
 /**
  * 단어 하나를 넣거나 고친다.
  *
- * @param onSave 넣고 나서 `onDone` 을 부른다. 받지 않는 단어이면 그 까닭을 주고, 그때는 창을 닫지 않는다.
+ * @param onSave 적었으면 true. 그때만 닫는다. 받지 않는 단어이면 `onRefused` 로 그 까닭을 준다.
  * @param onDelete null 이면 새 단어다.
  */
 @Composable
@@ -46,7 +47,7 @@ internal fun TermDialog(
     term: Term,
     folders: List<Folder>,
     currentFolderId: Long?,
-    onSave: (Term, onDone: (TermRefusal?) -> Unit) -> Unit,
+    onSave: suspend (Term, onRefused: (TermRefusal) -> Unit) -> Boolean,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -56,6 +57,7 @@ internal fun TermDialog(
     var isDeleting by rememberSaveable { mutableStateOf(false) }
     var refusal by remember(text, heard) { mutableStateOf<TermRefusal?>(null) }
     val resources = LocalResources.current
+    val saving = rememberSaving()
     if (isDeleting && onDelete != null) {
         DestructiveDialog(
             stringResource(R.string.dictionary_delete_title), stringResource(R.string.dictionary_delete_body, term.text),
@@ -67,10 +69,7 @@ internal fun TermDialog(
     AppDialog(
         stringResource(if (onDelete == null) R.string.dictionary_add else R.string.dictionary_edit), onDismiss,
         confirm = DialogAction(stringResource(UiR.string.ui_save), text.isNotBlank()) {
-            onSave(Term(term.id, text, heardList, folderId)) {
-                refusal = it
-                if (it == null) onDismiss()
-            }
+            saving.start(onDismiss) { onSave(Term(term.id, text, heardList, folderId)) { refusal = it } }
         },
         dismiss = cancelAction(onDismiss),
     ) {

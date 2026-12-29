@@ -9,6 +9,9 @@ enum class TextVersion { ORIGINAL, EDITED }
  * 내보낼 녹음 하나. DB 의 모양을 모른다. 부르는 쪽이 자기 자료를 여기로 옮겨 담는다.
  *
  * 글, 화자, 줄이 모두 [version] 한 판의 것이다. 두 판을 한 문서에 섞어 담지 않는다.
+ *
+ * @property utterances 전사하지 않은 녹음이면 비어 있다.
+ * @property marks 사람이 남긴 것이라 판이 달라도 같다.
  */
 data class ExportDocument(
     val title: String,
@@ -17,10 +20,29 @@ data class ExportDocument(
     val durationMillis: Long,
     val version: TextVersion,
     val utterances: List<ExportUtterance>,
-)
+    val marks: List<ExportMark> = emptyList(),
+) {
+    /**
+     * 발화와 북마크와 메모를 시각 순서로 늘어놓은 것.
+     *
+     * 같은 시각이면 북마크와 메모가 먼저다. 줄에 남긴 북마크는 그 줄이 시작하는 시각에 있어 가리키는 줄 바로 앞에 온다.
+     */
+    internal val timeline: List<ExportEntry> get() = (marks + utterances).sortedBy { it.startMillis }
+}
+
+sealed interface ExportEntry {
+    val startMillis: Long
+}
+
+/**
+ * 녹음하거나 들으면서 남긴 자리.
+ *
+ * @property memo 북마크면 null.
+ */
+data class ExportMark(override val startMillis: Long, val memo: String?) : ExportEntry
 
 data class ExportUtterance(
-    val startMillis: Long,
+    override val startMillis: Long,
     val endMillis: Long,
     val speaker: ExportSpeaker,
     /** 사이에 빈칸을 하나씩 두고 이어 붙이면 발화의 글이 된다. */
@@ -29,7 +51,7 @@ data class ExportUtterance(
     val isEdited: Boolean = false,
     /** 모델이 전사하지 못했고 사람이 채우지도 않아 글이 없다. 빠뜨리지 않고 그렇다고 적는다. */
     val isFailed: Boolean = false,
-) {
+) : ExportEntry {
     val text: String get() = spans.joinToString(" ") { it.text }
 }
 

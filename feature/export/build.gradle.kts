@@ -14,5 +14,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
 
+    testImplementation(libs.androidx.room.runtime)
+    testImplementation(libs.androidx.sqlite.bundled)
     testImplementation(libs.robolectric)
 }

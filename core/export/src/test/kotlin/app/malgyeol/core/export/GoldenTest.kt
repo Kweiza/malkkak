@@ -33,6 +33,30 @@ class GoldenTest {
         check("meeting-text-only.json", ExportFormat.JSON, options)
     }
 
+    @Test
+    fun `북마크와 메모까지`() {
+        val options = ExportOptions(includeMarks = true)
+        check("meeting-marks.txt", ExportFormat.TXT, options)
+        check("meeting-marks.md", ExportFormat.MARKDOWN, options)
+        check("meeting-marks.json", ExportFormat.JSON, options)
+    }
+
+    @Test
+    fun `자막에는 북마크와 메모를 넣기로 해도 넣지 않는다`() {
+        val options = ExportOptions(includeMarks = true)
+        check("meeting.srt", ExportFormat.SRT, options)
+        check("meeting.vtt", ExportFormat.VTT, options)
+    }
+
+    @Test
+    fun `전사 없이 북마크와 메모만`() {
+        val options = ExportOptions(includeMarks = true)
+        val onlyMarks = meeting.copy(utterances = emptyList())
+        check("marks.txt", ExportFormat.TXT, options, onlyMarks)
+        check("marks.md", ExportFormat.MARKDOWN, options, onlyMarks)
+        check("marks.json", ExportFormat.JSON, options, onlyMarks)
+    }
+
     private fun check(name: String, format: ExportFormat, options: ExportOptions, document: ExportDocument = meeting) {
         val actual = document.render(format, options, labels)
         val golden = File("src/test/resources/golden", name)

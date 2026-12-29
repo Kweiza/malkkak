@@ -15,6 +15,10 @@ class WordListFlowTest {
     @Before
     fun setUp() {
         app.prepare()
+        open()
+    }
+
+    private fun open() {
         app.launch()
         app.tapDescription("설정")
         app.scrollToText("자주 쓰는 단어")
@@ -53,6 +57,34 @@ class WordListFlowTest {
     }
 
     @Test
+    fun 적지_못하면_쓰던_단어와_붙여_넣은_글이_그대로_남는다() {
+        app.see(By.desc("더 보기"))
+        app.forceStop()
+        app.sql(listOf(refusing("INSERT", "dictionary_terms", "NEW.text = '적지못할말'")))
+        open()
+        app.tapText("단어 넣기")
+        app.typeText("적지못할말", field = 0)
+        app.typeText("발음", field = 1)
+        app.tapText("저장")
+        app.acknowledgeNotSaved()
+        app.seeText("적지못할말")
+        app.seeText("발음")
+        app.tapText("취소")
+
+        app.tapDescription("더 보기")
+        app.tapText("여러 개 붙여 넣기")
+        app.typeText("클로바노트\n적지못할말")
+        app.tapText("단어 2개 넣기")
+        app.acknowledgeNotSaved()
+        app.see(By.text("클로바노트\n적지못할말"))
+        app.typeText("클로바노트")
+        app.tapText("단어 1개 넣기")
+        app.seeText("단어 1개를 넣었어요")
+        app.tapText("확인")
+        app.seeText("단어 1개")
+    }
+
+    @Test
     fun 여러_개를_붙여_넣고_찾아서_지운다() {
         app.tapDescription("더 보기")
         app.tapText("여러 개 붙여 넣기")
@@ -61,6 +93,9 @@ class WordListFlowTest {
         app.seeText("단어 3개를 넣었어요")
         app.see(By.textContains("넣지 못한 말이 있어요.\n‘아’: $TOO_SHORT\n\n넣지 못한 말은 붙여 넣는 칸에 남겨 뒀어요."))
         app.tapText("확인")
+        // 넣지 못한 것만 남은 칸으로 돌아온다.
+        app.see(By.clazz("android.widget.EditText").text("아\nGitHub, 아"))
+        app.device.pressBack()
         app.seeText("단어 3개")
         app.seeText("피그마, 픽마")
         app.seeText("발음을 적으면 더 잘 알아들어요")

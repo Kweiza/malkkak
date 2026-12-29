@@ -43,7 +43,7 @@ private enum class SpeakerTask { ACTIONS, RENAME, MERGE }
 @Composable
 internal fun SpeakersSheet(
     page: TranscriptPage,
-    onRename: (Long, String) -> Unit,
+    onRename: suspend (Long, String) -> Boolean,
     onMerge: (from: Long, into: Long) -> Unit,
     onUnmerge: (Long) -> Unit,
     onSplit: (Speaker) -> Unit,
@@ -88,7 +88,7 @@ internal fun SpeakersSheet(
         SpeakerTask.RENAME -> NameDialog(
             title = stringResource(R.string.transcript_speaker_rename),
             initial = chosen.name.orEmpty(),
-            onSave = { onRename(chosen.id, it); back() },
+            onSave = { onRename(chosen.id, it) },
             onDismiss = back,
         )
         SpeakerTask.MERGE -> BottomSheet(stringResource(R.string.transcript_speaker_merge_into, chosen.label()), back) {

@@ -79,6 +79,7 @@ internal fun RecordingScreen(
     microphones: List<Microphone>,
     hasTrash: Boolean,
     recorder: Recorder,
+    onSaveMemo: suspend (text: String, positionMillis: Long) -> Boolean,
     onClose: () -> Unit,
 ) {
     var memoAt by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -143,7 +144,7 @@ internal fun RecordingScreen(
 
     memoAt?.let { position ->
         val draft = { text: String -> recorder.draftMemo(text, position) }
-        MemoSheet(position, draft, onSave = { recorder.addMemo(it, position) }, onDismiss = { draft(""); memoAt = null })
+        MemoSheet(position, draft, onSave = { onSaveMemo(it, position) }, onDismiss = { draft(""); memoAt = null })
     }
     if (isPickingMicrophone) {
         MicrophoneSheet(

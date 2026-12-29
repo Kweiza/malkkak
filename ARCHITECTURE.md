@@ -137,10 +137,11 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 - 문서 하나에는 한 판만 담습니다. 고친 글을 고르면 고친 글과 화자, 나눈 줄이 나가고 지운 줄은 모든 형식에서 빠집니다. 원문을 고르면 글과 화자와 줄이 모두 고치기 전 것이고, 지운 줄도 있습니다. 화자에게 붙인 이름은 두 판에 다 쓰입니다. 두 판이 같으면 고르는 칸을 보이지 않습니다.
 - 글의 시각은 결과 화면과 같은 토막(`TranscriptLine.spans`)에서 옵니다. 새로 쓴 말의 시각은 지어내지 않습니다. 자막에서 시각을 모르는 말은 앞말의 자막에 붙고(줄의 첫머리면 뒷말에), 바꿔 쓴 덩어리는 나누지 않고 덩어리의 시각을 통째로 씁니다. 시각을 아는 토막이 하나도 없는 줄은 줄의 처음과 끝을 씁니다. 그래서 길게 고쳐 쓴 말은 두 줄이나 7초를 넘을 수 있습니다.
 - JSON 은 `format_version` 2 입니다. 단어(`words`) 대신 토막(`spans`)을 담고, 시각을 모르는 토막에는 `start_ms` 와 `end_ms` 가 없습니다. 바꿔 쓰거나 끼워 넣은 토막에는 `is_edited` 가 붙습니다.
-- 소리는 받은 원본이 있으면 그것을, 없으면 WAV 를 내보냅니다.
+- 북마크와 메모는 `ExportOptions.includeMarks` 를 켤 때만 들어가고, 자막에는 켜도 넣지 않습니다. 기본은 끔이고, 전사한 글이 없어 넣을 것이 그것뿐일 때만 켜고 엽니다. 남에게 보내는 회의 글에 혼자 적은 메모가 딸려 나가지 않게 하려는 것입니다. TXT 와 MD 는 발화 사이에 시각 순서로 끼워 적습니다. 같은 시각이면 북마크와 메모가 먼저라, 줄에 남긴 북마크가 그 줄 바로 앞에 옵니다. 말한 글과 섞여 보이지 않게 TXT 는 `(메모)`, MD 는 인용으로 적습니다. JSON 은 `bookmarks` 와 `memos` 에 따로 담습니다. 넣지 않기로 했으면 두 칸이 없고, 넣기로 했으면 말한 시각을 빼도 `start_ms` 는 남깁니다. 따로 담으면 시각 말고는 어디인지 알 길이 없기 때문입니다. 있던 칸은 그대로라 `format_version` 도 그대로입니다.
+- 소리는 받은 원본이 있으면 그것을, 없으면 WAV 를 내보냅니다. 소리 없이 북마크와 메모만 남은 녹음에는 소리를 고르는 줄이 없습니다.
 - 나가는 길은 사용자가 고른 자리(`CREATE_DOCUMENT`)와 공유 창 둘뿐입니다. 공유하는 소리는 복사하지 않고 읽기 권한만 줍니다. 공유하는 글은 `cache/exports/` 에 만들고, 받는 앱이 다 읽었는지 알 길이 없어 한 시간이 지난 것을 다음에 공유하거나 앱을 켤 때 지웁니다.
 - 저장은 화면이 아니라 앱의 수명에서 돕니다(`ExportSaver`). 쓰기 전에 파일 이름을 적어 두고 끝나면 지웁니다. 다음에 켰을 때 남아 있으면 그 파일은 잘렸을 수 있다고 알립니다.
-- 전사 결과는 `StoredTranscripts` 가 DB 의 것을 옮겨 담습니다. 전사가 끝까지 가지 않은 녹음은 소리만 고를 수 있습니다. 앞부분만 있는 글을 전체처럼 내보내지 않기 위해서입니다. 전사하지 못한 구간은 빠뜨리지 않고 그렇다고 적습니다.
+- 전사 결과는 `StoredTranscripts` 가 DB 의 것을 옮겨 담습니다. 전사가 끝까지 가지 않은 녹음은 소리와, 있으면 북마크와 메모만 고를 수 있습니다. 무엇을 고를 수 있고 처음에 무엇이 켜져 있는지는 `ExportState` 가 정합니다. 앞부분만 있는 글을 전체처럼 내보내지 않기 위해서입니다. 전사하지 못한 구간은 빠뜨리지 않고 그렇다고 적습니다.
 
 ## DB
 
@@ -194,6 +195,8 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 녹음 하나를 읽는 길은 `TranscriptRepository.observe(녹음, TranscriptVersion)` 하나입니다. 화면도 내보내기도 이것을 씁니다. 모든 녹음을 가로지르는 것은 위의 찾기와 화자 수 둘뿐이고, 화자의 이름과 합치기는 같은 `People` 로 정합니다. `ORIGINAL` 은 고친 글과 화자, 나눈 줄, 합친 화자를 모두 빼고, 사용자가 붙인 화자 이름만 남깁니다. 고치는 길은 `TranscriptEditor` 하나이고, 고치기마다 바뀐 칸의 앞뒤 값을 같은 트랜잭션에서 적습니다.
 
 녹음, 폴더, 전사, 단어장에서 화면이 시킨 고치기는 모두 `EditRunner` 로 적습니다. 화면이 먼저 닫혀도 끝까지 적고, 적지 못하면 자리를 내놓고 한 번 더 해 봅니다. 그래도 안 되면 튕기지 않고 `hasFailed` 로 알리고, 앱이 어느 화면에서든 한 번 알립니다(`EditFailureHost`). 한 번 더 할 수 있어야 하므로 고치기 하나는 트랜잭션 하나입니다.
+
+글을 써서 저장하는 창(글 고치기, 이름, 단어, 여러 개 붙여 넣기, 메모)은 다 적은 뒤에만 닫습니다. 저장하는 함수가 적었는지를 돌려주고, 닫고 다시 누르게 하는 일은 `:core:ui` 의 `Saving` 하나가 합니다. 적지 못하면 알림이 뜨고 쓰던 글은 창에 그대로 있습니다. 녹음 중의 메모는 적을 때까지 녹음기도 쓰던 메모로 쥐고 있어, 창을 둔 채 녹음이 끝나면 한 번 더 적습니다(`RecordingViewModel.saveMemo`).
 
 ### 고친 글의 시각
 
@@ -402,7 +405,8 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 어느 조각에서 죽어도 결과가 같음, 취소, 발열, 모델이 바뀔 때, 화자 모델이 없을 때와 나중에 화자만 나누기 | `core/processing` `RecordingProcessorTest` |
 | 네이티브 오류 코드와 종료 까닭을 실패 종류로 옮기기 | `core/engine` `FailureCodesTest` |
 | 죽은 녹음 찾기와 등록, 휴지통에서 되살린 즉시 끝맺기 | `feature/recording` `RecordingRecoveryTest` |
-| 적는 중인 메모를 기다린 뒤 끝맺기 | `feature/recording` `NoteWriterTest` |
+| 적는 중인 메모를 기다린 뒤 끝맺기, 적지 못한 메모를 쥐고 있기 | `feature/recording` `NoteWriterTest`, `MemoSavingTest` |
+| 다 적은 뒤에만 닫기, 두 번 누를 때, 적지 못하고 다시 누를 때 | `core/ui` `SavingTest` |
 | 끊김, 뒤집힌 비트, 다른 크기, 공간 부족, 쓰지 못하는 저장소, 앱이 죽음, 손상 복구, 업데이트, 파일 설치 | `core/modelmanager` `DownloadTest`, `LocalInstallTest` |
 | 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
 | 채널 섞기, 표본 형식, 빈 시간 채우기, 못 믿을 길이 | `core/importer` `DecodeRulesTest` |
@@ -411,8 +415,10 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 형식마다 기준 출력과 한 글자도 다르지 않음(`UPDATE_GOLDEN=1` 로 다시 만듦) | `core/export` `GoldenTest` |
 | 자막의 줄 길이, 겹침, 1시간 넘는 시각, 특수 문자, 불확실한 화자 | `core/export` `SubtitleTest`, `SpeakerTest`, `MarkdownTest` |
 | 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때, 쓰다가 앱이 꺼졌을 때 | `feature/export` `ExportWriterTest`, `ExportSaverTest` |
-| 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기 | `feature/export` `StoredTranscriptsTest` |
-| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기, 북마크와 메모 옮기기 | `feature/export` `StoredTranscriptsTest` |
+| 북마크와 메모를 고르지 않으면 어느 형식에도 없음, 시각을 뺄 때의 자리 | `core/export` `MarksTest` |
+| 글, 소리, 북마크와 메모가 있고 없음에 따라 고를 수 있는 것과 처음에 켜진 것, 바꾸자마자 내보낼 때 | `feature/export` `ExportStateTest`, `ExportViewModelTest` |
+| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 설정의 단어장, 적지 못한 단어 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 지우고 바로 되돌리기, 화면을 돌려도 남는 되돌리기, 듣다가 지우고 되살리기, 끝맺지 못한 녹음 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때, 저장공간이 0바이트일 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 형식 34개를 공유로 넣고 길이와 소리의 자리를 ffmpeg 과 견주기, 한 시간짜리의 시간과 메모리, 망가뜨린 파일 | `scripts/android/verify_import.py` (에뮬레이터) |
@@ -427,7 +433,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |
-| 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때, 소리 없이 메모만 남긴 녹음, 쓰다 만 메모 | `app/e2e` (기기나 에뮬레이터) |
+| 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때, 소리 없이 메모만 남긴 녹음, 쓰다 만 메모, 적지 못한 메모 | `app/e2e` (기기나 에뮬레이터) |
 | 실제 모델로 녹음 하나를 끝까지 처리해 PC 결과와 견주기, 죽이고 이어 하기, 자주 쓰는 단어(`--words`) | `scripts/android/verify_pipeline.py` (에뮬레이터) |
 
 e2e 시험은 앱을 죽여도 살아 있도록 별도 앱으로 돕니다. debug 앱과 릴리스(R8) 앱을 같은 시험으로 볼 수 있습니다(`-e targetPackage`).

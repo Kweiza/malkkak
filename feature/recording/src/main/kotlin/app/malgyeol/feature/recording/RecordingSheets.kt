@@ -28,17 +28,24 @@ import app.malgyeol.core.ui.BottomSheet
 import app.malgyeol.core.ui.RadioRow
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.afterSheet
+import app.malgyeol.core.ui.rememberSaving
 import app.malgyeol.core.ui.R as UiR
 
 internal fun MicrophoneKind?.orBuiltIn() = this ?: MicrophoneKind.BUILT_IN
 
-/** 메모를 쓰기 시작한 때의 위치에 붙는다. 다 쓸 때까지 걸린 시간만큼 뒤로 밀리지 않는다. */
+/**
+ * 메모를 쓰기 시작한 때의 위치에 붙는다. 다 쓸 때까지 걸린 시간만큼 뒤로 밀리지 않는다.
+ *
+ * @param onSave 적었으면 true. 그때만 닫는다.
+ */
 @Composable
-internal fun MemoSheet(positionMillis: Long, onDraft: (String) -> Unit, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun MemoSheet(positionMillis: Long, onDraft: (String) -> Unit, onSave: suspend (String) -> Boolean, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
+    val saving = rememberSaving()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BottomSheet(stringResource(R.string.recording_memo_title, clockText(positionMillis)), onDismiss) {
+        val close = afterSheet(act = onDismiss)
         Column(Modifier.padding(horizontal = SheetPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             AppTextField(
                 text, { text = it; onDraft(it) },
@@ -47,7 +54,7 @@ internal fun MemoSheet(positionMillis: Long, onDraft: (String) -> Unit, onSave: 
                 minLines = 2,
             )
             Button(
-                afterSheet(first = { onSave(text) }, act = onDismiss),
+                { saving.start(close) { onSave(text) } },
                 Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 enabled = text.isNotBlank(),
             ) { Text(stringResource(UiR.string.ui_save)) }

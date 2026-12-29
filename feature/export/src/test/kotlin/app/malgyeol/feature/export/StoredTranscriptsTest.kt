@@ -2,17 +2,20 @@ package app.malgyeol.feature.export
 
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.LineWord
+import app.malgyeol.core.database.model.Marker
+import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
+import app.malgyeol.core.database.model.RecordingDetail
 import app.malgyeol.core.database.model.RecordingState
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.Speaker
 import app.malgyeol.core.database.model.Transcript
 import app.malgyeol.core.database.model.TranscriptLine
+import app.malgyeol.core.export.ExportMark
 import app.malgyeol.core.export.ExportSpan
 import app.malgyeol.core.export.ExportSpeaker
 import app.malgyeol.core.export.ExportTime
-import app.malgyeol.core.export.TextVersion
 import com.google.common.truth.Truth.assertThat
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -28,8 +31,13 @@ class StoredTranscriptsTest {
     private val kim = Speaker(id = 7, number = 1, name = "김 팀장")
     private val second = Speaker(id = 9, number = 2, name = null)
 
-    private fun exported(vararg lines: TranscriptLine) =
-        Transcript(lines.toList(), listOf(kim, second)).toExport(recording, ZoneId.of("Asia/Seoul"), TextVersion.EDITED)
+    private val markers = listOf(Marker(1, 3_000, MarkerKind.BOOKMARK, null), Marker(2, 4_000, MarkerKind.MEMO, "예산 확인"))
+
+    private fun versions(original: List<TranscriptLine>, corrected: List<TranscriptLine> = original, status: ProcessingStatus = ProcessingStatus.Done()) =
+        RecordingDetail(recording, markers, gaps = emptyList())
+            .toExport(Transcript(original, listOf(kim, second)), Transcript(corrected, listOf(kim, second)), status, ZoneId.of("Asia/Seoul"))
+
+    private fun exported(vararg lines: TranscriptLine) = versions(lines.toList()).edited
 
     private fun line(speaker: LineSpeaker, text: String = "네", original: String = text, words: List<LineWord> = emptyList()) =
         TranscriptLine(1, 1_000, 2_000, speaker, text, words, isFailed = text.isEmpty(), originalText = original)
@@ -76,10 +84,23 @@ class StoredTranscriptsTest {
 
     @Test
     fun `글을 고치지 않고 화자나 줄만 바꿔도 두 판이 다르다`() {
-        val original = exported(line(LineSpeaker.Likely(second)))
-        assertThat(ExportVersions(original, original.copy(version = TextVersion.EDITED)).differ).isFalse()
-        assertThat(ExportVersions(original, exported(line(LineSpeaker.Known(kim)))).differ).isTrue()
-        assertThat(ExportVersions(original, exported(line(LineSpeaker.Likely(second)), line(LineSpeaker.Likely(second)))).differ).isTrue()
+        val original = listOf(line(LineSpeaker.Likely(second)))
+        assertThat(versions(original).differ).isFalse()
+        assertThat(versions(original, listOf(line(LineSpeaker.Known(kim)))).differ).isTrue()
+        assertThat(versions(original, original + original).differ).isTrue()
+    }
+
+    @Test
+    fun `북마크와 메모는 두 판 모두에, 글이 끝까지 있지 않아도 싣는다`() {
+        val marks = listOf(ExportMark(3_000, memo = null), ExportMark(4_000, "예산 확인"))
+        val lines = listOf(line(LineSpeaker.Known(kim)))
+        val whole = versions(lines)
+        assertThat(listOf(whole.original.marks, whole.edited.marks)).containsExactly(marks, marks)
+        assertThat(whole.edited.utterances).hasSize(1)
+
+        val partial = versions(lines, status = ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.9f))
+        assertThat(partial.original.utterances + partial.edited.utterances).isEmpty()
+        assertThat(partial.edited.marks).isEqualTo(marks)
     }
 
     @Test

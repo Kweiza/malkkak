@@ -97,7 +97,7 @@ private fun PageOverlays(
                     LineTask.HISTORY -> onOpenScreen(Opened.HISTORY, line.id)
                     LineTask.SPEAKER -> onOpen(Overlay.PickSpeaker(setOf(line.id)))
                     LineTask.SELECT -> viewModel.selection.value = LineSelection(setOf(line.id))
-                    LineTask.RESTORE -> viewModel.setText(line.id, null)
+                    LineTask.RESTORE -> viewModel.restoreText(line.id)
                     LineTask.BOOKMARK -> viewModel.addBookmark(line.startMillis)
                     LineTask.REPEAT -> listening.repeat(line)
                     LineTask.COPY -> copy(line)

@@ -1,0 +1,427 @@
+{
+  "format_version": 2,
+  "title": "3분기 *매출* 회의 <초안>",
+  "started_at": "2026-12-29T15:04:05+09:00",
+  "duration_ms": 4000000,
+  "text": "edited",
+  "utterances": [
+    {
+      "start_ms": 1200,
+      "end_ms": 2400,
+      "speaker": {
+        "status": "known",
+        "number": 1,
+        "name": "김 팀장"
+      },
+      "text": "안녕하세요. 회의 시작하겠습니다.",
+      "is_edited": false,
+      "spans": [
+        {
+          "text": "안녕하세요.",
+          "start_ms": 1200,
+          "end_ms": 1600
+        },
+        {
+          "text": "회의",
+          "start_ms": 1600,
+          "end_ms": 2000
+        },
+        {
+          "text": "시작하겠습니다.",
+          "start_ms": 2000,
+          "end_ms": 2400
+        }
+      ]
+    },
+    {
+      "start_ms": 4000,
+      "end_ms": 4180,
+      "speaker": {
+        "status": "known",
+        "number": 2
+      },
+      "text": "네.",
+      "is_edited": false,
+      "spans": [
+        {
+          "text": "네.",
+          "start_ms": 4000,
+          "end_ms": 4180
+        }
+      ]
+    },
+    {
+      "start_ms": 5000,
+      "end_ms": 7800,
+      "speaker": {
+        "status": "known",
+        "number": 1,
+        "name": "김 팀장"
+      },
+      "text": "R&D 예산은 <b>전년</b> 대비 1.5배로 --> 늘었습니다.",
+      "is_edited": false,
+      "spans": [
+        {
+          "text": "R&D",
+          "start_ms": 5000,
+          "end_ms": 5400
+        },
+        {
+          "text": "예산은",
+          "start_ms": 5400,
+          "end_ms": 5800
+        },
+        {
+          "text": "<b>전년</b>",
+          "start_ms": 5800,
+          "end_ms": 6200,
+          "overlapped": true
+        },
+        {
+          "text": "대비",
+          "start_ms": 6200,
+          "end_ms": 6600
+        },
+        {
+          "text": "1.5배로",
+          "start_ms": 6600,
+          "end_ms": 7000,
+          "speaker_uncertain": true
+        },
+        {
+          "text": "-->",
+          "start_ms": 7000,
+          "end_ms": 7400,
+          "speaker_uncertain": true
+        },
+        {
+          "text": "늘었습니다.",
+          "start_ms": 7400,
+          "end_ms": 7800,
+          "speaker_uncertain": true
+        }
+      ]
+    },
+    {
+      "start_ms": 5900,
+      "end_ms": 6700,
+      "speaker": {
+        "status": "uncertain",
+        "number": 2
+      },
+      "text": "아, 잠깐만요",
+      "is_edited": false,
+      "spans": [
+        {
+          "text": "아,",
+          "start_ms": 5900,
+          "end_ms": 6300
+        },
+        {
+          "text": "잠깐만요",
+          "start_ms": 6300,
+          "end_ms": 6700
+        }
+      ]
+    },
+    {
+      "start_ms": 9000,
+      "end_ms": 12200,
+      "speaker": {
+        "status": "unknown"
+      },
+      "text": "- 그건 # 제가 1. 확인 [해] 볼게요_",
+      "is_edited": false,
+      "spans": [
+        {
+          "text": "-",
+          "start_ms": 9000,
+          "end_ms": 9400
+        },
+        {
+          "text": "그건",
+          "start_ms": 9400,
+          "end_ms": 9800
+        },
+        {
+          "text": "#",
+          "start_ms": 9800,
+          "end_ms": 10200
+        },
+        {
+          "text": "제가",
+          "start_ms": 10200,
+          "end_ms": 10600
+        },
+        {
+          "text": "1.",
+          "start_ms": 10600,
+          "end_ms": 11000
+        },
+        {
+          "text": "확인",
+          "start_ms": 11000,
+          "end_ms": 11400
+        },
+        {
+          "text": "[해]",
+          "start_ms": 11400,
+          "end_ms": 11800
+        },
+        {
+          "text": "볼게요_",
+          "start_ms": 11800,
+          "end_ms": 12200
+        }
+      ]
+    },
+    {
+      "start_ms": 12000,
+      "end_ms": 14400,
+      "speaker": {
+        "status": "known",
+        "number": 3
+      },
+      "text": "저희 팀은 3/4분기 총 매출이 목표를 크게 넘었습니다.",
+      "is_edited": true,
+      "spans": [
+        {
+          "text": "저희",
+          "start_ms": 12000,
+          "end_ms": 12400
+        },
+        {
+          "text": "팀은",
+          "start_ms": 12400,
+          "end_ms": 12800
+        },
+        {
+          "text": "3/4분기 총",
+          "start_ms": 12800,
+          "end_ms": 13200,
+          "is_edited": true
+        },
+        {
+          "text": "매출이",
+          "start_ms": 13200,
+          "end_ms": 13600
+        },
+        {
+          "text": "목표를",
+          "start_ms": 13600,
+          "end_ms": 14000
+        },
+        {
+          "text": "크게",
+          "is_edited": true
+        },
+        {
+          "text": "넘었습니다.",
+          "start_ms": 14000,
+          "end_ms": 14400
+        }
+      ]
+    },
+    {
+      "start_ms": 20000,
+      "end_ms": 24000,
+      "speaker": {
+        "status": "known",
+        "number": 2
+      },
+      "text": "시각을 맞추지 못한 말입니다",
+      "is_edited": false
+    },
+    {
+      "start_ms": 30000,
+      "end_ms": 55000,
+      "speaker": {
+        "status": "unknown"
+      },
+      "text": "",
+      "is_edited": false,
+      "is_failed": true
+    },
+    {
+      "start_ms": 3605040,
+      "end_ms": 3615540,
+      "speaker": {
+        "status": "known",
+        "number": 1,
+        "name": "김 팀장"
+      },
+      "text": "다음 분기에는 신규 고객을 늘리는 일보다 기존 고객이 떠나지 않게 하는 일에 힘을 쏟으려고 합니다. 그래서 상담 인력을 두 배로 늘리고 응답 시간을 하루에서 두 시간으로 줄이는 계획을 세웠습니다. 이상입니다.",
+      "is_edited": false,
+      "spans": [
+        {
+          "text": "다음",
+          "start_ms": 3605040,
+          "end_ms": 3605390
+        },
+        {
+          "text": "분기에는",
+          "start_ms": 3605390,
+          "end_ms": 3605740
+        },
+        {
+          "text": "신규",
+          "start_ms": 3605740,
+          "end_ms": 3606090
+        },
+        {
+          "text": "고객을",
+          "start_ms": 3606090,
+          "end_ms": 3606440
+        },
+        {
+          "text": "늘리는",
+          "start_ms": 3606440,
+          "end_ms": 3606790
+        },
+        {
+          "text": "일보다",
+          "start_ms": 3606790,
+          "end_ms": 3607140
+        },
+        {
+          "text": "기존",
+          "start_ms": 3607140,
+          "end_ms": 3607490
+        },
+        {
+          "text": "고객이",
+          "start_ms": 3607490,
+          "end_ms": 3607840
+        },
+        {
+          "text": "떠나지",
+          "start_ms": 3607840,
+          "end_ms": 3608190
+        },
+        {
+          "text": "않게",
+          "start_ms": 3608190,
+          "end_ms": 3608540
+        },
+        {
+          "text": "하는",
+          "start_ms": 3608540,
+          "end_ms": 3608890
+        },
+        {
+          "text": "일에",
+          "start_ms": 3608890,
+          "end_ms": 3609240
+        },
+        {
+          "text": "힘을",
+          "start_ms": 3609240,
+          "end_ms": 3609590
+        },
+        {
+          "text": "쏟으려고",
+          "start_ms": 3609590,
+          "end_ms": 3609940
+        },
+        {
+          "text": "합니다.",
+          "start_ms": 3609940,
+          "end_ms": 3610290
+        },
+        {
+          "text": "그래서",
+          "start_ms": 3610290,
+          "end_ms": 3610640
+        },
+        {
+          "text": "상담",
+          "start_ms": 3610640,
+          "end_ms": 3610990
+        },
+        {
+          "text": "인력을",
+          "start_ms": 3610990,
+          "end_ms": 3611340
+        },
+        {
+          "text": "두",
+          "start_ms": 3611340,
+          "end_ms": 3611690
+        },
+        {
+          "text": "배로",
+          "start_ms": 3611690,
+          "end_ms": 3612040
+        },
+        {
+          "text": "늘리고",
+          "start_ms": 3612040,
+          "end_ms": 3612390
+        },
+        {
+          "text": "응답",
+          "start_ms": 3612390,
+          "end_ms": 3612740
+        },
+        {
+          "text": "시간을",
+          "start_ms": 3612740,
+          "end_ms": 3613090
+        },
+        {
+          "text": "하루에서",
+          "start_ms": 3613090,
+          "end_ms": 3613440
+        },
+        {
+          "text": "두",
+          "start_ms": 3613440,
+          "end_ms": 3613790
+        },
+        {
+          "text": "시간으로",
+          "start_ms": 3613790,
+          "end_ms": 3614140
+        },
+        {
+          "text": "줄이는",
+          "start_ms": 3614140,
+          "end_ms": 3614490
+        },
+        {
+          "text": "계획을",
+          "start_ms": 3614490,
+          "end_ms": 3614840
+        },
+        {
+          "text": "세웠습니다.",
+          "start_ms": 3614840,
+          "end_ms": 3615190
+        },
+        {
+          "text": "이상입니다.",
+          "start_ms": 3615190,
+          "end_ms": 3615540
+        }
+      ]
+    }
+  ],
+  "bookmarks": [
+    {
+      "start_ms": 4000
+    },
+    {
+      "start_ms": 3700000
+    }
+  ],
+  "memos": [
+    {
+      "start_ms": 5300,
+      "text": "작년 숫자 확인"
+    },
+    {
+      "start_ms": 24500,
+      "text": "상담 인력 *두 배*?\n- 김 팀장에게 묻기\n\n1. 예산"
+    }
+  ]
+}

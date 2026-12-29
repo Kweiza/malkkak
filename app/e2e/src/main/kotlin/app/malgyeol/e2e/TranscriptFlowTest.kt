@@ -138,6 +138,37 @@ class TranscriptFlowTest {
     }
 
     @Test
+    fun 적지_못하면_쓰던_글과_이름이_창에_남아_다시_저장할_수_있다() {
+        open(
+            then = listOf(
+                refusing("UPDATE", "utterances", "NEW.edited_text = '적지 못할 글'"),
+                refusing("UPDATE", "speakers", "NEW.name = '적지 못할 이름'"),
+            ),
+        )
+        openLine("10초", "글 고치기")
+        app.typeText("적지 못할 글")
+        app.tapText("저장")
+        app.acknowledgeNotSaved()
+        app.seeText("글 고치기")
+        app.seeText("적지 못할 글")
+        app.typeText(EDITED)
+        app.tapText("저장")
+        app.seeText("글을 고쳤어요.")
+        app.seeText(EDITED)
+
+        openSpeaker("화자 1", count = 3)
+        app.tapText("화자 이름 바꾸기")
+        app.typeText("적지 못할 이름")
+        app.tapText("저장")
+        app.acknowledgeNotSaved()
+        app.seeText("적지 못할 이름")
+        app.typeText("박 팀장")
+        app.tapText("저장")
+        app.see(SPEAKERS_NOTE)
+        app.seeText("박 팀장")
+    }
+
+    @Test
     fun 단어를_넣으면_이_녹음도_바꿀지_묻고_한_번에_바꾸고_되돌린다() {
         open()
         app.tapText("자주 쓰는 단어")

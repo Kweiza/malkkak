@@ -25,7 +25,7 @@ fun RecordingMenu(
     isFavorite: Boolean,
     folderId: Long?,
     folders: List<FolderChoice>,
-    onRename: (String) -> Unit,
+    onRename: suspend (String) -> Boolean,
     onFavorite: (Boolean) -> Unit,
     onMove: (folderId: Long?) -> Unit,
     onExport: () -> Unit,
@@ -54,7 +54,7 @@ fun RecordingMenu(
         OpenDialog.RENAME -> NameDialog(
             title = stringResource(R.string.ui_rename),
             initial = title,
-            onSave = { onRename(it); close() },
+            onSave = onRename,
             onDismiss = close,
         )
         OpenDialog.MOVE -> FolderDialog(folderId, folders, onSelect = { onMove(it); close() }, onDismiss = close)

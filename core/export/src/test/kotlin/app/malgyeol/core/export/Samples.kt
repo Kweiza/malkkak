@@ -9,6 +9,8 @@ internal val labels = ExportLabels(
     partlyUncertain = "일부 불확실",
     overlapped = "겹쳐 말함",
     failed = "전사하지 못한 부분",
+    bookmark = "북마크",
+    memo = "메모",
     details = { startedAt, millis -> "${startedAt.toLocalDate()} ${startedAt.toLocalTime()} · ${millis / 60_000}분" },
 )
 
@@ -51,12 +53,14 @@ internal fun documentOf(
     vararg utterances: ExportUtterance,
     durationMillis: Long = 4_000_000,
     version: TextVersion = TextVersion.EDITED,
+    marks: List<ExportMark> = emptyList(),
 ) = ExportDocument(
     title = "3분기 *매출* 회의 <초안>",
     startedAt = OffsetDateTime.parse("2026-12-29T15:04:05+09:00"),
     durationMillis = durationMillis,
     version = version,
     utterances = utterances.toList(),
+    marks = marks,
 )
 
 private val numbers = spoken(12_000, "저희 팀은 삼사분기 매출이 목표를 넘었습니다.", person(3))
@@ -84,6 +88,14 @@ private fun meetingWith(version: TextVersion, numbers: ExportUtterance) = docume
         step = 350,
     ),
     version = version,
+    marks = listOf(
+        ExportMark(24_500, "상담 인력 *두 배*?\n- 김 팀장에게 묻기\n\n1. 예산"),
+        // 둘째 줄에 남긴 북마크. 그 줄이 시작하는 시각에 있다.
+        ExportMark(4_000, memo = null),
+        // 한 줄이 이어지는 사이에 적은 메모.
+        ExportMark(5_300, "작년 숫자 확인"),
+        ExportMark(3_700_000, memo = null),
+    ),
 )
 
 /** 사람이 한 곳을 바꿔 쓰고 한 곳에 끼워 넣었다. */

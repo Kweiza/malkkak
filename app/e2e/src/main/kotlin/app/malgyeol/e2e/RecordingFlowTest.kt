@@ -97,6 +97,29 @@ class RecordingFlowTest {
     }
 
     @Test
+    fun 적지_못한_메모는_창에_남아_다시_저장할_수_있다() {
+        app.forceStop()
+        app.sql(listOf(refusing("INSERT", "markers", "NEW.text = '적지 못할 메모'")))
+        app.launch()
+        app.startRecording()
+        app.waitForClock(atLeastSeconds = 1)
+        app.tapText("메모")
+        app.typeText("적지 못할 메모")
+        app.tapText("저장")
+        app.acknowledgeNotSaved()
+        app.seeText("적지 못할 메모")
+        app.typeText("예산 다시 보기")
+        app.tapText("저장")
+        app.gone(By.text("저장"))
+        app.seeText("예산 다시 보기")
+        app.tapDescription("끝내기")
+        app.seeText("북마크와 메모")
+        app.seeText("예산 다시 보기")
+        app.forceStop()
+        assertThat(app.sql(listOf("SELECT text FROM markers"))).isEqualTo("예산 다시 보기")
+    }
+
+    @Test
     fun 쓰던_메모는_저장하기_전에_녹음이_끝나도_남는다() {
         app.startRecording()
         app.waitForClock(atLeastSeconds = 1)

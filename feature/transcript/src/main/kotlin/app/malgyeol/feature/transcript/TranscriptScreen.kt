@@ -48,14 +48,21 @@ fun TranscriptRoute(recordingId: String, found: FoundPlace?, onClose: () -> Unit
         Opened.NOTHING -> ReadingScreen(viewModel, shown, page, edits, list, snackbar, onClose, onExport, onOpenModels, open)
         Opened.EDITOR -> {
             // 다시 켜진 앱은 전사를 아직 읽지 못했을 수 있다.
-            val line = page?.line(openedLine) ?: return
+            val read = page ?: return
+            val close = { viewModel.player.stopRepeating(); back() }
+            val line = read.line(openedLine)
+            if (line == null) {
+                // 줄을 나누면 이 줄은 없어진다. 나눴다는 답보다 바뀐 목록이 먼저 올 수도 있다.
+                LaunchedEffect(Unit) { close() }
+                return
+            }
             LineEditor(
                 line,
                 isRepeating = playback.isPlaying && playback.repeat != null,
                 onListen = { if (it) viewModel.player.playRepeating(line.range()) else viewModel.player.run { stopRepeating(); pause() } },
                 onSave = { viewModel.setText(line.id, it) },
                 onSplit = { viewModel.split(line.id, it) },
-                onClose = { viewModel.player.stopRepeating(); back() },
+                onClose = close,
             )
         }
         Opened.HISTORY -> HistoryScreen(

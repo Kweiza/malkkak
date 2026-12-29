@@ -24,6 +24,9 @@ internal fun renderJson(document: ExportDocument, options: ExportOptions): Strin
         durationMs = document.durationMillis,
         text = document.version.jsonName,
         utterances = document.utterances.map { it.toJson(options) },
+        // 북마크는 시각이 전부다. 말한 시각을 빼기로 했어도 적는다.
+        bookmarks = document.marks.filter { it.memo == null }.map { JsonBookmark(it.startMillis) }.takeIf { options.includeMarks },
+        memos = document.marks.mapNotNull { mark -> mark.memo?.let { JsonMemo(mark.startMillis, it) } }.takeIf { options.includeMarks },
     ),
 ) + "\n"
 
@@ -68,7 +71,18 @@ private class JsonDocument(
     /** `original` 이면 글, 화자, 줄이 모두 모델이 낸 그대로, `edited` 면 사람이 고친 것까지. */
     val text: String,
     val utterances: List<JsonUtterance>,
+    /** 넣기로 했을 때만 있다. 그때는 하나도 없어도 빈 목록이다. */
+    val bookmarks: List<JsonBookmark>?,
+    /** [bookmarks] 와 같다. */
+    val memos: List<JsonMemo>?,
 )
+
+/** 말이 아니라 사람이 남긴 자리다. */
+@Serializable
+private class JsonBookmark(@SerialName("start_ms") val startMs: Long)
+
+@Serializable
+private class JsonMemo(@SerialName("start_ms") val startMs: Long, val text: String)
 
 @Serializable
 private class JsonUtterance(

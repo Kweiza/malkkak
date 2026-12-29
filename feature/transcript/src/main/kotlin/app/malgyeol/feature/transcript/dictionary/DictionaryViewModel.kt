@@ -62,21 +62,25 @@ internal class DictionaryViewModel @Inject constructor(
     /** 붙여 넣는 중인 글. 얼마나 길지 몰라 화면의 저장 상태에 담지 않는다. */
     val pasted = MutableStateFlow("")
 
-    /** @param onDone 받지 않는 단어이면 그 까닭과 함께, 넣었으면 null 로 불린다. 적지 못했으면 부르지 않는다. */
-    fun save(term: Term, onDone: (TermRefusal?) -> Unit) {
-        viewModelScope.launch { edits.run { listOfNotNull(dictionary.save(term)) }?.let { onDone(it.firstOrNull()) } }
+    /** 적었으면 true. 받지 않는 단어이면 [onRefused] 로 그 까닭을 준다. */
+    suspend fun save(term: Term, onRefused: (TermRefusal) -> Unit): Boolean {
+        val refusals = edits.run { listOfNotNull(dictionary.save(term)) } ?: return false
+        refusals.forEach(onRefused)
+        return refusals.isEmpty()
     }
 
     fun delete(id: Long) = edits.launch { dictionary.delete(id) }
 
-    fun importPasted(terms: List<PortableTerm>) {
+    /** 모두 넣었으면 true. 받지 않는 말은 붙여 넣는 칸에 남는다. */
+    suspend fun importPasted(terms: List<PortableTerm>): Boolean {
         val text = pasted.value
-        edits.launch {
+        return edits.run {
             val result = import(terms)
             // 다 적은 뒤에 치운다. 적지 못했으면 붙여 넣은 글이 그대로 남아 다시 할 수 있다.
             val isKept = pasted.compareAndSet(text, terms.refusedText(result.refusals)) && pasted.value.isNotEmpty()
             notice.value = FileNotice.Imported(result, isKept)
-        }
+            !isKept
+        } == true
     }
 
     fun importFrom(uri: Uri) = edits.launch {

@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 화면이 시키고 잊는 고치기. 적지 못하면 화면에는 고치기 전 것이 그대로 보이고 [EditRunner] 가 알린다.
+ * 화면이 시키는 고치기. 부른 화면이 먼저 닫혀도 끝까지 적는다. 적지 못하면 화면에는 고치기 전 것이 그대로 보이고
+ * [EditRunner] 가 알린다.
  */
 @Singleton
 class RecordingEditor @Inject constructor(
@@ -20,7 +21,8 @@ class RecordingEditor @Inject constructor(
     /** 방금 휴지통에 넣은 녹음. 어느 화면에서 지웠든 홈이 되돌리기와 함께 알리고 [acknowledgeTrashed] 로 치운다. */
     val justTrashed: StateFlow<String?> = _justTrashed.asStateFlow()
 
-    fun rename(id: String, title: String) = edits.launch { repository.rename(id, title) }
+    /** 적었으면 true. */
+    suspend fun rename(id: String, title: String): Boolean = edits.run { repository.rename(id, title) } != null
 
     fun setFavorite(id: String, isFavorite: Boolean) = edits.launch { repository.setFavorite(id, isFavorite) }
 
@@ -31,7 +33,7 @@ class RecordingEditor @Inject constructor(
         _justTrashed.value = id
     }
 
-    /** 되살렸으면 true. 부른 화면이 먼저 닫혀도 끝까지 적는다. */
+    /** 되살렸으면 true. */
     suspend fun restore(id: String): Boolean = edits.run { trash.restore(id) } == true
 
     fun acknowledgeTrashed(id: String) {

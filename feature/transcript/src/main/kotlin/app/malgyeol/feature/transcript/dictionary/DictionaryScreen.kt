@@ -96,7 +96,7 @@ internal fun DictionaryScreen(recording: OpenRecording?, onClose: () -> Unit) {
         DictionaryPage.PASTE -> {
             val pasted by viewModel.pasted.collectAsStateWithLifecycle()
             val back = { page = DictionaryPage.LIST }
-            PasteScreen(pasted, { viewModel.pasted.value = it }, onImport = { viewModel.importPasted(it); back() }, back)
+            PasteScreen(pasted, { viewModel.pasted.value = it }, viewModel::importPasted, back)
         }
         DictionaryPage.REVIEW -> TermReview(
             placesOf(reviewed) ?: return,
@@ -195,11 +195,8 @@ private fun TermList(
     editing?.let { id -> if (id == NEW_TERM.id) NEW_TERM else terms.find { it.id == id } }?.let { term ->
         TermDialog(
             term, folders, recording?.folderId,
-            onSave = { edited, onDone ->
-                viewModel.save(edited) {
-                    if (it == null) onSaved(edited.text.toTermText())
-                    onDone(it)
-                }
+            onSave = { edited, onRefused ->
+                viewModel.save(edited, onRefused).also { isSaved -> if (isSaved) onSaved(edited.text.toTermText()) }
             },
             onDelete = { viewModel.delete(term.id) }.takeIf { term != NEW_TERM },
             onDismiss = { editing = null },

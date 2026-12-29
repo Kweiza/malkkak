@@ -117,6 +117,20 @@ private fun wavHeader(dataBytes: Int): ByteArray =
         .put("data".toByteArray()).putInt(dataBytes)
         .array()
 
+/**
+ * [table] 에 [change](INSERT 나 UPDATE)할 때 [condition] 이면, 저장공간이 꽉 찬 것처럼 실패하게 하는 SQL.
+ *
+ * 정말로 꽉 채우면 무엇이 먼저 실패할지 정할 수 없다. 한 번 실패한 뒤에 다른 값으로 이어서 성공하는 것까지 보려고 값으로 가른다.
+ */
+fun refusing(change: String, table: String, condition: String): String =
+    "CREATE TRIGGER refuse_$table BEFORE $change ON $table WHEN $condition BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+
+/** 녹음 [recording] 에 남긴 북마크(글이 null)와 메모를 넣는 SQL. */
+fun markerStatements(recording: String, vararg markers: Pair<Int, String?>): List<String> = markers.map { (at, memo) ->
+    "INSERT INTO markers (recording_id, position_ms, kind, text, created_at) " +
+        "VALUES ('$recording', $at, '${if (memo == null) "BOOKMARK" else "MEMO"}', ${memo.quoted()}, 0)"
+}
+
 /** 지금 앱의 DB 버전. */
 const val LATEST = 5
 

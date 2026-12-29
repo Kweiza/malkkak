@@ -209,8 +209,10 @@ class TranscriptViewModel @AssistedInject constructor(
 
     // ---- 고치기 ----
 
-    /** null 이면 원문으로 되돌린다. */
-    fun setText(lineId: Long, text: String?) = edit(DoneKind.TEXT) { setText(lineId, text, it) }
+    /** 적었으면 true. */
+    suspend fun setText(lineId: Long, text: String): Boolean = save(DoneKind.TEXT) { setText(lineId, text, it) }
+
+    fun restoreText(lineId: Long) = edit(DoneKind.TEXT) { setText(lineId, text = null, it) }
 
     fun replaceTerms(changes: List<TextChange>) = edit(DoneKind.TERMS) { replaceTerms(changes, it) }
 
@@ -220,18 +222,27 @@ class TranscriptViewModel @AssistedInject constructor(
         edit(DoneKind.REVERTED) { revertWords(changes, it) }
     }
 
-    fun split(lineId: Long, at: LineSplit) = edit(DoneKind.SPLIT) { split(lineId, at, it) }
+    /** 적었으면 true. */
+    suspend fun split(lineId: Long, at: LineSplit): Boolean = save(DoneKind.SPLIT) { split(lineId, at, it) }
 
     fun setSpeaker(lineIds: Collection<Long>, pick: SpeakerPick) = edit(DoneKind.SPEAKER) { setSpeaker(lineIds, pick, it) }
 
-    fun renameSpeaker(speakerId: Long, name: String) = edit(DoneKind.RENAME) { renameSpeaker(speakerId, name, it) }
+    /** 적었으면 true. */
+    suspend fun renameSpeaker(speakerId: Long, name: String): Boolean = save(DoneKind.RENAME) { renameSpeaker(speakerId, name, it) }
 
     fun mergeSpeakers(from: Long, into: Long) = edit(DoneKind.MERGE) { mergeSpeakers(from, into, it) }
 
     fun unmergeSpeaker(speakerId: Long) = edit(DoneKind.UNMERGE) { unmergeSpeaker(speakerId, it) }
 
-    private fun edit(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) {
-        edits.launch { transcriptEditor.change(now())?.let { notice.value = EditNotice.Done(it, kind) } }
+    /** 시키고 잊는다. */
+    private fun edit(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) = edits.launch { apply(kind, change) }
+
+    /** 쓰던 글이 있는 창은 적은 뒤에 닫으려고 기다린다. */
+    private suspend fun save(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?): Boolean =
+        edits.run { apply(kind, change) } != null
+
+    private suspend fun apply(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) {
+        transcriptEditor.change(now())?.let { notice.value = EditNotice.Done(it, kind) }
     }
 
     fun undo(editId: Long) {

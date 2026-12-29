@@ -134,18 +134,24 @@ fun DestructiveDialog(title: String, body: String, action: String, onConfirm: ()
     ) { DialogText(body) }
 }
 
-/** 이름 하나를 받는다. 빈 이름으로는 저장할 수 없다. */
+/**
+ * 이름 하나를 받는다. 빈 이름으로는 저장할 수 없다.
+ *
+ * @param onSave 적었으면 true. 그때만 [onDismiss] 로 닫는다.
+ */
 @Composable
-fun NameDialog(title: String, initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit, error: String? = null) {
+fun NameDialog(title: String, initial: String, onSave: suspend (String) -> Boolean, onDismiss: () -> Unit, error: String? = null) {
     var name by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
     }
     val canSave = name.text.isNotBlank()
+    val saving = rememberSaving()
+    val save = { saving.start(onDismiss) { onSave(name.text) } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     AppDialog(
         title, onDismiss,
-        confirm = DialogAction(stringResource(R.string.ui_save), canSave) { onSave(name.text) },
+        confirm = DialogAction(stringResource(R.string.ui_save), canSave, onClick = save),
         dismiss = cancelAction(onDismiss),
     ) {
         AppTextField(
@@ -155,7 +161,7 @@ fun NameDialog(title: String, initial: String, onSave: (String) -> Unit, onDismi
             singleLine = true,
             error = error,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (canSave) onSave(name.text) }),
+            keyboardActions = KeyboardActions(onDone = { if (canSave) save() }),
         )
     }
 }
