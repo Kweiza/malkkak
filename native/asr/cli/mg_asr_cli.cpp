@@ -23,7 +23,7 @@ constexpr const char * kUsage =
     "  --list <파일>                한 줄에 WAV 경로 하나\n"
     "  --start-sample N             이 샘플부터 이어서 전사\n"
     "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
-    "  --pieces                     조각별 구간과 글도 쓴다\n"
+    "  --pieces                     조각별 구간과 글도 쓴다. 다시 푼 조각은 처음 글과 토막까지\n"
     "  --verbose                    런타임 로그를 표준 오류로\n";
 
 struct Options {
@@ -129,6 +129,38 @@ std::string quoted(const char * text) {
     return out + "\"";
 }
 
+// 다시 푼 조각에만 붙는 칸. 처음 글과 토막을 그대로 보인다.
+void print_redo(const mg_asr_piece & piece) {
+    if (piece.parts == nullptr) {
+        return;
+    }
+    std::printf(", \"first_text\": %s, \"parts\": [", quoted(piece.first_text).c_str());
+    for (int32_t i = 0; i < piece.part_count; ++i) {
+        const mg_asr_part & part = piece.parts[i];
+        std::printf("%s{\"begin_sample\": %lld, \"end_sample\": %lld, \"word_count\": %d, \"failed\": %s, \"text\": %s}",
+                    i > 0 ? ", " : "", static_cast<long long>(part.begin_sample),
+                    static_cast<long long>(part.end_sample), part.word_count, part.failed ? "true" : "false", quoted(part.text).c_str());
+    }
+    std::printf("]");
+}
+
+// 다시 푼 조각 수와 끝내 못 푼 구간. --pieces 없이도 늘 쓴다.
+void print_redo_summary(const mg_asr_result * result) {
+    int         redone = 0;
+    std::string failed;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(result); ++i) {
+        const mg_asr_piece * piece = mg_asr_result_piece(result, i);
+        redone += piece->parts != nullptr;
+        for (int32_t k = 0; k < piece->part_count; ++k) {
+            if (const mg_asr_part & part = piece->parts[k]; part.failed) {
+                failed += (failed.empty() ? "[" : ", [") + std::to_string(part.begin_sample) + ", " +
+                          std::to_string(part.end_sample) + "]";
+            }
+        }
+    }
+    std::printf("\"redone_pieces\": %d, \"failed_samples\": [%s], ", redone, failed.c_str());
+}
+
 void print_result(const std::string &         file,
                   mg_asr_status               status,
                   const mg_asr_result *       result,
@@ -148,13 +180,16 @@ void print_result(const std::string &         file,
                     static_cast<long long>(word->start_ms), static_cast<long long>(word->end_ms));
     }
     std::printf("], \"piece_count\": %d, ", pieces);
+    print_redo_summary(result);
     if (options.pieces) {
         std::printf("\"pieces\": [");
         for (int32_t i = 0; i < pieces; ++i) {
             const mg_asr_piece * piece = mg_asr_result_piece(result, i);
-            std::printf("%s{\"begin_sample\": %lld, \"end_sample\": %lld, \"word_count\": %d, \"text\": %s}",
+            std::printf("%s{\"begin_sample\": %lld, \"end_sample\": %lld, \"word_count\": %d, \"text\": %s",
                         i > 0 ? ", " : "", static_cast<long long>(piece->begin_sample),
                         static_cast<long long>(piece->end_sample), piece->word_count, quoted(piece->text).c_str());
+            print_redo(*piece);
+            std::printf("}");
         }
         std::printf("], ");
     }

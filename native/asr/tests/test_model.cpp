@@ -1,13 +1,10 @@
-// 실제 모델로 C ABI 의 약속을 확인한다.
-//   MG_ASR_TEST_MODEL    GGUF 경로 (없으면 건너뜀)
-//   MG_ASR_TEST_WAV      말이 든 16 kHz WAV, 20초 이상
-//   MG_ASR_TEST_BACKEND  cpu(기본) | metal | vulkan
+// 실제 모델로 C ABI 의 약속을 확인한다. 환경변수는 test_env.h 에 있다.
 #include "check.h"
 #include "malgyeol_asr.h"
 #include "pcm_source.h"
+#include "test_env.h"
 
 #include <chrono>
-#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -44,29 +41,16 @@ void on_piece(const mg_asr_piece * piece, void * user_data) {
     mg_asr_cancel(seen.cancel_after_first);
 }
 
-mg_asr_backend backend_from_env() {
-    const char * name = std::getenv("MG_ASR_TEST_BACKEND");
-    if (name != nullptr && std::strcmp(name, "metal") == 0) {
-        return MG_ASR_BACKEND_METAL;
-    }
-    if (name != nullptr && std::strcmp(name, "vulkan") == 0) {
-        return MG_ASR_BACKEND_VULKAN;
-    }
-    return MG_ASR_BACKEND_CPU;
-}
-
 }  // namespace
 
 int main() {
-    const char * model = std::getenv("MG_ASR_TEST_MODEL");
-    const char * wav   = std::getenv("MG_ASR_TEST_WAV");
-    if (model == nullptr || wav == nullptr) {
-        std::puts("MG_ASR_TEST_MODEL, MG_ASR_TEST_WAV 가 없어 건너뛴다");
-        return 77;
+    const TestEnv env = test_env();
+    if (!env.ready) {
+        return kTestSkipped;
     }
-    const mg_asr_backend backend = backend_from_env();
+    const mg_asr_backend backend = env.backend;
     mg_asr_engine *      engine  = nullptr;
-    CHECK(mg_asr_open(model, backend, 0, &engine) == MG_ASR_OK);
+    CHECK(mg_asr_open(env.model, backend, 0, &engine) == MG_ASR_OK);
 
     mg_asr_backend_info info = {};
     CHECK(mg_asr_get_backend_info(engine, &info) == MG_ASR_OK);
@@ -76,7 +60,7 @@ int main() {
 
     // 같은 녹음을 세 번 이어 두 조각 이상이 되게 한다. 그래서 20초가 넘는 녹음이 있어야 한다.
     mg::PcmSource source;
-    CHECK(source.open(wav, "") == mg::PcmStatus::ok);
+    CHECK(source.open(env.wav, "") == mg::PcmStatus::ok);
     CHECK(source.size() >= 20 * mg::kSampleRate);
     std::vector<float> pcm;
     for (int i = 0; i < 3; ++i) {

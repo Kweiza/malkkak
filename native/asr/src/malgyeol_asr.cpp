@@ -44,6 +44,9 @@ struct mg_asr_result {
         std::string              text;
         std::deque<std::string>  word_texts;
         std::vector<mg_asr_word> words;
+        std::string              first_text;
+        std::deque<std::string>  part_texts;
+        std::vector<mg_asr_part> parts;
         mg_asr_piece             view = {};
     };
 
@@ -56,6 +59,11 @@ struct mg_asr_result {
 namespace {
 
 constexpr const char * kSupportedArch = "cohere_v2";
+
+// 프롬프트를 포함한 출력 토큰 한도. 0 이면 모델이 정한 값(512)이다. 시험만 줄여서 빌드한다.
+#ifndef MG_ASR_SEQUENCE_CAP
+#    define MG_ASR_SEQUENCE_CAP 0
+#endif
 
 std::mutex          g_log_mutex;
 mg_asr_log_callback g_log_callback = nullptr;
@@ -194,6 +202,17 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
         const std::string & text = piece.word_texts.emplace_back(in->words[i].text);
         piece.words.push_back({ text.c_str(), in->words[i].t0_ms + offset_ms, in->words[i].t1_ms + offset_ms });
     }
+    if (in->n_parts > 0) {
+        piece.first_text = in->first_text;
+        piece.parts.reserve(static_cast<size_t>(in->n_parts));
+        for (int32_t i = 0; i < in->n_parts; ++i) {
+            const transcribe_piece_part & part = in->parts[i];
+            const std::string &           text = piece.part_texts.emplace_back(part.text);
+            piece.parts.push_back({ begin + part.begin_sample, begin + part.end_sample, text.c_str(), part.n_words,
+                                    part.truncated });
+        }
+    }
+    const bool redone = !piece.parts.empty();
     piece.view = { in->index,
                    in->n_pieces,
                    begin + in->begin_sample,
@@ -202,7 +221,10 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
                    piece.text.c_str(),
                    piece.words.data(),
                    in->n_words,
-                   in->truncated };
+                   in->truncated,
+                   redone ? piece.first_text.c_str() : nullptr,
+                   redone ? piece.parts.data() : nullptr,
+                   in->n_parts };
     if (run.params.on_piece != nullptr) {
         run.params.on_piece(&piece.view, run.params.user_data);
     }
@@ -321,7 +343,7 @@ const char * mg_asr_status_message(mg_asr_status status) {
     switch (status) {
         case MG_ASR_OK: return "성공";
         case MG_ASR_CANCELLED: return "전사를 취소했습니다";
-        case MG_ASR_TRUNCATED: return "일부 구간의 전사가 길이 한도에서 끊겼습니다";
+        case MG_ASR_TRUNCATED: return "일부 구간은 전사하지 못했습니다";
         case MG_ASR_INVALID_ARGUMENT: return "잘못된 인자입니다";
         case MG_ASR_FILE_NOT_FOUND: return "파일이 없습니다";
         case MG_ASR_IO_ERROR: return "파일을 읽거나 임시 파일을 쓰지 못했습니다";
@@ -376,6 +398,7 @@ mg_asr_status mg_asr_open(const char * model_path, mg_asr_backend backend, int32
         transcribe_session_params session;
         transcribe_session_params_init(&session);
         session.n_threads = n_threads;
+        session.n_ctx     = MG_ASR_SEQUENCE_CAP;
         if (const auto status = transcribe_session_init(engine->model, &session, &engine->session);
             status != TRANSCRIBE_OK) {
             return from_runtime(status);

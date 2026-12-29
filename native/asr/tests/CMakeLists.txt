@@ -11,8 +11,16 @@ add_executable(test_model test_model.cpp ../src/pcm_source.cpp)
 target_include_directories(test_model PRIVATE ../src)
 target_link_libraries(test_model PRIVATE malgyeol_asr)
 add_test(NAME model COMMAND test_model)
-set_tests_properties(model PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
-foreach(name IN ITEMS test_pcm_source test_c_abi test_model)
+# 출력 한도를 작게 잡은 엔진을 따로 빌드해 한도에 걸린 조각이 가는 길을 확인한다.
+# 28 은 프롬프트 6개를 빼면 22개다. 4초 남짓한 토막에 풀리는 것과 안 풀리는 것이 섞인다.
+add_executable(test_redo test_redo.cpp ../src/malgyeol_asr.cpp ../src/pcm_source.cpp)
+target_include_directories(test_redo PRIVATE ../include ../src)
+target_link_libraries(test_redo PRIVATE transcribe ggml)
+target_compile_definitions(test_redo PRIVATE MG_ASR_SEQUENCE_CAP=28 MG_RUNTIME_COMMIT="test")
+add_test(NAME redo COMMAND test_redo)
+set_tests_properties(model redo PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
+foreach(name IN ITEMS test_pcm_source test_c_abi test_model test_redo)
     target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
 endforeach()

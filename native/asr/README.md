@@ -33,12 +33,22 @@ cd bench/asr && uv run pytest
 - `pcm_source`, `c_abi`: 모델 없이 돈다. WAV 읽기, 잘못된 인자, 닫힌 손잡이.
 - `model`: 조각이 빈틈없이 이어지는지, 취소와 이어하기가 처음부터 돌린 것과 같은지, 겹쳐 부르면 `BUSY` 인지.
   환경변수가 없으면 건너뛴다.
-- `bench/asr/tests`: 지표 계산, 그리고 공식 저장소가 준 한국어 기대 결과(verbatim, clean)와 글이 같은지.
+- `redo`: 출력 한도에 걸린 조각을 나눠 다시 푸는 길. 한도를 28 토큰으로 줄여 따로 빌드한 엔진으로, 다시 풀린 토막과
+  끝내 못 푼 토막이 약속대로 나오는지 본다. 환경변수는 `model` 과 같다.
+- `bench/asr/tests`: 지표 계산, 공식 저장소가 준 한국어 기대 결과(verbatim, clean)와 글이 같은지, 그리고 실제로
+  되풀이하는 AMI 두 구간(`test_repeat.py`). AMI 녹음은 `scripts/diar/fetch_assets.sh ami` 로 받는다.
 
 ## 부르는 쪽이 알아야 할 것
 
 - **미리 자르지 않는다.** 런타임이 공식 규칙으로 나눈다. 조각마다 `on_piece` 가 불린다. 진행률과 체크포인트는
   여기서 얻고, 다시 시작할 때는 마지막 `end_sample` 을 `start_sample` 로 준다.
+- **전사 못 한 구간이 나올 수 있다.** 모델은 가끔 같은 말을 되풀이하다 출력 한도(512 토큰)에 걸린다. 공식 추론도
+  그렇다. 엔진은 그런 조각만 무음 자리에서 17.5초, 8.75초, 4.375초로 줄여 가며 다시 푼다.
+  - 다시 푼 조각은 `parts` 가 NULL 이 아니다. 처음 글은 `first_text`, 나눠 푼 토막은 `parts` 에 있다.
+  - `parts[i].word_count` 는 그 토막에서 온 단어 수다. 글이 있는데 0 이면 그 토막만 시각을 못 맞춘 것이다.
+  - 끝내 못 푼 토막은 `parts[i].failed` 이고 `truncated` 와 `MG_ASR_TRUNCATED` 가 선다. 그 구간의 글은 조각의 글과
+    단어에 안 들어가므로 화면에는 `begin_sample ~ end_sample` 을 「전사 못 함」으로 보인다.
+  - 조각의 경계와 `on_piece` 가 불리는 차례는 다시 풀어도 같다. 이어하기 자리는 토막이 아니라 조각의 `end_sample` 이다.
 - **취소**는 파일을 푸는 동안, 디코더 토큰 사이, 조각 사이에서 듣는다. encoder 가 도는 동안에는 기다린다. 하다 만
   조각의 글은 버리므로 결과의 글은 늘 끝난 조각을 이은 것이다.
 - **메모리**: 파일은 float32 임시 파일로 풀어 매핑한다(1시간에 약 230 MB, `scratch_dir`). 만들자마자 이름을 지우므로
@@ -69,6 +79,7 @@ FP16 최댓값의 126%까지 커지므로 이 헤드는 F16 으로 바꾸면 안
 | `0002-vulkan-avoid-8bit-vectors` | Adreno 컴파일러가 8비트 벡터 셰이더를 틀리게 만든다(llama.cpp #30821). Android 에서만 켠다 |
 | `0003-vulkan-qualcomm-submit-cap` | 한 번에 너무 많이 제출하면 드라이버가 장치를 잃는다(#35596) |
 | `0004-vulkan-qualcomm-large-head-rows` | 행이 많은 출력 헤드의 행렬곱(#34727) |
+| `0005-redo-truncated-pieces` | 출력 한도에 걸린 조각만 더 짧게 나눠 다시 풀기. 0001 위에 얹는다 |
 
 CPU 는 `armv8.2-a+dotprod+fp16` 으로 짓는다. i8mm 은 일부러 뺐다(켜면 ggml 이 tinyBLAS 를 빼 더 느려진다, transcribe.cpp #194).
 S24 Ultra 에서 두 판의 속도를 견준 적은 없다.

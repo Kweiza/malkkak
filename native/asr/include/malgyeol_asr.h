@@ -44,7 +44,7 @@ typedef struct mg_asr_cancel_token mg_asr_cancel_token;
 typedef enum mg_asr_status {
     MG_ASR_OK                  = 0,
     MG_ASR_CANCELLED           = 1, /* 취소됨. 끝난 조각까지의 결과가 나온다. 하다 만 조각은 버린다 */
-    MG_ASR_TRUNCATED           = 2, /* 어느 조각이 출력 길이 한도에 걸렸다. 결과는 나온다 */
+    MG_ASR_TRUNCATED           = 2, /* 다시 풀어도 전사하지 못한 구간이 있다. 결과는 나온다 */
     MG_ASR_INVALID_ARGUMENT    = 10,
     MG_ASR_FILE_NOT_FOUND      = 11,
     MG_ASR_IO_ERROR            = 12, /* 읽기 실패, 임시 파일을 못 만듦, 저장 공간 부족 */
@@ -80,7 +80,24 @@ typedef struct mg_asr_word {
     int64_t      end_ms;
 } mg_asr_word;
 
-/* 런타임이 나눈 조각 하나(35초 이하). */
+/* 다시 푼 조각을 이루는 토막 하나. mg_asr_piece.parts 를 본다. */
+typedef struct mg_asr_part {
+    int64_t      begin_sample; /* 입력 전체의 처음부터 센 16 kHz 샘플 */
+    int64_t      end_sample;
+    const char * text;
+    int32_t      word_count; /* 조각의 words 가운데 이 토막의 몫. 차례대로다. 글이 있는데 0 이면 시각을 못 맞췄다 */
+    bool         failed; /* 전사 못 함. text 는 또 한도에 걸린 글이고 조각의 글과 단어에는 안 들어간다 */
+} mg_asr_part;
+
+/*
+ * 런타임이 나눈 조각 하나(35초 이하). 라이브러리만 만들고, 칸은 뒤에만 더한다.
+ *
+ * 모델이 같은 말을 되풀이하다 출력 길이 한도에 걸린 조각은 같은 음성을 더 짧게 나눠
+ * 다시 푼다(공식 추론도 같은 자리에서 되풀이한다). 그런 조각은 parts 가 NULL 이 아니다.
+ *   - text, words 는 제대로 끝난 토막에서만 온 것이다. 되풀이된 말을 골라 지우지는 않는다.
+ *   - truncated 는 끝내 못 푼 토막(failed)이 있다는 뜻이다. 그 구간은 「전사 못 함」으로 보인다.
+ *   - begin_sample, end_sample 은 다시 풀지 않았을 때와 같다. 이어하기도 그대로 된다.
+ */
 typedef struct mg_asr_piece {
     int32_t             index;
     int32_t             count;
@@ -91,6 +108,11 @@ typedef struct mg_asr_piece {
     const mg_asr_word * words; /* 시각을 못 맞춘 조각은 글만 있고 단어가 없다 */
     int32_t             word_count;
     bool                truncated;
+
+    /* 다시 푼 조각에만 있다. 아니면 NULL, NULL, 0 이다. */
+    const char *        first_text; /* 처음 풀어 한도에 걸린 글 */
+    const mg_asr_part * parts;      /* 차례대로, 조각을 빈틈없이 덮는다 */
+    int32_t             part_count;
 } mg_asr_piece;
 
 /*
