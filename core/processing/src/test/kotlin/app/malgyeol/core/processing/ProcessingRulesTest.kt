@@ -1,6 +1,7 @@
 package app.malgyeol.core.processing
 
 import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.inference.ModelRole
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -21,6 +22,12 @@ class ProcessingRulesTest {
         assertThat(reason(isPlugged = false, percent = 10)).isEqualTo(PauseReason.CHARGER)
         assertThat(reason(isPlugged = true, percent = 3)).isNull()
         assertThat(reason(isPlugged = false, percent = null)).isNull()
+    }
+
+    @Test
+    fun `화자를 나누지 않으면 화자 모델이 없어도 된다`() {
+        assertThat(TranscriptDefaults().neededModels).containsExactly(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION).inOrder()
+        assertThat(TranscriptDefaults(hasSpeakers = false).neededModels).containsExactly(ModelRole.TRANSCRIPTION)
     }
 
     @Test

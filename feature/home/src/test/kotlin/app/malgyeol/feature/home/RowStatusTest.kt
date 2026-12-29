@@ -1,9 +1,12 @@
 package app.malgyeol.feature.home
 
+import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingState
 import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.processing.title
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -17,10 +20,21 @@ class RowStatusTest {
 
     @Test
     fun `진행률은 그 단계 안에서의 것이고 올림하지 않는다`() {
-        assertThat(status(ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.999f)))
-            .isEqualTo(RowStatus(R.string.home_status_transcribing, StatusTone.BUSY, 99))
-        assertThat(status(ProcessingStatus.Running(RunStage.DIARIZE, 0f)))
-            .isEqualTo(RowStatus(R.string.home_status_diarizing, StatusTone.BUSY, 0))
+        val transcribing = ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.999f)
+        assertThat(status(transcribing)).isEqualTo(RowStatus(transcribing.title(), StatusTone.BUSY, 99))
+        val diarizing = ProcessingStatus.Running(RunStage.DIARIZE, 0f)
+        assertThat(status(diarizing)).isEqualTo(RowStatus(diarizing.title(), StatusTone.BUSY, 0))
+    }
+
+    @Test
+    fun `손이 가야 하는 것만 도드라진다`() {
+        val failed = ProcessingStatus.Failed(RunStage.DIARIZE, 0.5f, EngineFailure.INTERNAL)
+        assertThat(status(failed)).isEqualTo(RowStatus(failed.title(), StatusTone.FAILED))
+        val paused = ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.5f, PauseReason.HEAT)
+        assertThat(status(paused)).isEqualTo(RowStatus(paused.title()))
+        val interrupted = paused.copy(reason = PauseReason.INTERRUPTED)
+        assertThat(status(interrupted)).isEqualTo(RowStatus(interrupted.title(), StatusTone.FAILED))
+        assertThat(interrupted.title()).isNotEqualTo(paused.title())
     }
 
     @Test

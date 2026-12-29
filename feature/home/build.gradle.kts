@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:importer"))
     implementation(project(":core:inference"))
+    implementation(project(":core:processing"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.datastore.preferences)
 }

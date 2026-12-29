@@ -8,15 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,61 +36,56 @@ import app.malgyeol.core.common.text.toWords
 import app.malgyeol.core.database.model.EditChange
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptEdit
-import app.malgyeol.core.ui.BackButton
 import app.malgyeol.core.ui.Note
-import app.malgyeol.core.ui.Panel
+import app.malgyeol.core.ui.PageFrame
+import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.currentLocale
 import app.malgyeol.core.ui.timeText
 import app.malgyeol.core.ui.toLocalDateTime
 
 /** 고친 기록. 사람이 고친 것과 용어 사전이 바꾼 것을 모두 보여 준다. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HistoryScreen(edits: List<TranscriptEdit>, snackbar: SnackbarHostState, onUndo: (Long) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.transcript_history), style = MaterialTheme.typography.titleMedium) },
-                navigationIcon = { BackButton(onClose) },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
+    val list = rememberLazyListState()
+    PageFrame(
+        stringResource(R.string.transcript_history), isScrolled = list.canScrollBackward, onClose,
+        snackbar = { SnackbarHost(snackbar) },
     ) { insets ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(insets),
+            Modifier.fillMaxSize().padding(insets), list,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item { Note(stringResource(if (edits.isEmpty()) R.string.transcript_history_empty else R.string.transcript_history_note)) }
-            items(edits, key = { it.id }) { EditCard(it, onUndo = { onUndo(it.id) }) }
+            itemsIndexed(edits, key = { _, edit -> edit.id }) { i, edit ->
+                PanelSlice(isFirst = i == 0, isLast = i == edits.lastIndex) { EditRow(edit, onUndo = { onUndo(edit.id) }) }
+            }
         }
     }
 }
 
 @Composable
-private fun EditCard(edit: TranscriptEdit, onUndo: () -> Unit) {
+private fun EditRow(edit: TranscriptEdit, onUndo: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Panel {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(edit.change.title(), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    edit.createdAt.toLocalDateTime().timeText(currentLocale()),
-                    style = MaterialTheme.typography.bodyMedium, color = muted,
-                )
-                when (val change = edit.change) {
-                    is EditChange.Text -> ChangedWords(change.change)
-                    is EditChange.Terms -> ChangedLines(change.changes)
-                    else -> Unit
-                }
+    Row(Modifier.padding(start = PanelPadding, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(edit.change.title(), style = MaterialTheme.typography.titleMedium)
+            Text(
+                edit.createdAt.toLocalDateTime().timeText(currentLocale()),
+                style = MaterialTheme.typography.bodyMedium, color = muted,
+            )
+            when (val change = edit.change) {
+                is EditChange.Text -> ChangedWords(change.change)
+                is EditChange.Terms -> ChangedLines(change.changes)
+                else -> Unit
             }
-            if (edit.isUndone) {
-                Text(stringResource(R.string.transcript_undone), Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
-            } else {
-                TextButton(onUndo) { Text(stringResource(R.string.transcript_undo)) }
-            }
+        }
+        if (edit.isUndone) {
+            Text(stringResource(R.string.transcript_undone), Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
+        } else {
+            TextButton(onUndo) { Text(stringResource(R.string.transcript_undo)) }
         }
     }
 }

@@ -1,11 +1,14 @@
 package app.malgyeol.e2e
 
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -176,9 +179,10 @@ class MalgyeolRobot {
             Thread.sleep(SETTLE_MILLIS)
             instrumentation.uiAutomation.clearCache()
             val now = it.visibleBounds
-            if (now == last) return@on it.click()
+            if (now == last && !isUnderKeyboard(now)) return@on it.click()
             last = now
         }
+        check(!isUnderKeyboard(last)) { "키보드에 가려 누를 수 없다: $selector" }
         it.click()
     }
 
@@ -236,6 +240,24 @@ class MalgyeolRobot {
         val input = By.clazz("android.widget.EditText")
         on(input) { device.findObjects(input).sortedBy { it.visibleBounds.top }[field].text = text }
         if (text.isNotEmpty()) see(By.clazz("android.widget.EditText").text(text))
+        awaitKeyboard()
+    }
+
+    /** 키보드는 입력창보다 늦게 올라온다. 다 올라오기 전에는 단추가 곧 가려질 자리에 있어도 알 수 없다. 올라오지 않는 창도 있다. */
+    private fun awaitKeyboard() {
+        val deadline = SystemClock.uptimeMillis() + KEYBOARD_MILLIS
+        while (SystemClock.uptimeMillis() < deadline && keyboardBounds() == null) Thread.sleep(SETTLE_MILLIS)
+    }
+
+    /** 앱은 키보드를 뒤따라 비킨다. 그 사이에 누르면 단추 대신 글자판이 눌린다. */
+    private fun isUnderKeyboard(target: Rect): Boolean = keyboardBounds()?.contains(target.centerX(), target.centerY()) == true
+
+    /** 다 올라온 키보드의 자리. 올라오는 동안에는 화면 아래 밖에서부터 움직이는 자리를 말하지만, 누르는 것은 그때 이미 받는다. */
+    private fun keyboardBounds(): Rect? {
+        instrumentation.uiAutomation.clearCache()
+        return instrumentation.uiAutomation.windows.find { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ?.let { window -> Rect().also(window::getBoundsInScreen) }
+            ?.takeIf { it.bottom <= device.displayHeight }
     }
 
     // ---- 글자 자리 ----
@@ -345,6 +367,7 @@ class MalgyeolRobot {
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L
         const val SETTLE_CHECKS = 20
         const val SETTLE_MILLIS = 150L
+        const val KEYBOARD_MILLIS = 3_000L
         val SAVED_LENGTH: Pattern = Pattern.compile("\\d+초 · .*무손실")
         val CLOCK: Pattern = Pattern.compile("(\\d+:)?\\d{2}:\\d{2}")
     }

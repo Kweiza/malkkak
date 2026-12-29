@@ -31,10 +31,10 @@ import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.feature.settings.R
 import app.malgyeol.feature.settings.SettingsPage
 import app.malgyeol.feature.settings.WideRow
-import app.malgyeol.feature.settings.models.sizeText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds

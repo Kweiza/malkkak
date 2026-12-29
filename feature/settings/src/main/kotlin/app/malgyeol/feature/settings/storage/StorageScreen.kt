@@ -1,7 +1,9 @@
 package app.malgyeol.feature.settings.storage
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -15,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -23,17 +26,16 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.ui.DestructiveDialog
-import app.malgyeol.core.ui.LinkRow
 import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelDivider
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.core.ui.tabular
 import app.malgyeol.feature.settings.R
 import app.malgyeol.feature.settings.SettingsPage
-import app.malgyeol.feature.settings.models.sizeText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,9 +93,7 @@ fun StorageRoute(onClose: () -> Unit, onOpenModels: () -> Unit) {
         Note(stringResource(R.string.storage_recordings_note))
         SectionTitle(stringResource(R.string.storage_section_other))
         Panel {
-            AmountRow(stringResource(R.string.storage_models), null, shown.models)
-            PanelDivider()
-            LinkRow(stringResource(R.string.settings_models_title), stringResource(R.string.storage_models_body), onOpenModels)
+            AmountRow(stringResource(R.string.storage_models), stringResource(R.string.storage_models_body), shown.models, onOpenModels)
             PanelDivider()
             AmountRow(stringResource(R.string.storage_temporary), stringResource(R.string.storage_temporary_body), shown.temporary)
         }
@@ -107,9 +107,17 @@ fun StorageRoute(onClose: () -> Unit, onOpenModels: () -> Unit) {
     }
 }
 
+/** @param onClick 줄일 수 있는 화면이 따로 있으면 그리로 간다. */
 @Composable
-private fun AmountRow(title: String, description: String?, bytes: Long) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = PanelPadding, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun AmountRow(title: String, description: String, bytes: Long, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = 72.dp)
+            .padding(horizontal = PanelPadding, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         TitleAndDescription(title, description, Modifier.weight(1f).padding(end = 16.dp))
         Text(LocalResources.current.sizeText(bytes), style = MaterialTheme.typography.titleMedium.tabular)
     }

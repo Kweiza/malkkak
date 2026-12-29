@@ -4,15 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,6 +21,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.Term
+import app.malgyeol.core.ui.AppDialog
+import app.malgyeol.core.ui.AppMenu
+import app.malgyeol.core.ui.AppTextField
+import app.malgyeol.core.ui.DestructiveDialog
+import app.malgyeol.core.ui.DialogAction
+import app.malgyeol.core.ui.MenuItem
+import app.malgyeol.core.ui.SheetPadding
+import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.feature.transcript.R
 import app.malgyeol.core.ui.R as UiR
 
@@ -42,39 +45,39 @@ internal fun TermDialog(
     var text by rememberSaveable { mutableStateOf(term.text) }
     var heard by rememberSaveable { mutableStateOf(term.heard.joinToString("\n")) }
     var folderId by rememberSaveable { mutableStateOf(term.folderId) }
+    var isDeleting by rememberSaveable { mutableStateOf(false) }
+    if (isDeleting && onDelete != null) {
+        DestructiveDialog(
+            stringResource(R.string.dictionary_delete_title), stringResource(R.string.dictionary_delete_body, term.text),
+            stringResource(UiR.string.ui_delete), onConfirm = { onDelete(); onDismiss() }, onDismiss = { isDeleting = false },
+        )
+        return
+    }
     val heardList = heard.lines().filter(String::isNotBlank)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (onDelete == null) R.string.dictionary_add else R.string.dictionary_edit)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    text, { text = it }, Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.dictionary_term)) }, singleLine = true,
-                )
-                OutlinedTextField(
-                    heard, { heard = it }, Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.dictionary_heard)) },
-                    supportingText = { Text(stringResource(R.string.dictionary_heard_help)) },
-                    minLines = 2,
-                )
-                if (folders.isNotEmpty()) FolderPicker(folderId, folders, currentFolderId) { folderId = it }
-                if (onDelete != null) {
-                    TextButton(
-                        { onDelete(); onDismiss() },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text(stringResource(UiR.string.ui_delete)) }
-                }
+    AppDialog(
+        stringResource(if (onDelete == null) R.string.dictionary_add else R.string.dictionary_edit), onDismiss,
+        confirm = DialogAction(stringResource(UiR.string.ui_save), text.isNotBlank() && heardList.isNotEmpty()) {
+            onSave(Term(term.id, text, heardList, folderId))
+            onDismiss()
+        },
+        dismiss = cancelAction(onDismiss),
+    ) {
+        Column(Modifier.padding(horizontal = SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppTextField(text, { text = it }, Modifier.fillMaxWidth(), label = stringResource(R.string.dictionary_term), singleLine = true)
+            AppTextField(
+                heard, { heard = it }, Modifier.fillMaxWidth(),
+                label = stringResource(R.string.dictionary_heard), help = stringResource(R.string.dictionary_heard_help), minLines = 2,
+            )
+            if (folders.isNotEmpty()) FolderPicker(folderId, folders, currentFolderId) { folderId = it }
+            if (onDelete != null) {
+                TextButton(
+                    { isDeleting = true },
+                    Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(UiR.string.ui_delete)) }
             }
-        },
-        confirmButton = {
-            TextButton(
-                { onSave(Term(term.id, text, heardList, folderId)); onDismiss() },
-                enabled = text.isNotBlank() && heardList.isNotEmpty(),
-            ) { Text(stringResource(UiR.string.ui_save)) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(UiR.string.ui_cancel)) } },
-    )
+        }
+    }
 }
 
 /** 지금 녹음의 폴더를 맨 앞에 둔다. */
@@ -83,13 +86,16 @@ private fun FolderPicker(chosen: Long?, folders: List<Folder>, currentFolderId: 
     var isOpen by remember { mutableStateOf(false) }
     val everywhere = stringResource(R.string.dictionary_everywhere)
     Box {
-        OutlinedButton({ isOpen = true }, Modifier.fillMaxWidth()) {
+        FilledTonalButton({ isOpen = true }, Modifier.fillMaxWidth()) {
             Text(folders.find { it.id == chosen }?.let { stringResource(R.string.dictionary_only_in, it.name) } ?: everywhere)
         }
-        DropdownMenu(isOpen, { isOpen = false }, shape = MaterialTheme.shapes.medium) {
-            DropdownMenuItem({ Text(everywhere) }, { isOpen = false; onChoose(null) })
+        AppMenu(isOpen, { isOpen = false }) {
+            MenuItem(everywhere, { isOpen = false; onChoose(null) }, isChosen = chosen == null)
             for (folder in folders.sortedByDescending { it.id == currentFolderId }) {
-                DropdownMenuItem({ Text(stringResource(R.string.dictionary_only_in, folder.name)) }, { isOpen = false; onChoose(folder.id) })
+                MenuItem(
+                    stringResource(R.string.dictionary_only_in, folder.name), { isOpen = false; onChoose(folder.id) },
+                    isChosen = chosen == folder.id,
+                )
             }
         }
     }

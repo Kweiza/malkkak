@@ -3,16 +3,16 @@ package app.malgyeol.feature.transcript
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,9 +37,13 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -49,9 +53,10 @@ import app.malgyeol.core.common.clockText
 import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.Speaker
 import app.malgyeol.core.database.model.TranscriptLine
+import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.panel
-import app.malgyeol.core.ui.panelSliceShape
 import app.malgyeol.core.ui.speaker
 import app.malgyeol.core.ui.tabular
 import app.malgyeol.core.ui.R as UiR
@@ -74,6 +79,7 @@ internal fun LineRow(
     index: Int,
     isFirst: Boolean,
     isLast: Boolean,
+    isNewSpeaker: Boolean,
     isSelected: Boolean?,
     canEdit: Boolean,
     marks: LineMarks,
@@ -83,36 +89,59 @@ internal fun LineRow(
     val colors = MaterialTheme.colorScheme
     val line = row.line
     val isPlaying by remember(marks.playing, index) { derivedStateOf { marks.playing.value?.row == index } }
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = panelSliceShape(isFirst, isLast),
-        color = if (isSelected == true) colors.primaryContainer else colors.panel,
-    ) {
-        Row(
-            Modifier
-                .combinedClickable(
-                    onClickLabel = stringResource(if (isSelected == null) R.string.transcript_play_from_here else R.string.transcript_select_toggle),
-                    onLongClickLabel = stringResource(R.string.transcript_select_lines).takeIf { canEdit },
-                    onLongClick = { actions.onToggle(line) }.takeIf { canEdit },
-                    onClick = { if (isSelected == null) actions.onPlayFrom(row.startMillis) else actions.onToggle(line) },
-                )
-                .padding(start = if (isSelected == null) 20.dp else 4.dp, end = 4.dp),
-        ) {
-            if (isSelected != null) {
-                Checkbox(isSelected, onCheckedChange = null, Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
-            }
-            Column(
+    val above = if (row.part > 0) 0.dp else if (isNewSpeaker) 16.dp else 8.dp
+    val press = when (isSelected) {
+        null -> R.string.transcript_play_from_here
+        true -> R.string.transcript_select_remove
+        false -> R.string.transcript_select_add
+    }
+    PanelSlice(isFirst, isLast, color = if (isSelected == true) colors.primaryContainer else colors.panel, hasDivider = false) {
+        Box {
+            Row(
                 Modifier
-                    .weight(1f)
-                    .padding(top = if (row.part == 0) 6.dp else 0.dp, bottom = if (isLast) 18.dp else if (row.isLastPart) 6.dp else 4.dp),
+                    .combinedClickable(
+                        onClickLabel = stringResource(press),
+                        onLongClickLabel = stringResource(R.string.transcript_select_lines).takeIf { canEdit },
+                        onLongClick = { actions.onToggle(line) }.takeIf { canEdit },
+                        onClick = { if (isSelected == null) actions.onPlayFrom(row.startMillis) else actions.onToggle(line) },
+                    )
+                    .semantics {
+                        if (isSelected != null) {
+                            role = Role.Checkbox
+                            toggleableState = ToggleableState(isSelected)
+                        }
+                    }
+                    .padding(start = if (isSelected == null) PanelPadding else 4.dp, end = 4.dp),
             ) {
-                if (row.part == 0) {
-                    LineHeader(line, isPlaying, onMore = { actions.onMore(line) }.takeIf { isSelected == null })
+                if (isSelected != null) {
+                    Checkbox(isSelected, onCheckedChange = null, Modifier.padding(start = 12.dp, end = 12.dp, top = above))
                 }
-                when {
-                    line.isFailed -> LineNotice(stringResource(R.string.transcript_failed_line, clockText(line.endMillis)))
-                    line.isRemoved -> LineNotice(stringResource(R.string.transcript_removed_line))
-                    else -> LineText(row, index, isPlaying, isSelected != null, canEdit, marks, follower, actions)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(top = above, bottom = if (isLast) 20.dp else if (row.isLastPart) 8.dp else 4.dp),
+                ) {
+                    if (row.part == 0) {
+                        LineHeader(line, isPlaying, Modifier.padding(end = if (isSelected == null) MORE_WIDTH else 16.dp, bottom = 4.dp))
+                    }
+                    when {
+                        line.isFailed -> LineNotice(stringResource(R.string.transcript_failed_line, clockText(line.endMillis)))
+                        line.isRemoved -> LineNotice(stringResource(R.string.transcript_removed_line))
+                        else -> LineText(row, index, isPlaying, isSelected != null, canEdit, marks, follower, actions)
+                    }
+                }
+            }
+            // 이름 줄보다 큰 단추를 줄 위에 겹쳐 놓는다. 이름 줄에 넣으면 줄마다 단추 높이만큼 벌어진다.
+            if (row.part == 0 && isSelected == null) {
+                // 이름 줄 가운데에 오게 옮긴다. 묶음 위로 나간 자리는 눌리지 않으므로 위로는 그림만 옮긴다.
+                val lift = above - 14.dp
+                IconButton({ actions.onMore(line) }, Modifier.align(Alignment.TopEnd).padding(end = 4.dp).offset(y = maxOf(lift, 0.dp))) {
+                    Icon(
+                        painterResource(UiR.drawable.ic_more),
+                        stringResource(R.string.transcript_line_more, durationText(line.startMillis)),
+                        Modifier.offset(y = minOf(lift, 0.dp)),
+                        tint = colors.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -127,32 +156,24 @@ private fun LineNotice(text: String) = Text(
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
+private val MORE_WIDTH = 48.dp
+
 @Composable
-private fun LineHeader(line: TranscriptLine, isPlaying: Boolean, onMore: (() -> Unit)?) {
+private fun LineHeader(line: TranscriptLine, isPlaying: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val spokenTime = durationText(line.startMillis)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        FlowRow(
-            Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            line.speaker.takeUnless { line.isFailed }?.label()?.let {
-                Text(it, style = MaterialTheme.typography.labelLarge, color = line.speaker.color())
-            }
-            Text(
-                clockText(line.startMillis),
-                Modifier.semantics { contentDescription = spokenTime },
-                style = MaterialTheme.typography.bodyMedium.tabular,
-                color = if (isPlaying) colors.tertiary else colors.onSurfaceVariant,
-            )
-            for (note in line.notes()) {
-                Text(note, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            }
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        line.speaker.takeUnless { line.isFailed }?.label()?.let {
+            Text(it, style = MaterialTheme.typography.labelLarge, color = line.speaker.color())
         }
-        if (onMore != null) {
-            val description = stringResource(R.string.transcript_line_more, spokenTime)
-            IconButton(onMore) { Icon(painterResource(UiR.drawable.ic_more), description, tint = colors.onSurfaceVariant) }
+        Text(
+            clockText(line.startMillis),
+            Modifier.semantics { contentDescription = spokenTime },
+            style = MaterialTheme.typography.bodyMedium.tabular,
+            color = if (isPlaying) colors.tertiary else colors.onSurfaceVariant,
+        )
+        for (note in line.notes()) {
+            Text(note, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -257,7 +278,7 @@ internal fun Legend(page: TranscriptPage) {
         R.string.transcript_legend_overlapped.takeIf { page.hasOverlap },
     )
     if (notes.isEmpty()) return
-    Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.padding(start = PanelPadding, end = PanelPadding, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (note in notes) {
             Text(
                 stringResource(note),

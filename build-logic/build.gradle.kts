@@ -27,6 +27,10 @@ gradlePlugin {
             id = "malgyeol.compose"
             implementationClass = "ComposeConventionPlugin"
         }
+        register("deviceGuard") {
+            id = "malgyeol.device.guard"
+            implementationClass = "DeviceGuardConventionPlugin"
+        }
         register("hilt") {
             id = "malgyeol.hilt"
             implementationClass = "HiltConventionPlugin"

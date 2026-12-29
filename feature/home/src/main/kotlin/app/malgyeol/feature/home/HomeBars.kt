@@ -5,12 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -19,18 +17,13 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,15 +32,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.common.clockText
 import app.malgyeol.core.ui.BackButton
+import app.malgyeol.core.ui.BarSearchField
 import app.malgyeol.core.ui.Dock
 import app.malgyeol.core.ui.DockButton
 import app.malgyeol.core.ui.ScreenPadding
-import app.malgyeol.core.ui.bareFieldColors
 import app.malgyeol.core.ui.onRecord
 import app.malgyeol.core.ui.record
 import app.malgyeol.core.ui.tabular
@@ -83,21 +75,8 @@ internal fun HomeBar(count: Int?, hasCount: Boolean, onSettings: () -> Unit, scr
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchBar(text: String, onChange: (String) -> Unit, onClose: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     TopAppBar(
-        title = {
-            TextField(
-                value = text,
-                onValueChange = onChange,
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                placeholder = { Text(stringResource(R.string.home_search)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                textStyle = MaterialTheme.typography.bodyLarge,
-                colors = bareFieldColors(),
-            )
-        },
+        title = { BarSearchField(text, onChange, stringResource(R.string.home_search)) },
         navigationIcon = { BackButton(onClose, stringResource(R.string.home_search_close)) },
         actions = {
             if (text.isNotEmpty()) {

@@ -6,18 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -29,17 +26,17 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.malgyeol.core.database.RecordingEditor
+import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingState
-import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.processing.title
 import app.malgyeol.core.ui.FolderChoice
-import app.malgyeol.core.ui.PanelDivider
 import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.ProgressLine
 import app.malgyeol.core.ui.RecordingMenu
 import app.malgyeol.core.ui.durationText
-import app.malgyeol.core.ui.panel
 import app.malgyeol.core.ui.tabular
 import app.malgyeol.core.ui.R as UiR
 
@@ -60,17 +57,11 @@ internal fun rowStatus(
     else -> when (processing) {
         null, ProcessingStatus.None ->
             RowStatus(if (hasModel) R.string.home_status_waiting else R.string.home_status_model_missing)
-        is ProcessingStatus.Queued -> RowStatus(R.string.home_status_queued)
-        is ProcessingStatus.Running -> when (processing.stage) {
-            RunStage.TRANSCRIBE -> RowStatus(R.string.home_status_transcribing, StatusTone.BUSY, processing.percent)
-            RunStage.DIARIZE -> RowStatus(R.string.home_status_diarizing, StatusTone.BUSY, processing.percent)
-        }
-        is ProcessingStatus.Paused -> RowStatus(R.string.home_status_paused)
-        is ProcessingStatus.Cancelled -> RowStatus(R.string.home_status_cancelled)
-        is ProcessingStatus.Failed -> when (processing.stage) {
-            RunStage.TRANSCRIBE -> RowStatus(R.string.home_status_transcribe_failed, StatusTone.FAILED)
-            RunStage.DIARIZE -> RowStatus(R.string.home_status_diarize_failed, StatusTone.FAILED)
-        }
+        is ProcessingStatus.Running -> RowStatus(processing.title(), StatusTone.BUSY, processing.percent)
+        is ProcessingStatus.Failed -> RowStatus(processing.title(), StatusTone.FAILED)
+        is ProcessingStatus.Paused ->
+            RowStatus(processing.title(), if (processing.reason == PauseReason.INTERRUPTED) StatusTone.FAILED else StatusTone.QUIET)
+        is ProcessingStatus.Unfinished -> RowStatus(processing.title())
         ProcessingStatus.Done -> RowStatus(R.string.home_status_done, StatusTone.DONE)
     }
 }
@@ -86,47 +77,44 @@ internal fun RecordingRow(
     status: RowStatus,
     isActive: Boolean,
     folders: List<FolderChoice>,
-    shape: Shape,
-    hasDivider: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
     onOpen: () -> Unit,
     onExport: () -> Unit,
     editor: RecordingEditor,
     modifier: Modifier = Modifier,
 ) {
-    Surface(modifier.fillMaxWidth(), shape = shape, color = MaterialTheme.colorScheme.panel) {
-        Column {
-            Row(
-                Modifier
-                    .clickable(onClick = onOpen)
-                    .heightIn(min = 76.dp)
-                    .padding(start = PanelPadding, top = 12.dp, bottom = 12.dp, end = if (isActive) PanelPadding else 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        recording.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Summary(recording, madeAt, status)
-                    if (status.percent != null) ProgressLine(status.percent / 100f, Modifier.padding(top = 8.dp, bottom = 2.dp, end = 8.dp))
-                }
-                if (!isActive) {
-                    RecordingMenu(
-                        title = recording.title,
-                        isFavorite = recording.isFavorite,
-                        folderId = recording.folderId,
-                        folders = folders,
-                        onRename = { editor.rename(recording.id, it) },
-                        onFavorite = { editor.setFavorite(recording.id, it) },
-                        onMove = { editor.moveToFolder(recording.id, it) },
-                        onExport = onExport,
-                        onDelete = { editor.delete(recording.id) },
-                    )
-                }
+    PanelSlice(isFirst, isLast, modifier) {
+        Row(
+            Modifier
+                .clickable(onClick = onOpen)
+                .heightIn(min = 76.dp)
+                .padding(start = PanelPadding, top = 12.dp, bottom = 12.dp, end = if (isActive) PanelPadding else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    recording.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Summary(recording, madeAt, status)
+                if (status.percent != null) ProgressLine(status.percent / 100f, Modifier.padding(top = 8.dp, bottom = 2.dp, end = 8.dp))
             }
-            if (hasDivider) PanelDivider()
+            if (!isActive) {
+                RecordingMenu(
+                    title = recording.title,
+                    isFavorite = recording.isFavorite,
+                    folderId = recording.folderId,
+                    folders = folders,
+                    onRename = { editor.rename(recording.id, it) },
+                    onFavorite = { editor.setFavorite(recording.id, it) },
+                    onMove = { editor.moveToFolder(recording.id, it) },
+                    onExport = onExport,
+                    onDelete = { editor.delete(recording.id) },
+                )
+            }
         }
     }
 }
@@ -145,7 +133,8 @@ private fun Summary(recording: Recording, madeAt: String, status: RowStatus) {
         durationText(recording.durationMillis).unbroken().takeIf { recording.state == RecordingState.SAVED },
         stringResource(R.string.home_status_recovered).takeIf { recording.isRecovered },
     )
-    val word = if (status.percent == null) stringResource(status.label) else stringResource(status.label, status.percent)
+    val label = stringResource(status.label)
+    val word = if (status.percent == null) label else stringResource(R.string.home_status_with_percent, label, status.percent)
     val emphasis = when (status.tone) {
         StatusTone.QUIET, StatusTone.DONE -> SpanStyle()
         StatusTone.BUSY -> SpanStyle(colors.onSurface)

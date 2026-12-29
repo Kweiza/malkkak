@@ -2,6 +2,7 @@ package app.malgyeol.feature.recording
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,13 +21,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.audio.capture.CaptureMeter
 import app.malgyeol.core.audio.recorder.RecorderState
+import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.R as UiR
 
@@ -36,6 +40,7 @@ internal fun InputLine(active: RecorderState.Active?, meter: CaptureMeter, onPic
     val microphone = active?.microphone
     val name = microphone?.name ?: stringResource((microphone?.kind).orBuiltIn().label())
     val change = stringResource(R.string.recording_microphone_change, name)
+    val isDead = active.isRunning && active?.status?.isInputDead == true
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -45,16 +50,18 @@ internal fun InputLine(active: RecorderState.Active?, meter: CaptureMeter, onPic
             onPickMicrophone,
             Modifier.weight(1f, fill = false).semantics { contentDescription = change },
             enabled = active != null,
+            contentPadding = PaddingValues(start = PanelPadding, end = 12.dp),
         ) {
             Icon(painterResource(microphone?.kind.orBuiltIn().icon()), null, Modifier.size(20.dp))
             Text(name, Modifier.padding(horizontal = 6.dp).weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(painterResource(UiR.drawable.ic_expand_more), null, Modifier.size(20.dp))
         }
-        LevelBar(meter)
+        // 멈춘 동안에는 재지 않는다. 마지막 값을 보이면 지금 소리가 작은 것처럼 읽힌다.
+        if (active.isRunning && !isDead) LevelBar(meter)
     }
     val remaining = meter.remainingMillis
     val (message, isWarning) = when {
-        active?.status?.isInputDead == true -> stringResource(R.string.recording_level_dead) to true
+        isDead -> stringResource(R.string.recording_level_dead) to true
         remaining == null -> "" to false
         active?.status?.isStorageLow == true ->
             stringResource(R.string.recording_storage_low, durationText(remaining)) to true
@@ -62,7 +69,9 @@ internal fun InputLine(active: RecorderState.Active?, meter: CaptureMeter, onPic
     }
     Text(
         message,
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 20.dp),
+        // 화면을 보지 않고 녹음하는 사람도 소리가 끊긴 것을 바로 알아야 한다.
+        Modifier.fillMaxWidth().semantics { if (isWarning) liveRegion = LiveRegionMode.Polite }
+            .padding(horizontal = PanelPadding).heightIn(min = 20.dp),
         color = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )
@@ -73,11 +82,11 @@ private fun LevelBar(meter: CaptureMeter) {
     val verdict = InputVerdict.of(meter)
     val text = stringResource(verdict.label)
     val description = stringResource(R.string.recording_level_description, text)
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val track = MaterialTheme.colorScheme.surfaceVariant
     val fill =
         if (verdict == InputVerdict.CLIPPING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier.clearAndSetSemantics { contentDescription = description }.padding(end = 12.dp),
+        Modifier.clearAndSetSemantics { contentDescription = description }.padding(end = PanelPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

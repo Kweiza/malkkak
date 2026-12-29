@@ -1,14 +1,13 @@
 package app.malgyeol.feature.settings.models
 
 import android.content.res.Resources
-import android.icu.text.NumberFormat
 import androidx.annotation.StringRes
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.ui.durationText
-import app.malgyeol.core.ui.textLocale
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.feature.settings.R
 
 // 화면과 알림이 같은 말을 쓴다.
@@ -20,17 +19,6 @@ internal val ModelId.title: Int
         ModelId.ASR_Q8 -> R.string.models_name_asr_q8
         ModelId.DIARIZATION -> R.string.models_name_diarization
     }
-
-/** 「4.34 GB」. 저장소 화면과 같은 십진 단위를 쓴다. */
-internal fun Resources.sizeText(bytes: Long): String {
-    val (unit, divisor, digits) = when {
-        bytes >= 1_000_000_000 -> Triple("GB", 1e9, 2)
-        bytes >= 1_000_000 -> Triple("MB", 1e6, 0)
-        else -> Triple("KB", 1e3, 0)
-    }
-    val number = NumberFormat.getInstance(textLocale).apply { maximumFractionDigits = digits; minimumFractionDigits = digits }
-    return "${number.format(bytes / divisor)} $unit"
-}
 
 internal fun InstallActivity.progressIn(steps: Int): Int = (doneBytes * steps / totalBytes).toInt()
 

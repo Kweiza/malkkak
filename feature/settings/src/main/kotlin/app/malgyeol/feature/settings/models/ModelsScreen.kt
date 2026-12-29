@@ -4,39 +4,28 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelTask
-import app.malgyeol.core.ui.BackButton
 import app.malgyeol.core.ui.DestructiveDialog
 import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelDivider
-import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.SwitchRow
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.feature.settings.R
+import app.malgyeol.feature.settings.SettingsPage
 
 /** 휴대폰 안의 파일만 고르게 한다. 클라우드 파일은 고르는 순간 인터넷에서 내려온다. */
 private class PickLocalFiles : OpenMultipleDocuments() {
@@ -47,7 +36,6 @@ private class PickLocalFiles : OpenMultipleDocuments() {
 /** 되돌릴 수 없어 한 번 더 묻는 일. */
 private enum class Question { DELETE, DISCARD }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelsRoute(onClose: () -> Unit, viewModel: ModelsViewModel = hiltViewModel()) {
     val models by viewModel.models.collectAsStateWithLifecycle()
@@ -69,43 +57,27 @@ fun ModelsRoute(onClose: () -> Unit, viewModel: ModelsViewModel = hiltViewModel(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.models_title)) },
-                navigationIcon = { BackButton(onClose) },
-            )
-        },
-    ) { insets ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(insets)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = ScreenPadding)
-                .padding(bottom = 24.dp),
-        ) {
-            val all = models ?: return@Column
-            ModelSection(
-                stringResource(R.string.models_section_transcription), all, ModelTask.TRANSCRIPTION, viewModel.canDownload, onAction,
-            )
-            ModelSection(
-                stringResource(R.string.models_section_diarization), all, ModelTask.DIARIZATION, viewModel.canDownload, onAction,
-            )
-            SectionTitle(stringResource(R.string.models_section_install))
-            if (viewModel.canDownload) {
-                Panel {
-                    SwitchRow(
-                        stringResource(R.string.models_wifi_title), stringResource(R.string.models_wifi_body),
-                        isWifiOnly, viewModel::setWifiOnly,
-                    )
-                }
+    SettingsPage(stringResource(R.string.models_title), onClose) {
+        val all = models ?: return@SettingsPage
+        ModelSection(
+            stringResource(R.string.models_section_transcription), all, ModelTask.TRANSCRIPTION, viewModel.canDownload, onAction,
+        )
+        ModelSection(
+            stringResource(R.string.models_section_diarization), all, ModelTask.DIARIZATION, viewModel.canDownload, onAction,
+        )
+        SectionTitle(stringResource(R.string.models_section_install))
+        if (viewModel.canDownload) {
+            Panel {
+                SwitchRow(
+                    stringResource(R.string.models_wifi_title), stringResource(R.string.models_wifi_body),
+                    isWifiOnly, viewModel::setWifiOnly,
+                )
             }
-            Note(stringResource(if (viewModel.canDownload) R.string.models_note_online else R.string.models_note_offline))
-            freeBytes?.let { Note(stringResource(R.string.models_free, LocalResources.current.sizeText(it))) }
-            SectionTitle(stringResource(R.string.models_section_license))
-            ModelLicenses(all.map(ModelStatus::spec))
         }
+        Note(stringResource(if (viewModel.canDownload) R.string.models_note_online else R.string.models_note_offline))
+        freeBytes?.let { Note(stringResource(R.string.models_free, LocalResources.current.sizeText(it))) }
+        SectionTitle(stringResource(R.string.models_section_license))
+        ModelLicenses(all.map(ModelStatus::spec))
     }
 
     asked?.let { (question, id) ->
@@ -139,7 +111,9 @@ private fun ModelSection(
     canDownload: Boolean,
     onAction: (ModelId, ModelAction) -> Unit,
 ) {
-    val rows = models.filter { it.spec.id.task == task }.sortedByDescending { it.spec.id.isUsable }
+    // 이 앱에서 쓰지 않는 모델은 전에 설치한 것이 남아 있어 지울 일이 있을 때만 보인다.
+    val rows = models.filter { it.spec.id.task == task && (it.spec.id.isUsable || it.installed != null || it.activity != null) }
+        .sortedByDescending { it.spec.id.isUsable }
     SectionTitle(title)
     Panel {
         rows.forEachIndexed { index, status ->

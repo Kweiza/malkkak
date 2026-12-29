@@ -7,7 +7,6 @@ import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
-import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -60,8 +59,7 @@ class Processing @Inject constructor(
     }
 
     private suspend fun hasModels(defaults: TranscriptDefaults): Boolean =
-        listOfNotNull(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION.takeIf { defaults.hasSpeakers })
-            .all { models.observe(it).first() != null }
+        defaults.neededModels.all { models.observe(it).first() != null }
 
     private fun submit(change: suspend () -> Unit) {
         scope.launch {

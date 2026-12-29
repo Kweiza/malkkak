@@ -84,6 +84,7 @@ malgyeol-android-application = { id = "malgyeol.android.application" }
 malgyeol-android-library = { id = "malgyeol.android.library" }
 malgyeol-android-feature = { id = "malgyeol.android.feature" }
 malgyeol-compose = { id = "malgyeol.compose" }
+malgyeol-device-guard = { id = "malgyeol.device.guard" }
 malgyeol-hilt = { id = "malgyeol.hilt" }
 malgyeol-kotlin-library = { id = "malgyeol.kotlin.library" }
 malgyeol-release-signing = { id = "malgyeol.release.signing" }

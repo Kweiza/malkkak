@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -47,6 +48,10 @@ data class TranscriptDefaults(
     val style: TranscriptStyle = TranscriptStyle.VERBATIM,
     val hasSpeakers: Boolean = true,
 ) {
+    /** 이대로 끝까지 하는 데 드는 모델. 쓰는 차례다. */
+    val neededModels: List<ModelRole>
+        get() = listOfNotNull(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION.takeIf { hasSpeakers })
+
     fun toOptions() = TranscriptOptions(language.code, style, hasSpeakers)
 }
 

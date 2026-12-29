@@ -18,11 +18,11 @@ import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.currentLocale
 import app.malgyeol.core.ui.dateText
 import app.malgyeol.core.ui.durationText
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.core.ui.tabular
 import app.malgyeol.core.ui.timeText
 import app.malgyeol.core.ui.toLocalDateTime
 import app.malgyeol.feature.settings.R
-import app.malgyeol.feature.settings.models.sizeText
 
 /** 이름과 값 한 줄. [value] 가 null 이면 「모름」이라고 적는다. 어림한 값으로 채우지 않는다. */
 @Composable

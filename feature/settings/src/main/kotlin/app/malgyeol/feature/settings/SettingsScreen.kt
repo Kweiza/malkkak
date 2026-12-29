@@ -37,6 +37,7 @@ import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.SwitchRow
 import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.afterSheet
 import app.malgyeol.feature.settings.lock.AppLock
 import app.malgyeol.feature.settings.lock.LockSwitch
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -51,8 +52,8 @@ import kotlinx.coroutines.launch
 /** 앱 모듈만 아는 값. 화면은 이것으로 어느 판인지 보여 준다. */
 data class AppEdition(val versionName: String, val canUseNetwork: Boolean)
 
-/** @property hasModel 전사 모델이 설치되어 있는지. 없으면 저절로 전사하지 못한다. */
-data class TranscriptionChoices(val auto: AutoTranscription, val defaults: TranscriptDefaults, val hasModel: Boolean)
+/** @property missing 지금 고른 대로 전사하는 데 모자란 모델. 하나라도 없으면 저절로 전사하지 못한다. */
+data class TranscriptionChoices(val auto: AutoTranscription, val defaults: TranscriptDefaults, val missing: ModelRole?)
 
 /** 설정에서 여는 화면. */
 enum class SettingsPlace { MODELS, STORAGE, LICENSES, DIAGNOSTICS }
@@ -70,9 +71,11 @@ class SettingsViewModel @Inject constructor(
 
     /** 읽기 전이면 null. */
     val transcription: StateFlow<TranscriptionChoices?> = combine(
-        processingSettings.autoTranscription, processingSettings.defaults, models.observe(ModelRole.TRANSCRIPTION).map { it != null },
-        ::TranscriptionChoices,
-    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        processingSettings.autoTranscription,
+        processingSettings.defaults,
+        combine(ModelRole.entries.map { role -> models.observe(role).map { role to it } }) { it.toMap() },
+    ) { auto, defaults, installed -> TranscriptionChoices(auto, defaults, defaults.neededModels.firstOrNull { installed[it] == null }) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun update(processing: VoiceProcessing) {
         viewModelScope.launch { settings.setProcessing(processing) }
@@ -92,10 +95,12 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
     val processing by viewModel.processing.collectAsStateWithLifecycle()
     val transcription by viewModel.transcription.collectAsStateWithLifecycle()
     SettingsPage(stringResource(R.string.settings_title), onClose) {
+        // 자주 바꾸는 것부터 놓는다. 읽기 전에 아래 것만 먼저 그리면 곧 밀려 내려간다.
+        val shown = transcription ?: return@SettingsPage
+        SectionTitle(stringResource(R.string.settings_section_transcription))
+        Transcription(shown, viewModel::update, viewModel::update, onOpenModels = { onOpen(SettingsPlace.MODELS) })
         SectionTitle(stringResource(R.string.settings_section_processing))
         Capture(processing, viewModel::update)
-        SectionTitle(stringResource(R.string.settings_section_transcription))
-        transcription?.let { Transcription(it, viewModel::update, viewModel::update, onOpenModels = { onOpen(SettingsPlace.MODELS) }) }
         SectionTitle(stringResource(R.string.settings_section_privacy))
         Panel {
             LockSwitch(viewModel.lock)
@@ -103,14 +108,8 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
             LinkRow(stringResource(R.string.settings_storage_title), stringResource(R.string.settings_storage_body)) {
                 onOpen(SettingsPlace.STORAGE)
             }
-            PanelDivider()
-            val isOnline = viewModel.edition.canUseNetwork
-            TitleAndDescription(
-                stringResource(if (isOnline) R.string.settings_online_title else R.string.settings_offline_title),
-                stringResource(if (isOnline) R.string.settings_online_body else R.string.settings_offline_body),
-                Modifier.padding(PanelPadding),
-            )
         }
+        Note(stringResource(if (viewModel.edition.canUseNetwork) R.string.settings_online_note else R.string.settings_offline_note))
         SectionTitle(stringResource(R.string.settings_section_about))
         Panel {
             TitleAndDescription(stringResource(R.string.settings_version), viewModel.edition.versionName, Modifier.padding(PanelPadding))
@@ -118,7 +117,9 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
             LinkRow(stringResource(R.string.licenses_title), stringResource(R.string.settings_licenses_body)) {
                 onOpen(SettingsPlace.LICENSES)
             }
-            PanelDivider()
+        }
+        SectionTitle(stringResource(R.string.settings_section_developer))
+        Panel {
             LinkRow(stringResource(R.string.diag_title), stringResource(R.string.settings_diag_body)) {
                 onOpen(SettingsPlace.DIAGNOSTICS)
             }
@@ -151,13 +152,22 @@ private fun Transcription(
     onDefaults: (TranscriptDefaults) -> Unit,
     onOpenModels: () -> Unit,
 ) {
-    val (auto, defaults, hasModel) = choices
+    val (auto, defaults, missing) = choices
     var isPickingLanguage by rememberSaveable { mutableStateOf(false) }
     Panel {
-        LinkRow(stringResource(R.string.settings_models_title), stringResource(R.string.settings_models_body), onOpenModels)
+        val installed = when (missing) {
+            null -> R.string.settings_models_ready
+            ModelRole.TRANSCRIPTION -> R.string.settings_models_missing
+            ModelRole.DIARIZATION -> R.string.settings_models_missing_speakers
+        }
+        LinkRow(stringResource(R.string.settings_models_title), stringResource(installed), onOpenModels)
         PanelDivider()
         WideRow {
-            val body = if (hasModel) auto.body else R.string.settings_auto_no_model
+            val body = when (missing) {
+                null -> auto.body
+                ModelRole.TRANSCRIPTION -> R.string.settings_auto_no_model
+                ModelRole.DIARIZATION -> R.string.settings_auto_no_speaker_model
+            }
             TitleAndDescription(stringResource(R.string.settings_auto_title), stringResource(body))
             ChoiceRow(AutoTranscription.entries, auto, { stringResource(it.label) }, onAuto)
         }
@@ -182,11 +192,10 @@ private fun Transcription(
                 SpokenLanguage.entries.forEach { language ->
                     RadioRow(
                         stringResource(language.label), stringResource(language.body),
-                        isSelected = language == defaults.language, inset = SheetPadding,
-                    ) {
-                        onDefaults(defaults.copy(language = language))
-                        isPickingLanguage = false
-                    }
+                        isSelected = language == defaults.language,
+                        inset = SheetPadding,
+                        onSelect = afterSheet(first = { onDefaults(defaults.copy(language = language)) }) { isPickingLanguage = false },
+                    )
                 }
             }
         }

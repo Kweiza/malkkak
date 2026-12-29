@@ -9,8 +9,6 @@ import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
-import app.malgyeol.core.database.model.RunStage
-import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.ui.canNotify
 import app.malgyeol.core.ui.isAppVisible
 import app.malgyeol.core.ui.openAppIntent
@@ -51,7 +49,7 @@ class ProcessingNotification @Inject constructor(@param:ApplicationContext priva
         val percent = ((unfinished?.progress ?: 0f) * 100).roundToInt()
         return NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(UiR.drawable.ic_text)
-            .setContentTitle(context.getString(title(unfinished)))
+            .setContentTitle(context.getString(unfinished?.title() ?: R.string.processing_preparing))
             .setContentText((status as? ProcessingStatus.Paused)?.let { context.getString(it.reason.message()) })
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setProgress(100, percent, unfinished == null || percent == 0)
@@ -60,13 +58,6 @@ class ProcessingNotification @Inject constructor(@param:ApplicationContext priva
             .setShowWhen(false)
             .setContentIntent(context.openAppIntent())
             .build()
-    }
-
-    private fun title(status: ProcessingStatus.Unfinished?): Int = when {
-        status == null -> R.string.processing_preparing
-        status is ProcessingStatus.Paused -> R.string.processing_paused
-        status.stage == RunStage.TRANSCRIBE -> R.string.processing_transcribing
-        else -> R.string.processing_diarizing
     }
 
     fun showTimeLimit() = show(TIME_LIMIT_ID, R.string.processing_paused, context.getString(PauseReason.TIME_LIMIT.message()))
@@ -126,7 +117,7 @@ internal fun settledText(counts: Map<Settled, Int>, resources: Resources): Pair<
     val title = when {
         Settled.DONE in counts -> R.string.processing_done
         Settled.FAILED in counts -> R.string.processing_failed
-        else -> R.string.processing_paused
+        else -> R.string.processing_waits_for_charger
     }
     val lines = listOfNotNull(
         line(Settled.DONE, R.plurals.processing_done_count),
@@ -134,18 +125,4 @@ internal fun settledText(counts: Map<Settled, Int>, resources: Resources): Pair<
         line(Settled.WAITS_FOR_CHARGER, R.plurals.processing_waiting_count),
     )
     return title to lines.joinToString("\n")
-}
-
-fun TranscriptStyle.label(): Int = when (this) {
-    TranscriptStyle.VERBATIM -> R.string.processing_style_verbatim
-    TranscriptStyle.CLEAN -> R.string.processing_style_clean
-}
-
-/** 왜 쉬는지. 화면과 알림이 같은 말을 쓴다. */
-fun PauseReason.message(): Int = when (this) {
-    PauseReason.HEAT -> R.string.processing_paused_heat
-    PauseReason.RECORDING -> R.string.processing_paused_recording
-    PauseReason.TIME_LIMIT -> R.string.processing_paused_time_limit
-    PauseReason.INTERRUPTED -> R.string.processing_paused_interrupted
-    PauseReason.CHARGER -> R.string.processing_paused_charger
 }

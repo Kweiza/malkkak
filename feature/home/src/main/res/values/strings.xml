@@ -30,13 +30,7 @@
     <string name="home_status_recovered">되살린 녹음</string>
     <string name="home_status_model_missing">전사 모델 없음</string>
     <string name="home_status_waiting">전사 전</string>
-    <string name="home_status_queued">전사 차례 기다림</string>
-    <string name="home_status_transcribing">전사 중 %1$d%%</string>
-    <string name="home_status_diarizing">화자 나누는 중 %1$d%%</string>
-    <string name="home_status_paused">전사 쉬는 중</string>
-    <string name="home_status_cancelled">전사 멈춤</string>
-    <string name="home_status_transcribe_failed">전사 실패</string>
-    <string name="home_status_diarize_failed">화자 나누기 실패</string>
+    <string name="home_status_with_percent">%1$s %2$d%%</string>
     <string name="home_status_done">전사됨</string>
 
     <string name="home_empty_title">아직 녹음이 없어요</string>

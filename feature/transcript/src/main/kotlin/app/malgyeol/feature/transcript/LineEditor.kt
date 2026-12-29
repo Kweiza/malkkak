@@ -10,11 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,9 +35,12 @@ import app.malgyeol.core.common.text.tidy
 import app.malgyeol.core.database.model.LineSplit
 import app.malgyeol.core.database.model.TranscriptLine
 import app.malgyeol.core.database.model.splitAt
+import app.malgyeol.core.ui.AppTextField
 import app.malgyeol.core.ui.DestructiveDialog
 import app.malgyeol.core.ui.Note
+import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.ScreenPadding
+import app.malgyeol.core.ui.ScrolledUnder
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.R as UiR
 
@@ -60,13 +62,16 @@ internal fun LineEditor(
     val isChanged = value.text.tidy() != line.text
     val close = { if (isChanged) isLeaving = true else onClose() }
     BackHandler(onBack = close)
+    val scroll = rememberScrollState()
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(if (line.isFailed) R.string.transcript_write else R.string.transcript_edit), style = MaterialTheme.typography.titleMedium) },
-                navigationIcon = { IconButton(close) { Icon(painterResource(UiR.drawable.ic_close), stringResource(R.string.transcript_close)) } },
-                actions = { TextButton({ onSave(value.text); onClose() }, enabled = isChanged) { Text(stringResource(UiR.string.ui_save)) } },
-            )
+            ScrolledUnder(scroll.canScrollBackward) {
+                TopAppBar(
+                    title = { Text(stringResource(if (line.isFailed) R.string.transcript_write else R.string.transcript_edit)) },
+                    navigationIcon = { IconButton(close) { Icon(painterResource(UiR.drawable.ic_close), stringResource(R.string.transcript_close)) } },
+                    actions = { TextButton({ onSave(value.text); onClose() }, enabled = isChanged) { Text(stringResource(UiR.string.ui_save)) } },
+                )
+            }
         },
     ) { insets ->
         Column(
@@ -74,39 +79,37 @@ internal fun LineEditor(
                 .padding(insets)
                 .consumeWindowInsets(insets)
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = ScreenPadding)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedTextField(
+            AppTextField(
                 value = value,
                 onValueChange = { value = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(listOfNotNull(line.speaker.label(), clockText(line.startMillis)).joinToString(" · ")) },
-                textStyle = MaterialTheme.typography.bodyLarge,
+                label = listOfNotNull(line.speaker.label(), clockText(line.startMillis)).joinToString(" · "),
                 minLines = 3,
-                shape = MaterialTheme.shapes.medium,
             )
-            OutlinedButton({ onListen(!isRepeating) }, Modifier.fillMaxWidth()) {
+            FilledTonalButton({ onListen(!isRepeating) }, Modifier.fillMaxWidth()) {
                 Text(stringResource(if (isRepeating) R.string.transcript_listen_stop else R.string.transcript_repeat_line))
             }
             if (line.words.size > 1) {
                 val split = remember(line, value) { line.splitAt(value.text, value.selection.end) }
-                OutlinedButton({ split?.let { onSplit(it); onClose() } }, Modifier.fillMaxWidth(), enabled = split != null) {
+                FilledTonalButton({ split?.let { onSplit(it); onClose() } }, Modifier.fillMaxWidth(), enabled = split != null) {
                     Text(stringResource(R.string.transcript_split_here))
                 }
                 Text(
                     if (split == null) stringResource(R.string.transcript_split_how)
                     else stringResource(R.string.transcript_split_preview, split.firstText.takeLast(PREVIEW), split.secondText.take(PREVIEW)),
-                    Modifier.padding(horizontal = 8.dp),
+                    Modifier.padding(horizontal = PanelPadding),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (line.originalText.isNotEmpty() && value.text.tidy() != line.originalText) {
                 SectionTitle(stringResource(R.string.transcript_original))
-                Text(line.originalText, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                Text(line.originalText, Modifier.padding(horizontal = PanelPadding), style = MaterialTheme.typography.bodyLarge)
                 TextButton({ value = TextFieldValue(line.originalText, TextRange(line.originalText.length)) }) {
                     Text(stringResource(R.string.transcript_restore_line))
                 }

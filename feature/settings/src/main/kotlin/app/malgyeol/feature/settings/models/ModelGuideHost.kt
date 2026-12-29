@@ -1,8 +1,5 @@
 package app.malgyeol.feature.settings.models
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
@@ -14,6 +11,9 @@ import app.malgyeol.core.modelmanager.ModelManager
 import app.malgyeol.core.modelmanager.ModelSettings
 import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelTask
+import app.malgyeol.core.ui.AppDialog
+import app.malgyeol.core.ui.DialogAction
+import app.malgyeol.core.ui.DialogText
 import app.malgyeol.feature.settings.AppEdition
 import app.malgyeol.feature.settings.R
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -52,15 +52,11 @@ class ModelGuideViewModel @Inject constructor(
 fun ModelGuideHost(onOpenModels: () -> Unit, viewModel: ModelGuideViewModel = hiltViewModel()) {
     val isNeeded by viewModel.isNeeded.collectAsStateWithLifecycle()
     if (!isNeeded) return
-    AlertDialog(
-        onDismissRequest = viewModel::close,
-        title = { Text(stringResource(R.string.models_guide_title)) },
-        text = {
-            Text(stringResource(if (viewModel.edition.canUseNetwork) R.string.models_guide_online else R.string.models_guide_offline))
-        },
-        confirmButton = {
-            TextButton({ viewModel.close(); onOpenModels() }) { Text(stringResource(R.string.models_guide_open)) }
-        },
-        dismissButton = { TextButton(viewModel::close) { Text(stringResource(R.string.models_guide_later)) } },
-    )
+    AppDialog(
+        stringResource(R.string.models_guide_title), onDismiss = viewModel::close,
+        confirm = DialogAction(stringResource(R.string.models_guide_open)) { viewModel.close(); onOpenModels() },
+        dismiss = DialogAction(stringResource(R.string.models_guide_later), onClick = viewModel::close),
+    ) {
+        DialogText(stringResource(if (viewModel.edition.canUseNetwork) R.string.models_guide_online else R.string.models_guide_offline))
+    }
 }

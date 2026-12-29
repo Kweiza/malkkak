@@ -21,7 +21,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:export` | 전사 결과를 TXT, SRT, VTT, JSON, Markdown 글로 만드는 순수 함수. 자기 입력 모델만 안다. 순수 JVM | 없음 |
 | `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘, 앱이 보이는지, 오래 걸리는 서비스의 종류와 하루 한도(`ForegroundWork`) | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
-| `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, ui |
+| `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, processing, ui |
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 용어 사전 화면 | common, audio, database, inference, processing, ui |
 | `:feature:export` | 내보내기 화면, 고른 자리에 저장하기(화면을 떠나도 끝까지)와 공유하기 | common, database, export, importer, ui |
 | `:feature:settings` | 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |

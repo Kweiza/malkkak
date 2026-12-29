@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalResources
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -29,6 +30,17 @@ fun Resources.durationText(millis: Long): String {
 @Composable
 @ReadOnlyComposable
 fun durationText(millis: Long): String = LocalResources.current.durationText(millis)
+
+/** 「4.34 GB」. 저장소 화면과 같은 십진 단위를 쓴다. */
+fun Resources.sizeText(bytes: Long): String {
+    val (unit, divisor, digits) = when {
+        bytes >= 1_000_000_000 -> Triple("GB", 1e9, 2)
+        bytes >= 1_000_000 -> Triple("MB", 1e6, 0)
+        else -> Triple("KB", 1e3, 0)
+    }
+    val number = NumberFormat.getInstance(textLocale).apply { maximumFractionDigits = digits; minimumFractionDigits = digits }
+    return "${number.format(bytes / divisor)} $unit"
+}
 
 fun Long.toLocalDateTime(zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime = Instant.ofEpochMilli(this).atZone(zone)
 

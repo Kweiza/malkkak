@@ -12,18 +12,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,14 +38,16 @@ import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptLine
 import app.malgyeol.core.database.model.rulesFor
-import app.malgyeol.core.ui.BackButton
-import app.malgyeol.core.ui.NoticeDialog
+import app.malgyeol.core.ui.AppMenu
+import app.malgyeol.core.ui.MenuItem
 import app.malgyeol.core.ui.Note
+import app.malgyeol.core.ui.NoticeDialog
+import app.malgyeol.core.ui.PageFrame
+import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
-import app.malgyeol.core.ui.panel
-import app.malgyeol.core.ui.panelSliceShape
 import app.malgyeol.feature.transcript.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,7 +85,6 @@ internal fun DictionaryScreen(
     notice?.let { FileNoticeDialog(it) { viewModel.notice.value = null } }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TermList(
     terms: List<Term>,
@@ -100,68 +95,60 @@ private fun TermList(
     onReview: () -> Unit,
     onClose: () -> Unit,
 ) {
-    var editing by remember { mutableStateOf<Term?>(null) }
+    // 고치는 용어의 번호. 새 용어는 0.
+    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     BackHandler(onBack = onClose)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.dictionary), style = MaterialTheme.typography.titleMedium) },
-                navigationIcon = { BackButton(onClose) },
-                actions = { FileMenu(canExport = terms.isNotEmpty(), viewModel) },
-            )
-        },
+    val list = rememberLazyListState()
+    PageFrame(
+        stringResource(R.string.dictionary), isScrolled = list.canScrollBackward, onClose,
+        actions = { FileMenu(canExport = terms.isNotEmpty(), viewModel) },
     ) { insets ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(insets),
+            Modifier.fillMaxSize().padding(insets), list,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, bottom = 24.dp),
         ) {
             item {
                 Note(stringResource(R.string.dictionary_note))
-                if (terms.isNotEmpty()) {
-                    Button(onReview, Modifier.fillMaxWidth(), enabled = foundCount != null && foundCount > 0) {
-                        Text(
-                            when (foundCount) {
-                                null -> stringResource(R.string.dictionary_counting)
-                                0 -> stringResource(R.string.dictionary_none_found)
-                                else -> stringResource(R.string.dictionary_review, foundCount)
-                            },
-                        )
-                    }
+                when {
+                    terms.isEmpty() -> Unit
+                    foundCount == null -> Note(stringResource(R.string.dictionary_counting))
+                    foundCount == 0 -> Note(stringResource(R.string.dictionary_none_found))
+                    else -> Button(onReview, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.dictionary_review, foundCount)) }
                 }
-                OutlinedButton({ editing = Term(id = 0, text = "", heard = emptyList(), folderId = null) }, Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.dictionary_add))
-                }
+                FilledTonalButton(
+                    { editing = NEW_TERM.id },
+                    Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.dictionary_add)) }
                 if (terms.isNotEmpty()) SectionTitle(stringResource(R.string.dictionary_terms, terms.size))
             }
             itemsIndexed(terms, key = { _, term -> term.id }) { i, term ->
-                Surface(
-                    Modifier.fillMaxWidth(),
-                    shape = panelSliceShape(isFirst = i == 0, isLast = i == terms.lastIndex),
-                    color = MaterialTheme.colorScheme.panel,
-                ) {
+                PanelSlice(isFirst = i == 0, isLast = i == terms.lastIndex) {
                     val folder = folders.find { it.id == term.folderId }?.let { stringResource(R.string.dictionary_only_in, it.name) }
                     TitleAndDescription(
                         term.text,
                         listOfNotNull(term.heard.joinToString(", ").ifEmpty { stringResource(R.string.dictionary_no_heard) }, folder)
                             .joinToString("\n"),
                         Modifier
-                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.dictionary_edit)) { editing = term }
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.dictionary_edit)) { editing = term.id }
+                            .fillMaxWidth()
                             .heightIn(min = 64.dp)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = PanelPadding, vertical = 12.dp),
                     )
                 }
             }
         }
     }
-    editing?.let { term ->
+    editing?.let { id -> if (id == NEW_TERM.id) NEW_TERM else terms.find { it.id == id } }?.let { term ->
         TermDialog(
             term, folders, folderId,
             onSave = viewModel::save,
-            onDelete = { viewModel.delete(term.id) }.takeIf { term.id != 0L },
+            onDelete = { viewModel.delete(term.id) }.takeIf { term != NEW_TERM },
             onDismiss = { editing = null },
         )
     }
 }
+
+private val NEW_TERM = Term(id = 0, text = "", heard = emptyList(), folderId = null)
 
 @Composable
 private fun FileMenu(canExport: Boolean, viewModel: DictionaryViewModel) {
@@ -175,18 +162,17 @@ private fun FileMenu(canExport: Boolean, viewModel: DictionaryViewModel) {
     val fileName = stringResource(R.string.dictionary_file_name)
     Box {
         IconButton({ isOpen = true }) { Icon(painterResource(UiR.drawable.ic_more), stringResource(UiR.string.ui_more)) }
-        DropdownMenu(isOpen, { isOpen = false }, shape = MaterialTheme.shapes.medium) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.dictionary_import)) },
-                // 파일 앱마다 CSV 의 형식을 다르게 적는다. 다 보이게 하고 내용으로 가린다.
-                onClick = { isOpen = false; importer.launch(arrayOf("*/*")) },
-            )
-            for ((format, exporter) in exporters) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.dictionary_export, format.name)) },
-                    enabled = canExport,
-                    onClick = { isOpen = false; exporter.launch("$fileName.${format.extension}") },
-                )
+        AppMenu(isOpen, { isOpen = false }) {
+            // 파일 앱마다 CSV 의 형식을 다르게 적는다. 다 보이게 하고 내용으로 가린다.
+            MenuItem(stringResource(R.string.dictionary_import), { isOpen = false; importer.launch(arrayOf("*/*")) })
+            // 내보낼 용어가 없으면 그 줄도 없다.
+            if (canExport) {
+                for ((format, exporter) in exporters) {
+                    MenuItem(
+                        stringResource(R.string.dictionary_export, format.name),
+                        { isOpen = false; exporter.launch("$fileName.${format.extension}") },
+                    )
+                }
             }
         }
     }

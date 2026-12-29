@@ -37,7 +37,6 @@ import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.ScrolledUnder
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.currentLocale
-import app.malgyeol.core.ui.panelSliceShape
 import app.malgyeol.core.ui.timeText
 import app.malgyeol.core.ui.toLocalDateTime
 import java.time.LocalDate
@@ -146,8 +145,8 @@ fun HomeRoute(
                         ),
                         isActive = recording.id == activeId,
                         folders = folders,
-                        shape = panelSliceShape(index == 0, index == items.lastIndex),
-                        hasDivider = index < items.lastIndex,
+                        isFirst = index == 0,
+                        isLast = index == items.lastIndex,
                         onOpen = {
                             if (recording.id == activeId) onRecord(null) else onOpen(recording.id)
                         },

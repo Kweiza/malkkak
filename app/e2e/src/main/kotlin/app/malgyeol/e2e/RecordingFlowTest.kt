@@ -73,7 +73,8 @@ class RecordingFlowTest {
         app.device.openNotification()
         app.tapText("일시정지")
         app.tapText("이어서 녹음")
-        app.seeText("일시정지")
+        // 멈춘 동안의 머리말도 「일시정지」다. 단추가 바뀐 것은 「이어서 녹음」이 사라진 것으로 안다.
+        app.gone(By.text("이어서 녹음"))
         app.tapText("끝내기")
         app.device.pressBack()
 

@@ -3,23 +3,28 @@ package app.malgyeol.feature.transcript
 import android.content.ClipData
 import android.content.ClipDescription
 import android.os.PersistableBundle
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -45,6 +50,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,13 +66,17 @@ import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.database.model.lines
 import app.malgyeol.core.database.model.person
+import app.malgyeol.core.ui.ActionChip
 import app.malgyeol.core.ui.BackButton
 import app.malgyeol.core.ui.ChoiceRow
+import app.malgyeol.core.ui.DestructiveDialog
 import app.malgyeol.core.ui.FolderChoice
 import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
+import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.RecordingMenu
 import app.malgyeol.core.ui.ScreenPadding
+import app.malgyeol.core.ui.ScrolledUnder
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.feature.transcript.dictionary.DictionaryScreen
@@ -147,6 +157,7 @@ private fun ReadingScreen(
     var isRestarting by rememberSaveable { mutableStateOf(false) }
     var isSplitExplained by rememberSaveable { mutableStateOf(false) }
     var isSpeakersOpen by rememberSaveable { mutableStateOf(false) }
+    var deletingMemo by rememberSaveable { mutableStateOf<Long?>(null) }
     var sheetLine by rememberSaveable { mutableStateOf<Long?>(null) }
     var pickingFor by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var chosenMatch by rememberSaveable(query) { mutableIntStateOf(0) }
@@ -161,6 +172,10 @@ private fun ReadingScreen(
         derivedStateOf { if (selection == null && position.value > 0) rows.playingAt(position.value) else null }
     }
     val follower = rememberFollower(list, FIRST_ROW, playing)
+    val isUnderBar by remember { derivedStateOf { list.canScrollBackward } }
+    var titleHeight by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    // 큰 제목이 막대 밑으로 다 들어간 뒤에 막대가 이름을 이어받는다.
+    val isTitleGone by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset >= titleHeight } }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     val playFrom = { millis: Long ->
@@ -177,32 +192,38 @@ private fun ReadingScreen(
 
     Scaffold(
         topBar = {
-            val finding = query
-            val selecting = selection
-            when {
-                selecting != null -> SelectionBar(
-                    selecting.lineIds.size,
-                    onChangeSpeaker = { pickingFor = selecting.lineIds },
-                    onClose = { viewModel.selection.value = null },
-                )
-                finding != null -> SearchBar(
-                    finding, matches.size, chosenMatch,
-                    onQuery = { viewModel.query.value = it },
-                    onMove = { if (matches.isNotEmpty()) chosenMatch = (chosenMatch + it).mod(matches.size) },
-                    onClose = { viewModel.query.value = null },
-                )
-                else -> TopAppBar(
-                    title = {},
-                    navigationIcon = { BackButton(onClose) },
-                    actions = {
-                        if (rows.isNotEmpty()) {
-                            IconButton({ viewModel.query.value = "" }) {
-                                Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.transcript_search))
+            ScrolledUnder(isUnderBar) {
+                val finding = query
+                val selecting = selection
+                when {
+                    selecting != null -> SelectionBar(
+                        selecting.lineIds.size,
+                        onChangeSpeaker = { pickingFor = selecting.lineIds },
+                        onClose = { viewModel.selection.value = null },
+                    )
+                    finding != null -> SearchBar(
+                        finding, matches.size, chosenMatch,
+                        onQuery = { viewModel.query.value = it },
+                        onMove = { if (matches.isNotEmpty()) chosenMatch = (chosenMatch + it).mod(matches.size) },
+                        onClose = { viewModel.query.value = null },
+                    )
+                    else -> TopAppBar(
+                        title = {
+                            AnimatedVisibility(isTitleGone, enter = fadeIn(), exit = fadeOut()) {
+                                Text(shown?.recording?.title.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        }
-                        if (shown != null) DetailActions(shown.recording, folders, viewModel.editor, onExport)
-                    },
-                )
+                        },
+                        navigationIcon = { BackButton(onClose) },
+                        actions = {
+                            if (rows.isNotEmpty()) {
+                                IconButton({ viewModel.query.value = "" }) {
+                                    Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.transcript_search))
+                                }
+                            }
+                            if (shown != null) DetailActions(shown.recording, folders, viewModel.editor, onExport)
+                        },
+                    )
+                }
             }
         },
         bottomBar = {
@@ -243,12 +264,15 @@ private fun ReadingScreen(
                 // 여기 한 항목에 다 넣는다. 전사의 첫 칸이 늘 [FIRST_ROW] 번째여야 재생 자리를 따라갈 수 있다.
                 item(key = "top") {
                     Column {
-                        Heading(shown.recording)
-                        Markers(shown.markers, onOpen = { playFrom(it.positionMillis) }, onDelete = { viewModel.editor.deleteMarker(it.id) })
-                        Gaps(shown.gaps)
+                        Heading(shown.recording, onTitleHeight = { titleHeight = it })
+                        MarkedPlaces(
+                            shown.markers, shown.gaps, isBrief = rows.isNotEmpty(),
+                            onOpen = { playFrom(it.positionMillis) }, onDelete = { if (it.text == null) viewModel.editor.deleteMarker(it.id) else deletingMemo = it.id },
+                        )
                         val known = status
                         if (known != null && page != null && shown.recording.state == RecordingState.SAVED) {
-                            SectionTitle(stringResource(R.string.transcript_section_text))
+                            // 글이 있으면 그것이 전사인 줄 안다. 이름 없이 바로 시작한다.
+                            if (page.rows.isEmpty()) SectionTitle(stringResource(R.string.transcript_section_text)) else Spacer(Modifier.height(12.dp))
                             ProcessingPanel(
                                 status = known,
                                 hasModel = hasModel ?: return@Column,
@@ -259,7 +283,7 @@ private fun ReadingScreen(
                                 onOpenModels = onOpenModels,
                             )
                             if (known == ProcessingStatus.Done && page.rows.isEmpty()) {
-                                Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(20.dp)) }
+                                Panel { TitleAndDescription(stringResource(R.string.transcript_no_speech), null, Modifier.padding(PanelPadding)) }
                             }
                             if (page.rows.isNotEmpty()) {
                                 TranscriptTools(page, edits, viewModel::show, onSpeakers = { isSpeakersOpen = true }, onOpen)
@@ -271,6 +295,7 @@ private fun ReadingScreen(
                 itemsIndexed(rows, key = { _, row -> row.key }, contentType = { _, _ -> "line" }) { i, row ->
                     LineRow(
                         row, i, isFirst = i == 0, isLast = i == rows.lastIndex,
+                        isNewSpeaker = i == 0 || rows[i - 1].line.speaker != row.line.speaker,
                         isSelected = selection?.let { row.line.id in it.lineIds },
                         canEdit = canEdit && row.line.isEditable,
                         marks, follower, actions,
@@ -295,6 +320,12 @@ private fun ReadingScreen(
     }
 
     if (isRestarting) RestartDialog(defaultStyle, onRestart = viewModel::transcribe, onDismiss = { isRestarting = false })
+    shown?.markers?.find { it.id == deletingMemo }?.let { memo ->
+        DestructiveDialog(
+            stringResource(R.string.transcript_memo_delete_title), stringResource(R.string.transcript_memo_delete_body, memo.text.orEmpty()),
+            stringResource(UiR.string.ui_delete), onConfirm = { viewModel.editor.deleteMarker(memo.id) }, onDismiss = { deletingMemo = null },
+        )
+    }
     if (isSplitExplained) {
         NoticeDialog(
             stringResource(R.string.transcript_speaker_split), stringResource(R.string.transcript_speaker_split_how),
@@ -351,12 +382,12 @@ private fun TranscriptTools(
     onOpen: (Opened, Long?) -> Unit,
 ) {
     if (page.isEditable) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (page.transcript.speakers.isNotEmpty()) {
-                AssistChip(onSpeakers, { Text(stringResource(R.string.transcript_speaker_count, page.transcript.speakers.size)) })
+                ActionChip(stringResource(R.string.transcript_speaker_count, page.transcript.speakers.size), onSpeakers)
             }
-            AssistChip({ onOpen(Opened.DICTIONARY, null) }, { Text(stringResource(R.string.dictionary)) })
-            if (edits.isNotEmpty()) AssistChip({ onOpen(Opened.HISTORY, null) }, { Text(stringResource(R.string.transcript_history)) })
+            ActionChip(stringResource(R.string.dictionary), { onOpen(Opened.DICTIONARY, null) })
+            if (edits.isNotEmpty()) ActionChip(stringResource(R.string.transcript_history), { onOpen(Opened.HISTORY, null) })
         }
     }
     if (page.version == TranscriptVersion.ORIGINAL || edits.any { !it.isUndone }) {

@@ -1,14 +1,12 @@
 package app.malgyeol.feature.settings.licenses
 
 import android.content.Context
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,13 +23,11 @@ import app.malgyeol.core.modelmanager.ModelManager
 import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.ui.LinkRow
 import app.malgyeol.core.ui.Note
-import app.malgyeol.core.ui.PanelDivider
+import app.malgyeol.core.ui.PageFrame
+import app.malgyeol.core.ui.PanelSlice
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.SectionTitle
-import app.malgyeol.core.ui.panel
-import app.malgyeol.core.ui.panelSliceShape
 import app.malgyeol.feature.settings.R
-import app.malgyeol.feature.settings.SettingsFrame
 import app.malgyeol.feature.settings.models.ModelLicenses
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -62,8 +58,9 @@ fun LicensesRoute(onClose: () -> Unit) {
     val libraries by viewModel.libraries.collectAsStateWithLifecycle()
     var opened by remember { mutableStateOf<Notice?>(null) }
     val open = { it: Notice -> opened = it }
-    SettingsFrame(stringResource(R.string.licenses_title), onClose) { insets ->
-        LazyColumn(Modifier.fillMaxSize().padding(insets).padding(horizontal = ScreenPadding)) {
+    val list = rememberLazyListState()
+    PageFrame(stringResource(R.string.licenses_title), isScrolled = list.canScrollBackward, onClose) { insets ->
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenPadding), list, contentPadding = insets) {
             item {
                 SectionTitle(stringResource(R.string.licenses_section_models))
                 models?.let { ModelLicenses(it.map(ModelStatus::spec)) }
@@ -81,14 +78,8 @@ fun LicensesRoute(onClose: () -> Unit) {
 private fun LazyListScope.notices(title: Int, notices: List<Notice>, onOpen: (Notice) -> Unit) {
     item { SectionTitle(stringResource(title)) }
     itemsIndexed(notices) { index, notice ->
-        Surface(
-            shape = panelSliceShape(isFirst = index == 0, isLast = index == notices.lastIndex),
-            color = MaterialTheme.colorScheme.panel,
-        ) {
-            Column {
-                if (index > 0) PanelDivider()
-                LinkRow(notice.name, "${notice.source.lineSequence().first()}\n${notice.license.title}") { onOpen(notice) }
-            }
+        PanelSlice(isFirst = index == 0, isLast = index == notices.lastIndex) {
+            LinkRow(notice.name, notice.license.title) { onOpen(notice) }
         }
     }
 }

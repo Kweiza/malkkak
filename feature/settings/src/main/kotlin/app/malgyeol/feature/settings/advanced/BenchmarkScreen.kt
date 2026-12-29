@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +50,7 @@ import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelDivider
+import app.malgyeol.core.ui.ProgressLine
 import app.malgyeol.core.ui.RadioRow
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
@@ -218,9 +218,8 @@ private fun Control(state: BenchmarkState, onStart: () -> Unit, onStop: () -> Un
                 stringResource(if (state.stage == RunStage.TRANSCRIBE) R.string.bench_transcribing else R.string.bench_diarizing),
                 stringResource(R.string.bench_stay),
             )
-            val bar = Modifier.fillMaxWidth()
             // 첫 조각이 끝나기 전에는 얼마나 왔는지 모른다.
-            if (state.progress == 0f) LinearProgressIndicator(bar) else LinearProgressIndicator({ state.progress }, bar)
+            ProgressLine(state.progress.takeIf { it > 0 })
             TextButton(onStop, Modifier.fillMaxWidth()) { Text(stringResource(R.string.bench_stop)) }
         }
     }

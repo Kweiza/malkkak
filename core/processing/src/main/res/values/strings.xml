@@ -5,9 +5,14 @@
     <string name="processing_channel">전사 진행</string>
     <string name="processing_channel_result">전사 결과</string>
     <string name="processing_preparing">전사 준비 중</string>
-    <string name="processing_transcribing">말을 글로 바꾸는 중</string>
-    <string name="processing_diarizing">화자를 나누는 중</string>
-    <string name="processing_paused">전사를 잠깐 멈췄어요</string>
+    <string name="processing_queued">전사 차례 기다림</string>
+    <string name="processing_transcribing">전사 중</string>
+    <string name="processing_diarizing">화자 나누는 중</string>
+    <string name="processing_paused">전사 쉬는 중</string>
+    <string name="processing_waits_for_charger">충전기 기다리는 중</string>
+    <string name="processing_cancelled">전사 멈춤</string>
+    <string name="processing_transcribe_failed">전사 실패</string>
+    <string name="processing_diarize_failed">화자 나누기 실패</string>
     <string name="processing_paused_heat">기기가 뜨거워서 식을 때까지 쉬고 있어요. 식으면 저절로 이어져요.</string>
     <string name="processing_paused_recording">녹음하는 동안에는 쉬고 있어요. 녹음이 끝나면 저절로 이어져요.</string>
     <string name="processing_paused_time_limit">뒤에서 돌 수 있는 하루 6시간을 다 썼어요. 앱을 열어 두면 이어져요.</string>

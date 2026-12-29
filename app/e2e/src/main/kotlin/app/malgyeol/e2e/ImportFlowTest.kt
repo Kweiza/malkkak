@@ -71,7 +71,10 @@ class ImportFlowTest {
         app.tapDescription("파일 가져오기")
         app.tap(By.desc(Pattern.compile("Show roots|루트 표시")))
         // 지난번에 본 자리에서 열리므로 뒤에 같은 이름의 제목이 있을 수 있다. 서랍의 것만 이 id 를 쓴다.
-        app.tap(By.res("android", "title").text(Pattern.compile("Downloads|다운로드")).pkg(picker))
+        val downloads = By.res("android", "title").text(Pattern.compile("Downloads|다운로드")).pkg(picker)
+        app.tap(downloads)
+        // 지난번에 본 자리가 여기면 서랍 뒤에 파일이 이미 보인다. 닫히기 전에 누르면 서랍이 먹는다.
+        app.gone(downloads)
         app.tap(By.textContains("고를 파일").pkg(picker))
         // 여러 개를 고르는 화면이라 한 번 누르면 바로 돌아오거나 「선택」이 나온다.
         if (!app.device.hasObject(By.pkg(app.packageName))) {

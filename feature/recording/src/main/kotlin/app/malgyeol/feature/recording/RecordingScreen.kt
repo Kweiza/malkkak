@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,15 +19,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -38,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -56,7 +61,11 @@ import app.malgyeol.core.audio.recorder.RecorderState
 import app.malgyeol.core.common.clockText
 import app.malgyeol.core.database.model.Marker
 import app.malgyeol.core.ui.BackButton
+import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.ScreenPadding
+import app.malgyeol.core.ui.floating
+import app.malgyeol.core.ui.onRecord
+import app.malgyeol.core.ui.record
 import app.malgyeol.core.ui.tabular
 import app.malgyeol.core.ui.R as UiR
 
@@ -91,26 +100,39 @@ internal fun RecordingScreen(
         },
     ) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).padding(horizontal = ScreenPadding)) {
-            val readout: @Composable ColumnScope.(Dp) -> Unit = { waveformHeight ->
+            val readout: @Composable ColumnScope.(waveformHeight: Dp, gap: Dp) -> Unit = { waveformHeight, gap ->
                 Status(active)
                 Clock(meter.elapsedMillis)
-                LiveWaveform(meter, markers, active.isRunning, Modifier.fillMaxWidth().height(waveformHeight))
+                LiveWaveform(meter, markers, active.isRunning, Modifier.padding(vertical = gap).fillMaxWidth().height(waveformHeight))
                 InputLine(active, meter) { isPickingMicrophone = true }
             }
-            val notes: @Composable (Modifier) -> Unit = { modifier ->
-                Markers(markers, isEnabled = active != null, onAddMemo = { memoAt = meter.elapsedMillis }, modifier)
+            val memo: @Composable ColumnScope.() -> Unit = {
+                FilledTonalButton(
+                    { memoAt = meter.elapsedMillis },
+                    Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
+                    enabled = active != null,
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.floating),
+                ) {
+                    Icon(painterResource(UiR.drawable.ic_edit_note), null, Modifier.size(20.dp))
+                    Text(stringResource(R.string.recording_memo), Modifier.padding(start = 8.dp))
+                }
             }
             if (maxHeight >= 520.dp) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    readout(152.dp)
-                    notes(Modifier.weight(1f).padding(top = 12.dp))
-                    Controls(active, recorder, Modifier.padding(vertical = 20.dp))
+                    Spacer(Modifier.height(12.dp))
+                    // 글자를 크게 하면 파형이 자리를 내준다. 남긴 북마크가 보이는 것이 먼저다.
+                    val isRoomy = this@BoxWithConstraints.maxHeight / LocalDensity.current.fontScale >= 520.dp
+                    if (isRoomy) readout(152.dp, 16.dp) else readout(72.dp, 8.dp)
+                    Markers(markers, Modifier.weight(1f).padding(vertical = 8.dp))
+                    memo()
+                    Controls(active, recorder, Modifier.padding(top = 16.dp, bottom = 20.dp))
                 }
             } else {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { readout(72.dp) }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { readout(72.dp, 4.dp) }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        notes(Modifier.weight(1f))
+                        Markers(markers, Modifier.weight(1f))
+                        memo()
                         Controls(active, recorder, Modifier.padding(vertical = 8.dp))
                     }
                 }
@@ -129,7 +151,7 @@ internal fun RecordingScreen(
     }
 }
 
-private val RecorderState.Active?.isRunning: Boolean
+internal val RecorderState.Active?.isRunning: Boolean
     get() = this != null && !isStopping && status.phase == CapturePhase.RECORDING
 
 /** 색만으로 알리지 않는다. 점과 글이 늘 함께 있다. */
@@ -156,30 +178,24 @@ private fun Clock(elapsedMillis: Long) {
     )
 }
 
+/** 남긴 북마크와 메모. 방금 남긴 것이 바로 보이도록 최근 것부터. */
 @Composable
-private fun Markers(markers: List<Marker>, isEnabled: Boolean, onAddMemo: () -> Unit, modifier: Modifier) {
-    Column(modifier.fillMaxWidth()) {
-        TextButton(onAddMemo, enabled = isEnabled) {
-            Icon(painterResource(UiR.drawable.ic_edit_note), null)
-            Text(stringResource(R.string.recording_memo), Modifier.padding(start = 6.dp))
-        }
-        // 방금 남긴 것이 바로 보이도록 최근 것부터.
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(markers.asReversed(), key = { it.id }) { marker ->
-                Row(
-                    Modifier.fillMaxWidth().animateItem().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(
-                        clockText(marker.positionMillis),
-                        style = MaterialTheme.typography.bodyLarge.tabular,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        marker.text ?: stringResource(R.string.recording_marker_bookmark),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
+private fun Markers(markers: List<Marker>, modifier: Modifier) {
+    LazyColumn(modifier.fillMaxWidth()) {
+        items(markers.asReversed(), key = { it.id }) { marker ->
+            Row(
+                Modifier.fillMaxWidth().animateItem().padding(horizontal = PanelPadding, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    clockText(marker.positionMillis),
+                    style = MaterialTheme.typography.bodyLarge.tabular,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    marker.text ?: stringResource(R.string.recording_marker_bookmark),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
             }
         }
     }
@@ -227,8 +243,8 @@ private fun ControlButton(
                 enabled = isEnabled,
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isPrimary) colors.tertiary else colors.surfaceContainerHighest,
-                    contentColor = if (isPrimary) colors.onTertiary else colors.onSurface,
+                    containerColor = if (isPrimary) colors.record else colors.floating,
+                    contentColor = if (isPrimary) colors.onRecord else colors.onSurface,
                 ),
             ) { Icon(painterResource(icon), stringResource(label), Modifier.size(size * 0.42f)) }
         }

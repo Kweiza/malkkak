@@ -2,14 +2,13 @@ package app.malgyeol.feature.transcript
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,22 +17,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
-import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.processing.label
 import app.malgyeol.core.processing.message
+import app.malgyeol.core.processing.title
+import app.malgyeol.core.ui.AppDialog
 import app.malgyeol.core.ui.ChoiceRow
+import app.malgyeol.core.ui.DialogAction
+import app.malgyeol.core.ui.DialogText
 import app.malgyeol.core.ui.Panel
+import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.ProgressLine
+import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.cancelAction
 import app.malgyeol.core.ui.tabular
-import app.malgyeol.core.ui.R as UiR
 
 /** 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 끝난 뒤에는 없다. */
 @Composable
@@ -48,7 +53,7 @@ internal fun ProcessingPanel(
 ) {
     if (status == ProcessingStatus.Done) return
     Panel {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
                 ProcessingStatus.None -> if (hasModel) StartForm(defaultStyle, onStart) else MissingModel(onOpenModels)
                 is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onOpenModels)
@@ -58,12 +63,14 @@ internal fun ProcessingPanel(
     }
 }
 
+private val WideButton = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+
 @Composable
 private fun MissingModel(onOpenModels: () -> Unit) {
     TitleAndDescription(
         stringResource(R.string.transcript_model_missing_title), stringResource(R.string.transcript_model_missing_body),
     )
-    Button(onOpenModels, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_open_models)) }
+    Button(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
 }
 
 @Composable
@@ -71,7 +78,7 @@ private fun StartForm(defaultStyle: TranscriptStyle, onStart: (TranscriptStyle) 
     var style by rememberSaveable(defaultStyle) { mutableStateOf(defaultStyle) }
     TitleAndDescription(stringResource(R.string.transcript_waiting_title), stringResource(R.string.transcript_waiting_body))
     StylePicker(style) { style = it }
-    Button({ onStart(style) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_start)) }
+    Button({ onStart(style) }, WideButton) { Text(stringResource(R.string.transcript_start)) }
 }
 
 @Composable
@@ -85,8 +92,11 @@ private fun Progress(
     onResume: () -> Unit,
     onOpenModels: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        TitleAndDescription(stringResource(status.title), status.body()?.let { stringResource(it) }, Modifier.weight(1f))
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        TitleAndDescription(
+            stringResource(status.title()), status.body()?.let { stringResource(it) }, Modifier.weight(1f),
+            titleColor = if (status is ProcessingStatus.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
         if (status.progress > 0) {
             Text(
                 stringResource(R.string.transcript_percent, (status.progress * 100).toInt()),
@@ -94,23 +104,19 @@ private fun Progress(
             )
         }
     }
-    val bar = Modifier.fillMaxWidth()
-    when {
-        // 첫 조각이 끝나기 전에는 얼마나 왔는지 모른다.
-        status is ProcessingStatus.Running && status.progress == 0f -> LinearProgressIndicator(bar)
-        status.progress > 0 -> LinearProgressIndicator({ status.progress }, bar)
-    }
+    // 첫 조각이 끝나기 전에는 얼마나 왔는지 모른다.
+    if (status.progress > 0 || status is ProcessingStatus.Running) ProgressLine(status.progress.takeIf { it > 0 })
     if (status.waitsForUser) {
-        Button(onResume, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_resume)) }
+        Button(onResume, WideButton) { Text(stringResource(R.string.transcript_resume)) }
     } else {
         // 충전기를 기다리는 중이다. 연결하면 저절로 이어지지만 기다리지 않아도 된다.
         if (status is ProcessingStatus.Paused && status.reason == PauseReason.CHARGER) {
-            Button(onResume, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_start_now)) }
+            Button(onResume, WideButton) { Text(stringResource(R.string.transcript_start_now)) }
         }
-        TextButton(onStop, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_stop)) }
+        TextButton(onStop, WideButton) { Text(stringResource(R.string.transcript_stop)) }
     }
     if (status is ProcessingStatus.Failed && status.failure in MODEL_FAILURES) {
-        TextButton(onOpenModels, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_open_models)) }
+        TextButton(onOpenModels, WideButton) { Text(stringResource(R.string.transcript_open_models)) }
     }
 }
 
@@ -118,23 +124,14 @@ private fun Progress(
 @Composable
 internal fun RestartDialog(defaultStyle: TranscriptStyle, onRestart: (TranscriptStyle) -> Unit, onDismiss: () -> Unit) {
     var style by rememberSaveable(defaultStyle) { mutableStateOf(defaultStyle) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.transcript_restart_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(stringResource(R.string.transcript_restart_body))
-                StylePicker(style) { style = it }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onRestart(style); onDismiss() },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text(stringResource(R.string.transcript_restart_action)) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(UiR.string.ui_cancel)) } },
-    )
+    AppDialog(
+        stringResource(R.string.transcript_restart_title), onDismiss,
+        confirm = DialogAction(stringResource(R.string.transcript_restart_action), isDestructive = true) { onRestart(style); onDismiss() },
+        dismiss = cancelAction(onDismiss),
+    ) {
+        DialogText(stringResource(R.string.transcript_restart_body))
+        Box(Modifier.padding(start = SheetPadding, top = 16.dp, end = SheetPadding)) { StylePicker(style) { style = it } }
+    }
 }
 
 private val MODEL_FAILURES = setOf(EngineFailure.MODEL_MISSING, EngineFailure.MODEL_UNUSABLE)
@@ -145,21 +142,6 @@ internal val ProcessingStatus.waitsForUser: Boolean
         is ProcessingStatus.Failed, is ProcessingStatus.Cancelled -> true
         is ProcessingStatus.Paused -> reason == PauseReason.INTERRUPTED || reason == PauseReason.TIME_LIMIT
         else -> false
-    }
-
-private val ProcessingStatus.Unfinished.title: Int
-    @StringRes get() = when (this) {
-        is ProcessingStatus.Queued -> R.string.transcript_queued
-        is ProcessingStatus.Paused -> if (reason == PauseReason.CHARGER) R.string.transcript_waits_for_charger else R.string.transcript_paused
-        is ProcessingStatus.Cancelled -> R.string.transcript_cancelled
-        is ProcessingStatus.Running -> when (stage) {
-            RunStage.TRANSCRIBE -> R.string.transcript_transcribing
-            RunStage.DIARIZE -> R.string.transcript_diarizing
-        }
-        is ProcessingStatus.Failed -> when (stage) {
-            RunStage.TRANSCRIBE -> R.string.transcript_transcribe_failed
-            RunStage.DIARIZE -> R.string.transcript_diarize_failed
-        }
     }
 
 @StringRes

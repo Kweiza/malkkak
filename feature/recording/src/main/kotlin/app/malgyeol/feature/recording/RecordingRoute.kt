@@ -9,12 +9,15 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -76,6 +79,11 @@ fun RecordingRoute(onClose: () -> Unit, viewModel: RecordingViewModel = hiltView
             onRequest = { if (canAskAgain) ask() else context.openAppSettings() },
             onClose = onClose,
         )
+        return
+    }
+    if (permission != Permission.GRANTED && state is RecorderState.Idle && !context.canRecord()) {
+        // 시스템이 권한을 묻는 동안. 아직 녹음하지 않는데 멈춘 시계를 보이면 고장처럼 보인다.
+        Surface(Modifier.fillMaxSize()) {}
         return
     }
     val meter by recorder.meter.collectAsStateWithLifecycle()

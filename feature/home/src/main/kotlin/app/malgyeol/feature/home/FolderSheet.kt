@@ -14,7 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,11 +30,7 @@ import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.core.ui.R as UiR
 
-private sealed interface FolderDialog {
-    data object Create : FolderDialog
-    data class Rename(val folder: Folder, val isNameTaken: Boolean = false) : FolderDialog
-    data class Delete(val folder: Folder) : FolderDialog
-}
+private enum class FolderDialog { CREATE, RENAME, DELETE }
 
 @Composable
 internal fun FolderSheet(
@@ -44,13 +40,16 @@ internal fun FolderSheet(
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var dialog by remember { mutableStateOf<FolderDialog?>(null) }
-    val close = { dialog = null }
+    var dialog by rememberSaveable { mutableStateOf<FolderDialog?>(null) }
+    var openedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var isNameTaken by rememberSaveable { mutableStateOf(false) }
+    val close = { dialog = null; isNameTaken = false }
+    val open = { kind: FolderDialog, folder: Folder? -> openedId = folder?.id; dialog = kind }
     BottomSheet(
         stringResource(R.string.home_folder_manage),
         onDismiss,
         action = {
-            TextButton({ dialog = FolderDialog.Create }) {
+            TextButton({ open(FolderDialog.CREATE, null) }) {
                 Icon(painterResource(UiR.drawable.ic_folder_add), contentDescription = null, Modifier.size(20.dp))
                 Text(stringResource(UiR.string.ui_folder_new), Modifier.padding(start = 6.dp))
             }
@@ -67,34 +66,31 @@ internal fun FolderSheet(
                     stringResource(R.string.home_folder_count, folder.recordingCount),
                     Modifier.weight(1f),
                 )
-                FolderButton(UiR.drawable.ic_edit, stringResource(R.string.home_folder_rename_named, folder.name)) { dialog = FolderDialog.Rename(folder) }
-                FolderButton(UiR.drawable.ic_delete, stringResource(R.string.home_folder_delete_named, folder.name)) { dialog = FolderDialog.Delete(folder) }
+                FolderButton(UiR.drawable.ic_edit, stringResource(R.string.home_folder_rename_named, folder.name)) { open(FolderDialog.RENAME, folder) }
+                FolderButton(UiR.drawable.ic_delete, stringResource(R.string.home_folder_delete_named, folder.name)) { open(FolderDialog.DELETE, folder) }
             }
         }
     }
-    when (val open = dialog) {
-        FolderDialog.Create -> NameDialog(
+    val opened = folders.find { it.id == openedId }
+    when (dialog) {
+        FolderDialog.CREATE -> NameDialog(
             title = stringResource(UiR.string.ui_folder_new),
             initial = "",
             onSave = { onCreate(it); close() },
             onDismiss = close,
         )
-        is FolderDialog.Rename -> NameDialog(
+        FolderDialog.RENAME -> if (opened != null) NameDialog(
             title = stringResource(R.string.home_folder_rename),
-            initial = open.folder.name,
-            onSave = { name ->
-                onRename(open.folder.id, name) { isDone ->
-                    if (isDone) close() else dialog = open.copy(isNameTaken = true)
-                }
-            },
+            initial = opened.name,
+            onSave = { name -> onRename(opened.id, name) { isDone -> if (isDone) close() else isNameTaken = true } },
             onDismiss = close,
-            error = if (open.isNameTaken) stringResource(R.string.home_folder_name_taken) else null,
+            error = if (isNameTaken) stringResource(R.string.home_folder_name_taken) else null,
         )
-        is FolderDialog.Delete -> DestructiveDialog(
+        FolderDialog.DELETE -> if (opened != null) DestructiveDialog(
             title = stringResource(R.string.home_folder_delete_title),
-            body = stringResource(R.string.home_folder_delete_body, open.folder.name),
+            body = stringResource(R.string.home_folder_delete_body, opened.name),
             action = stringResource(UiR.string.ui_delete),
-            onConfirm = { onDelete(open.folder.id) },
+            onConfirm = { onDelete(opened.id) },
             onDismiss = close,
         )
         null -> Unit

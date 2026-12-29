@@ -4,20 +4,18 @@ import android.content.Context
 import androidx.annotation.RawRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.dp
+import app.malgyeol.core.ui.BottomSheet
+import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.feature.settings.R
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -102,11 +100,10 @@ private data class Spdx(val identifier: String)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LicenseSheet(title: String, source: String, license: License, copyright: String?, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    BottomSheet(title, onDismiss) {
         SelectionContainer {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge)
-                Text(source, Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.padding(horizontal = SheetPadding)) {
+                Text(source, Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.bodyMedium)
                 val original = MaterialTheme.typography.bodySmall.copy(localeList = LocaleList("en"))
                 Text(license.title, style = original)
                 if (copyright != null) Text(copyright, Modifier.padding(top = 12.dp), style = original)

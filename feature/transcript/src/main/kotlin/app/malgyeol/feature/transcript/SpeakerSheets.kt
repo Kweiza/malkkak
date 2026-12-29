@@ -10,15 +10,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -29,14 +31,13 @@ import app.malgyeol.core.ui.BottomSheet
 import app.malgyeol.core.ui.NameDialog
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.afterSheet
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.speaker
+import app.malgyeol.core.ui.R as UiR
 
-private sealed interface SpeakerTask {
-    data class Actions(val speaker: Speaker) : SpeakerTask
-    data class Rename(val speaker: Speaker) : SpeakerTask
-    data class Merge(val speaker: Speaker) : SpeakerTask
-}
+/** 화자 하나를 골라 들어간 자리. */
+private enum class SpeakerTask { ACTIONS, RENAME, MERGE }
 
 /** 화자마다 얼마나 말했는지 보고, 이름을 붙이고, 합치고, 나눈다. */
 @Composable
@@ -48,12 +49,15 @@ internal fun SpeakersSheet(
     onSplit: (Speaker) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var task by remember { mutableStateOf<SpeakerTask?>(null) }
-    when (val open = task) {
-        null -> BottomSheet(stringResource(R.string.transcript_speakers), onDismiss) {
+    var chosenId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var task by rememberSaveable { mutableStateOf(SpeakerTask.ACTIONS) }
+    val back = { chosenId = null; task = SpeakerTask.ACTIONS }
+    val chosen = page.transcript.speakers.find { it.id == chosenId }
+    if (chosen == null) {
+        BottomSheet(stringResource(R.string.transcript_speakers), onDismiss) {
             val total = page.shares.sumOf { it.talkMillis }
             for (share in page.shares) {
-                ShareRow(share, total, onClick = share.speaker?.let { { task = SpeakerTask.Actions(it) } })
+                ShareRow(share, total, onClick = share.speaker?.let { { chosenId = it.id } })
             }
             Text(
                 stringResource(R.string.transcript_share_note),
@@ -62,31 +66,34 @@ internal fun SpeakersSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        is SpeakerTask.Actions -> BottomSheet(open.speaker.label(), onDismiss = { task = null }) {
-            ActionRow(stringResource(R.string.transcript_speaker_rename), { task = SpeakerTask.Rename(open.speaker) })
+        return
+    }
+    when (task) {
+        SpeakerTask.ACTIONS -> BottomSheet(chosen.label(), onDismiss = back) {
+            ActionRow(stringResource(R.string.transcript_speaker_rename), { task = SpeakerTask.RENAME })
             if (page.transcript.speakers.size > 1) {
                 ActionRow(
-                    stringResource(R.string.transcript_speaker_merge), { task = SpeakerTask.Merge(open.speaker) },
+                    stringResource(R.string.transcript_speaker_merge), { task = SpeakerTask.MERGE },
                     stringResource(R.string.transcript_speaker_merge_body),
                 )
             }
             ActionRow(
-                stringResource(R.string.transcript_speaker_split), { onSplit(open.speaker); onDismiss() },
+                stringResource(R.string.transcript_speaker_split), { onSplit(chosen); onDismiss() },
                 stringResource(R.string.transcript_speaker_split_body),
             )
-            for (merged in page.transcript.merged[open.speaker.id].orEmpty()) {
+            for (merged in page.transcript.merged[chosen.id].orEmpty()) {
                 ActionRow(stringResource(R.string.transcript_speaker_unmerge, merged.label()), { onUnmerge(merged.id); onDismiss() })
             }
         }
-        is SpeakerTask.Rename -> NameDialog(
+        SpeakerTask.RENAME -> NameDialog(
             title = stringResource(R.string.transcript_speaker_rename),
-            initial = open.speaker.name.orEmpty(),
-            onSave = { onRename(open.speaker.id, it); task = null },
-            onDismiss = { task = null },
+            initial = chosen.name.orEmpty(),
+            onSave = { onRename(chosen.id, it); back() },
+            onDismiss = back,
         )
-        is SpeakerTask.Merge -> BottomSheet(stringResource(R.string.transcript_speaker_merge_into, open.speaker.label()), { task = null }) {
-            for (other in page.transcript.speakers.filter { it != open.speaker }) {
-                SpeakerRow(other) { onMerge(open.speaker.id, other.id); onDismiss() }
+        SpeakerTask.MERGE -> BottomSheet(stringResource(R.string.transcript_speaker_merge_into, chosen.label()), back) {
+            for (other in page.transcript.speakers.filter { it != chosen }) {
+                SpeakerRow(other) { onMerge(chosen.id, other.id); onDismiss() }
             }
         }
     }
@@ -102,7 +109,7 @@ private fun ShareRow(share: SpeakerShare, totalMillis: Long, onClick: (() -> Uni
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = afterSheet(act = onClick)) else Modifier)
             .heightIn(min = 64.dp)
             .padding(horizontal = SheetPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -114,6 +121,8 @@ private fun ShareRow(share: SpeakerShare, totalMillis: Long, onClick: (() -> Uni
             facts.joinToString("\n"),
             Modifier.weight(1f),
         )
+        // 이름을 바꾸고 합치는 길이 이 줄 뒤에 있다.
+        if (onClick != null) Icon(painterResource(UiR.drawable.ic_more), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -143,7 +152,7 @@ private fun SpeakerRow(speaker: Speaker, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = afterSheet(act = onClick))
             .heightIn(min = 56.dp)
             .padding(horizontal = SheetPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

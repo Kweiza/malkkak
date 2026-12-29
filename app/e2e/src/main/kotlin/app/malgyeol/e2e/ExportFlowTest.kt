@@ -19,7 +19,7 @@ class ExportFlowTest {
     @Before
     fun setUp() {
         app.prepare()
-        app.shell("rm -f $SAVED.m4a $SAVED.srt")
+        removeSaved()
         app.shell("run-as ${app.packageName} rm -rf cache/exports")
         shared.share(listOf(shared.add(SharedFiles.SHORT, "$TITLE.m4a")))
         app.see(By.textContains("가져왔어요"))
@@ -32,8 +32,13 @@ class ExportFlowTest {
     fun tearDown() {
         app.forceStop()
         listOf("com.google.android.documentsui", "com.android.documentsui").forEach { app.shell("am force-stop $it") }
-        app.shell("rm -f $SAVED.m4a $SAVED.srt")
+        removeSaved()
         shared.remove()
+    }
+
+    /** 파일만 지우면 미디어 목록에 이름이 남아 다음 시험이 같은 이름의 파일을 만들지 못한다. 목록에서 지우면 파일도 함께 지워진다. */
+    private fun removeSaved() = listOf("m4a", "srt").forEach {
+        app.shell("content delete --uri content://media/external/file --where _data='/storage/emulated/0/Download/$TITLE.$it'")
     }
 
     private fun openExport() {

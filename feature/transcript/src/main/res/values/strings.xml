@@ -10,6 +10,7 @@
     <string name="transcript_waiting_title">아직 전사하지 않았어요</string>
     <string name="transcript_waiting_body">소리와 글은 이 기기 밖으로 나가지 않아요. 오래 걸리면 화면을 꺼 두어도 돼요.</string>
     <string name="transcript_open_models">모델 관리</string>
+    <string name="transcript_install_model">모델 설치</string>
     <string name="transcript_start">전사 시작</string>
     <string name="transcript_stop">멈추기</string>
     <string name="transcript_start_now">지금 하기</string>
@@ -19,25 +20,17 @@
     <string name="transcript_restart_body">지금 있는 글과 화자, 직접 고친 것까지 모두 지워져요. 되돌릴 수 없어요. 녹음은 그대로 남아요.</string>
     <string name="transcript_restart_action">지우고 다시 전사</string>
 
-    <string name="transcript_queued">차례를 기다리고 있어요</string>
-    <string name="transcript_transcribing">말을 글로 바꾸는 중</string>
-    <string name="transcript_diarizing">화자를 나누는 중</string>
     <string name="transcript_percent">%1$d%%</string>
     <string name="transcript_playback_title">녹음 듣는 중</string>
-    <string name="transcript_paused">전사를 잠깐 멈췄어요</string>
-    <string name="transcript_waits_for_charger">충전기를 기다리고 있어요</string>
-    <string name="transcript_cancelled">전사를 멈췄어요</string>
     <string name="transcript_cancelled_body">멈춘 곳까지는 저장되어 있어요.</string>
-    <string name="transcript_transcribe_failed">글로 바꾸지 못했어요</string>
-    <string name="transcript_diarize_failed">화자를 나누지 못했어요</string>
     <string name="transcript_no_speech">들리는 말이 없었어요</string>
 
     <string name="transcript_failure_model_missing">이 일에 쓰는 모델이 기기에 없어요. 모델을 설치한 뒤 이어서 할 수 있어요.</string>
     <string name="transcript_failure_model_unusable">모델 파일을 열지 못했어요. 손상됐을 수 있으니 설치한 모델의 상태를 확인해 주세요.</string>
-    <string name="transcript_failure_device">고른 연산 장치를 이 기기에서 쓸 수 없어요. 설정에서 장치를 바꿔 주세요.</string>
-    <string name="transcript_failure_precision">이 모델은 지금 고른 연산 장치에서 틀린 글을 낼 수 있어 시작하지 않았어요. 설정에서 장치를 바꿔 주세요.</string>
+    <string name="transcript_failure_device">고른 연산 장치를 이 기기에서 쓸 수 없어요. 설정의 ‘고급 설정과 진단’에서 장치를 바꿔 주세요.</string>
+    <string name="transcript_failure_precision">이 모델은 지금 고른 연산 장치에서 틀린 글을 낼 수 있어 시작하지 않았어요. 설정의 ‘고급 설정과 진단’에서 장치를 바꿔 주세요.</string>
     <string name="transcript_failure_audio">녹음 파일을 읽지 못했어요. 파일이 없거나 손상됐을 수 있어요.</string>
-    <string name="transcript_failure_storage">저장 공간이 모자라요. 공간을 비운 뒤 이어서 할 수 있어요.</string>
+    <string name="transcript_failure_storage">저장공간이 모자라요. 공간을 비운 뒤 이어서 할 수 있어요.</string>
     <string name="transcript_failure_memory">메모리가 모자라 멈췄어요. 다른 앱을 닫고 이어서 하면 저장된 곳부터 다시 해요.</string>
     <string name="transcript_failure_other">처리하다 문제가 생겼어요. 이어서 하면 저장된 곳부터 다시 해요.</string>
 
@@ -85,7 +78,8 @@
     <string name="transcript_discard">버리기</string>
 
     <string name="transcript_select_lines">여러 줄 고르기</string>
-    <string name="transcript_select_toggle">고르기 바꾸기</string>
+    <string name="transcript_select_add">고르기</string>
+    <string name="transcript_select_remove">빼기</string>
     <string name="transcript_select_none">줄을 눌러 고르세요</string>
     <string name="transcript_selected">%1$d줄 고름</string>
     <string name="transcript_select_close">고르기 끝내기</string>
@@ -165,11 +159,19 @@
     <string name="dictionary_exported">파일로 내보냈어요</string>
     <string name="dictionary_exported_body">다른 기기의 말결에서 이 파일을 가져올 수 있어요.</string>
     <string name="dictionary_not_written">파일로 내보내지 못했어요</string>
-    <string name="dictionary_not_written_body">저장 공간이 남았는지 확인하고 다시 해 보세요.</string>
+    <string name="dictionary_delete_title">용어를 지울까요?</string>
+    <string name="dictionary_delete_body">사전에서 ‘%1$s’ 항목을 지워요. 이미 바꾼 글은 그대로 남아요.</string>
+    <string name="dictionary_not_written_body">저장공간이 남았는지 확인하고 다시 해 보세요.</string>
 
     <string name="transcript_section_markers">북마크와 메모</string>
+    <string name="transcript_count">%1$d개</string>
+    <string name="transcript_unfold">펼치기</string>
+    <string name="transcript_fold">접기</string>
     <string name="transcript_marker_bookmark">북마크</string>
-    <string name="transcript_marker_delete">%1$s 표시 지우기</string>
+    <string name="transcript_bookmark_delete">%1$s 북마크 지우기</string>
+    <string name="transcript_memo_delete">%1$s 메모 지우기</string>
+    <string name="transcript_memo_delete_title">메모를 지울까요?</string>
+    <string name="transcript_memo_delete_body">‘%1$s’ 메모를 지워요. 되돌릴 수 없어요.</string>
     <string name="transcript_section_gaps">비어 있는 곳</string>
     <string name="transcript_gap_pause">일시정지 %1$s</string>
     <string name="transcript_gap_silenced">통화나 다른 앱이 마이크를 쓴 시간 %1$s</string>
@@ -184,11 +186,11 @@
     <string name="transcript_back_10">10초 뒤로</string>
     <string name="transcript_forward_10">10초 앞으로</string>
     <string name="transcript_back_5">5초 뒤로</string>
-    <string name="transcript_back_5_label">-5초</string>
     <string name="transcript_forward_5">5초 앞으로</string>
-    <string name="transcript_forward_5_label">+5초</string>
-    <string name="transcript_repeat">구간 반복</string>
+    <string name="transcript_repeat">구간 반복, 여기부터</string>
+    <string name="transcript_repeat_short" translatable="false">A-B</string>
     <string name="transcript_repeat_until_here">여기까지 반복</string>
+    <string name="transcript_repeat_open">%1$s부터 반복, 끝낼 곳에서 또 누르세요</string>
     <string name="transcript_repeat_stop">반복 끄기</string>
     <string name="transcript_repeat_range">%1$s부터 %2$s까지 반복 중</string>
     <string name="transcript_follow">지금 듣는 곳으로</string>

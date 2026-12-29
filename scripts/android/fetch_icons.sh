@@ -23,6 +23,7 @@ bluetooth bluetooth
 bookmark_add bookmark_add
 check check
 close close
+copy content_copy
 delete delete
 download download
 edit edit
@@ -32,20 +33,27 @@ folder folder
 folder_add create_new_folder
 folder_move drive_file_move
 forward_10 forward_10
+forward_5 forward_5
+history history
 headset_mic headset_mic
 mic mic
 mic_fill mic _fill1
 more more_vert
 pause pause _fill1
+person person
 play play_arrow _fill1
+repeat repeat
 replay_10 replay_10
+replay_5 replay_5
 search search
+select checklist
 settings settings
 sort swap_vert
 star star
 star_fill star _fill1
 stop stop _fill1
 text article
+undo undo
 upload upload
 usb usb
 warning warning

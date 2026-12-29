@@ -63,9 +63,31 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     }
 }
 
-/** 지연 목록의 줄마다 [Panel] 의 한 조각을 그린다. 처음과 끝 줄만 모서리가 둥글다. */
+/**
+ * 지연 목록의 한 줄. 이어 놓으면 [Panel] 하나로 보인다.
+ *
+ * @param hasDivider 아래에 다음 줄과 가르는 선을 긋는다. 마지막 줄에는 긋지 않는다.
+ */
 @Composable
-fun panelSliceShape(isFirst: Boolean, isLast: Boolean): Shape {
+fun PanelSlice(
+    isFirst: Boolean,
+    isLast: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.panel,
+    hasDivider: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(modifier.fillMaxWidth(), shape = panelSliceShape(isFirst, isLast), color = color) {
+        Column {
+            content()
+            if (hasDivider && !isLast) PanelDivider()
+        }
+    }
+}
+
+/** 처음과 끝 줄만 모서리가 둥글다. */
+@Composable
+private fun panelSliceShape(isFirst: Boolean, isLast: Boolean): Shape {
     val large = MaterialTheme.shapes.large
     val square = CornerSize(0.dp)
     return RoundedCornerShape(
@@ -225,10 +247,11 @@ fun LinkRow(title: String, description: String?, onClick: () -> Unit) {
 /** Material 이 정한, 쓸 수 없는 것의 흐림. */
 private const val DISABLED_ALPHA = 0.38f
 
+/** @param titleColor 실패처럼 눈에 띄어야 하는 제목에만 준다. */
 @Composable
-fun TitleAndDescription(title: String, description: String?, modifier: Modifier = Modifier) {
+fun TitleAndDescription(title: String, description: String?, modifier: Modifier = Modifier, titleColor: Color = Color.Unspecified) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(title, color = titleColor, style = MaterialTheme.typography.titleMedium)
         if (description != null) {
             Text(
                 description,

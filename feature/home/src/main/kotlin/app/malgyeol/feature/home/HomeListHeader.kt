@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,9 +31,9 @@ import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.RecordingSort
 import app.malgyeol.core.ui.AppMenu
+import app.malgyeol.core.ui.ChoiceChip
 import app.malgyeol.core.ui.MenuItem
 import app.malgyeol.core.ui.ScreenPadding
-import app.malgyeol.core.ui.panel
 import app.malgyeol.core.ui.R as UiR
 
 /** 왼쪽은 무엇을 볼지, 오른쪽 끝은 목록 전체에 거는 단추. 폴더가 많아 칩이 옆으로 밀려도 단추는 제자리에 있다. */
@@ -54,35 +51,16 @@ internal fun ListTools(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = ScreenPadding, end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChoice(selected == HomeFilter.All, stringResource(R.string.home_filter_all)) { onSelect(HomeFilter.All) }
-            FilterChoice(selected == HomeFilter.Favorites, stringResource(R.string.home_filter_favorites)) { onSelect(HomeFilter.Favorites) }
+            ChoiceChip(stringResource(R.string.home_filter_all), selected == HomeFilter.All) { onSelect(HomeFilter.All) }
+            ChoiceChip(stringResource(R.string.home_filter_favorites), selected == HomeFilter.Favorites) { onSelect(HomeFilter.Favorites) }
             for (folder in folders) {
                 val filter = HomeFilter.InFolder(folder.id)
-                FilterChoice(selected == filter, folder.name) { onSelect(filter) }
+                ChoiceChip(folder.name, selected == filter) { onSelect(filter) }
             }
         }
         SortButton(sort, onSort)
         ToolButton(UiR.drawable.ic_folder, stringResource(R.string.home_folder_manage), onManage)
     }
-}
-
-@Composable
-private fun FilterChoice(isSelected: Boolean, text: String, onSelect: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    FilterChip(
-        isSelected,
-        onSelect,
-        label = { Text(text, Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) },
-        modifier = Modifier.heightIn(min = 36.dp),
-        shape = CircleShape,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = colors.panel,
-            labelColor = colors.onSurfaceVariant,
-            selectedContainerColor = colors.primary,
-            selectedLabelColor = colors.onPrimary,
-        ),
-        border = null,
-    )
 }
 
 @Composable

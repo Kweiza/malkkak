@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.test)
+    alias(libs.plugins.malgyeol.device.guard)
 }
 
 // 앱과 다른 프로세스에서 도는 시험. 앱을 강제 종료하고 다시 여는 것까지 시험할 수 있다.

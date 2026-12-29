@@ -5,9 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,10 +19,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.ModelStatus
+import app.malgyeol.core.ui.PanelPadding
+import app.malgyeol.core.ui.ProgressLine
 import app.malgyeol.core.ui.TitleAndDescription
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.core.ui.tabular
 import app.malgyeol.feature.settings.R
 
@@ -32,7 +37,7 @@ internal fun ModelRow(status: ModelStatus, actions: List<ModelAction>, onAction:
     val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(start = PanelPadding, end = PanelPadding, top = 16.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TitleAndDescription(stringResource(status.spec.id.title), status.summary())
@@ -45,22 +50,21 @@ internal fun ModelRow(status: ModelStatus, actions: List<ModelAction>, onAction:
                 style = MaterialTheme.typography.bodyMedium.tabular,
                 color = colors.onSurfaceVariant,
             )
-            LinearProgressIndicator(
-                progress = { activity.doneBytes.toFloat() / activity.totalBytes },
-                modifier = Modifier.fillMaxWidth(),
-                trackColor = colors.surfaceVariant,
-            )
+            ProgressLine(activity.doneBytes.toFloat() / activity.totalBytes)
             (activity as? InstallActivity.Stopped)?.problem?.let {
                 Text(
                     resources.problemText(it),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodyMedium,
+                    color = colors.error,
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            // 아직 쓸 수 없는 모델은 첫 단추가 다음에 할 일이다. 설치된 모델에는 권할 일이 없다.
-            val hasMain = status.installed == null || status.hasUpdate
+        // 아직 쓸 수 없는 모델은 첫 단추가 다음에 할 일이다. 설치된 모델에는 권할 일이 없다.
+        val hasMain = status.installed == null || status.hasUpdate
+        // 바탕 없는 단추는 글이 단추 안쪽에서 시작한다. 위의 글과 세로줄을 맞춘다.
+        val start = if (hasMain) 0.dp else -ButtonDefaults.TextButtonContentPadding.calculateLeftPadding(LayoutDirection.Ltr)
+        FlowRow(Modifier.offset(x = start), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             actions.forEachIndexed { index, action ->
                 if (index == 0 && hasMain) {
                     FilledTonalButton({ onAction(action) }) { Text(stringResource(action.label)) }

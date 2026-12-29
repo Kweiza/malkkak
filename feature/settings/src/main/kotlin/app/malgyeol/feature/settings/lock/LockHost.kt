@@ -1,15 +1,10 @@
 package app.malgyeol.feature.settings.lock
 
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,14 +12,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
+import app.malgyeol.core.ui.AskPage
 import app.malgyeol.feature.settings.R
 
 /**
@@ -58,12 +51,5 @@ private fun LockScreen(onUnlock: () -> Unit) {
         // 휴대폰의 화면 잠금을 없앴으면 물을 길이 없다. 없애는 데 이미 본인 확인을 거쳤으므로 열어 준다.
         if (!context.canCheckOwner() || context.checkOwner(title)) onUnlock()
     }
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(R.string.lock_title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Button({ attempt++ }, Modifier.heightIn(min = 52.dp)) { Text(stringResource(R.string.lock_unlock)) }
-    }
+    AskPage(stringResource(R.string.lock_title), null, stringResource(R.string.lock_unlock), { attempt++ }, Modifier.systemBarsPadding())
 }
