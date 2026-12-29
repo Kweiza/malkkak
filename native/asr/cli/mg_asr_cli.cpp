@@ -5,9 +5,11 @@
 #include "malgyeol_asr.h"
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -23,7 +25,7 @@ constexpr const char * kUsage =
     "  --list <파일>                한 줄에 WAV 경로 하나\n"
     "  --start-sample N             이 샘플부터 이어서 전사\n"
     "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
-    "  --pieces                     조각별 구간과 글도 쓴다. 다시 푼 조각은 처음 글과 토막까지\n"
+    "  --pieces                     조각별 구간, 글, 끝난 시각도 쓴다. 다시 푼 조각은 처음 글과 토막까지\n"
     "  --verbose                    런타임 로그를 표준 오류로\n";
 
 struct Options {
@@ -111,6 +113,32 @@ Options parse(int argc, char ** argv) {
     return options;
 }
 
+// 기기를 켠 뒤로 흐른 초. Android 의 /proc/uptime 과 같은 시계라 온도 기록과 맞춰 볼 수 있다.
+double uptime_seconds() {
+#if defined(__linux__)
+    constexpr clockid_t kClock = CLOCK_BOOTTIME;
+#else
+    constexpr clockid_t kClock = CLOCK_MONOTONIC;
+#endif
+    timespec now = {};
+    clock_gettime(kClock, &now);
+    return static_cast<double>(now.tv_sec) + static_cast<double>(now.tv_nsec) * 1e-9;
+}
+
+// 파일 하나가 도는 동안의 시각.
+struct Progress {
+    bool                show    = false;
+    double              started = 0;
+    std::vector<double> finished;  // 조각마다
+};
+
+// SIGTERM 을 받으면 하던 조각을 버리고 끝난 조각까지의 결과를 쓴 뒤 멈춘다.
+mg_asr_cancel_token * g_stop = nullptr;
+
+void on_terminate(int) {
+    mg_asr_cancel(g_stop);
+}
+
 std::string quoted(const char * text) {
     std::string out = "\"";
     for (const char * p = text != nullptr ? text : ""; *p != '\0'; ++p) {
@@ -165,7 +193,8 @@ void print_result(const std::string &         file,
                   mg_asr_status               status,
                   const mg_asr_result *       result,
                   const mg_asr_backend_info & info,
-                  const Options &             options) {
+                  const Options &             options,
+                  const Progress &            progress) {
     const int32_t        pieces   = mg_asr_result_piece_count(result);
     const mg_asr_piece * last     = mg_asr_result_piece(result, pieces - 1);
     const mg_asr_stats   stats    = mg_asr_result_stats(result);
@@ -182,12 +211,13 @@ void print_result(const std::string &         file,
     std::printf("], \"piece_count\": %d, ", pieces);
     print_redo_summary(result);
     if (options.pieces) {
-        std::printf("\"pieces\": [");
+        std::printf("\"started_s\": %.3f, \"pieces\": [", progress.started);
         for (int32_t i = 0; i < pieces; ++i) {
             const mg_asr_piece * piece = mg_asr_result_piece(result, i);
-            std::printf("%s{\"begin_sample\": %lld, \"end_sample\": %lld, \"word_count\": %d, \"text\": %s",
+            std::printf("%s{\"begin_sample\": %lld, \"end_sample\": %lld, \"finished_s\": %.3f, \"word_count\": %d, \"text\": %s",
                         i > 0 ? ", " : "", static_cast<long long>(piece->begin_sample),
-                        static_cast<long long>(piece->end_sample), piece->word_count, quoted(piece->text).c_str());
+                        static_cast<long long>(piece->end_sample), progress.finished[static_cast<size_t>(i)],
+                        piece->word_count, quoted(piece->text).c_str());
             print_redo(*piece);
             std::printf("}");
         }
@@ -212,7 +242,12 @@ void print_log(mg_asr_log_level, const char * message, void *) {
     }
 }
 
-void print_progress(const mg_asr_piece * piece, void *) {
+void on_piece(const mg_asr_piece * piece, void * user_data) {
+    Progress & progress = *static_cast<Progress *>(user_data);
+    progress.finished.push_back(uptime_seconds());
+    if (!progress.show) {
+        return;
+    }
     std::fprintf(stderr, "\r%d/%d 조각, %.0f%%", piece->index + 1, piece->count,
                  100.0 * static_cast<double>(piece->end_sample) / static_cast<double>(piece->total_samples));
     if (piece->index + 1 == piece->count) {
@@ -247,10 +282,17 @@ int main(int argc, char ** argv) {
     params.style         = options.style;
     params.start_sample  = options.start_sample;
     params.scratch_dir   = options.scratch.empty() ? nullptr : options.scratch.c_str();
-    params.on_piece      = options.files.size() == 1 ? print_progress : nullptr;
+    params.on_piece      = on_piece;
+    params.cancel        = g_stop = mg_asr_cancel_token_new();
+    std::signal(SIGTERM, on_terminate);
 
-    int failures = 0;
+    int  failures = 0;
+    bool stopped  = false;
     for (const std::string & file : options.files) {
+        Progress progress;
+        progress.show    = options.files.size() == 1;
+        progress.started = uptime_seconds();
+        params.user_data = &progress;
         mg_asr_result *     result = nullptr;
         const mg_asr_status status = mg_asr_transcribe_file(engine, file.c_str(), &params, &result);
         if (result == nullptr) {
@@ -258,9 +300,15 @@ int main(int argc, char ** argv) {
             ++failures;
             continue;
         }
-        print_result(file, status, result, info, options);
+        print_result(file, status, result, info, options, progress);
         mg_asr_result_free(result);
+        if (status == MG_ASR_CANCELLED) {
+            stopped = true;
+            break;
+        }
     }
+    std::signal(SIGTERM, SIG_DFL);
+    mg_asr_cancel_token_free(params.cancel);
     mg_asr_close(engine);
-    return failures == 0 ? 0 : 1;
+    return stopped ? 128 + SIGTERM : failures == 0 ? 0 : 1;
 }

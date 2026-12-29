@@ -3,6 +3,7 @@
 #
 #   scripts/asr/build_android.sh cpu        # CPU 만
 #   scripts/asr/build_android.sh vulkan     # CPU + Vulkan
+#   scripts/asr/build_android.sh vulkan-unsafe  # 양자화 모델도 Vulkan 으로 받는다. 재 볼 때만 쓰고 앱에 넣지 않는다
 #
 # 검사: arm64 ELF, 16 KB 페이지 정렬, mg_asr_* 말고는 내보내지 않음, 의존 라이브러리.
 # 빌드가 됐다는 것이 기기에서 돈다는 뜻은 아니다.
@@ -26,7 +27,7 @@ args=(
 )
 case $variant in
 cpu) ;;
-vulkan)
+vulkan | vulkan-unsafe)
     # NDK 에는 C++ 헤더(vulkan.hpp)와 SPIR-V 헤더가 없어 고정한 판을 쓴다.
     prefix=$source/build/vulkan-deps
     cmake -S "$home/third_party/SPIRV-Headers" -B "$prefix/spirv-build" \
@@ -34,6 +35,7 @@ vulkan)
     cmake --install "$prefix/spirv-build" >/dev/null
     args+=(
         -DMG_ASR_VULKAN=ON
+        -DMG_ASR_ALLOW_UNSAFE_PRECISION="$([ "$variant" = vulkan-unsafe ] && echo ON || echo OFF)"
         -DVulkan_INCLUDE_DIR="$home/third_party/Vulkan-Headers/include"
         -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)"
         -DSPIRV-Headers_DIR="$prefix/share/cmake/SPIRV-Headers"

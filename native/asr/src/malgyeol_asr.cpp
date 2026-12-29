@@ -375,9 +375,11 @@ mg_asr_status mg_asr_open(const char * model_path, mg_asr_backend backend, int32
     return guarded([&]() -> mg_asr_status {
         install_log_once();
         const std::optional<Precision> precision = read_precision(model_path);
+#ifndef MG_ASR_ALLOW_UNSAFE_PRECISION
         if (backend == MG_ASR_BACKEND_VULKAN && precision && precision->quantized) {
             return MG_ASR_UNSAFE_PRECISION;
         }
+#endif
         if (!backend_usable(request)) {
             return MG_ASR_BACKEND_UNAVAILABLE;
         }

@@ -61,7 +61,8 @@ typedef enum mg_asr_status {
  * 고른 backend 를 못 쓰면 다른 것으로 바꾸지 않고 실패한다.
  *
  * Vulkan 은 양자화하지 않은 모델(F16)만 받는다. Adreno 750 에서 Q8_0 을 비롯한
- * 양자화 행렬곱이 오답을 낸다는 보고(ggml-org/llama.cpp #29165)가 있다.
+ * 양자화 행렬곱이 오답을 낸다는 보고(ggml-org/llama.cpp #29165)가 있다. S24 Ultra 에서
+ * 재 보니 5발화는 PC 와 같았지만 F16 의 절반 속도도 안 나와 열어 둘 까닭이 없다.
  */
 typedef enum mg_asr_backend {
     MG_ASR_BACKEND_CPU    = 1,

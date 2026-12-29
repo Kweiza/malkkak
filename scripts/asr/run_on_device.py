@@ -23,12 +23,14 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from statistics import mean
 
 import push_model
 from device import DISCONNECTED, FOLDER, Device, Disconnected
+from samples import read_samples
 
 ROOT = Path(__file__).resolve().parents[2]
-RESULTS = ["out.jsonl", "err.txt", "samples.tsv", "conditions.txt", "exit_code"]
+RESULTS = ["out.jsonl", "stopped.jsonl", "err.txt", "samples.tsv", "conditions.txt", "exit_code"]
 OWNER = "mg-asr-engine"
 PATIENCE_SECONDS = 120  # 이만큼 닿지 않으면 기다리기를 그만둔다. 기기의 측정은 계속된다
 MAX_STARTS = 5
@@ -40,13 +42,13 @@ def ndk_strip() -> str:
     return str(next(ndk.glob("toolchains/llvm/prebuilt/*/bin/llvm-strip")))
 
 
-def push_binaries(device: Device, backend: str) -> str:
-    folder = f"{FOLDER}/{backend}"
+def push_binaries(device: Device, build: str) -> str:
+    folder = f"{FOLDER}/{build}"
     device.shell(f"mkdir -p {folder}")
     with tempfile.TemporaryDirectory() as stage:
         for name in ("mg-asr", "libmalgyeol_asr.so"):
             stripped = Path(stage) / name
-            built = ROOT / f"native/asr/build/android-{backend}" / name
+            built = ROOT / f"native/asr/build/android-{build}" / name
             subprocess.run([ndk_strip(), "-o", str(stripped), str(built)], check=True)
             device.push(stripped, f"{folder}/{name}")
     device.shell(f"chmod 755 {folder}/mg-asr")
@@ -92,15 +94,17 @@ def summarize(out: Path) -> None:
     print((out / "conditions.txt").read_text().strip(), flush=True)
     errors = [line for line in (out / "err.txt").read_text().replace("\r", "\n").splitlines() if "조각" not in line]
     print("\n".join(errors[-6:]))
-    rows = [[float(value or 0) for value in line.split("\t")] for line in (out / "samples.tsv").read_text().splitlines()]
-    if rows:
-        now, rss, swap, gpu, available, _, busy, heat, status = zip(*rows, strict=True)
-        total = max(map(sum, zip(rss, swap, gpu, strict=True)))
+    samples = read_samples(out / "samples.tsv")
+    if samples:
+        first, last = samples[0], samples[-1]
+        skin = [s.skin_celsius for s in samples if s.skin_celsius is not None]
         print(
-            f"{now[-1] - now[0]:.0f}초, 표본 {len(rows)}개. 최고 RSS {max(rss):.0f} MB, swap {max(swap):.0f} MB, "
-            f"GPU 메모리 {max(gpu):.0f} MB, 합 {total:.0f} MB\n"
-            f"여유 메모리 {available[0]:.0f} -> 최저 {min(available):.0f} MB, GPU 사용률 평균 {sum(busy) / len(busy):.0f}%, "
-            f"GPU 최고 {max(heat) / 1000:.1f}도, Thermal Status 최고 {max(status):.0f}",
+            f"{last.uptime - first.uptime:.0f}초, 표본 {len(samples)}개. 최고 RSS {max(s.rss for s in samples):.0f} MB"
+            f"(GPU 메모리 {max(s.gpu for s in samples):.0f} MB 를 품는다), swap {max(s.swap for s in samples):.0f} MB\n"
+            f"여유 메모리 {first.available:.0f} -> 최저 {min(s.available for s in samples):.0f} MB, "
+            f"GPU 사용률 평균 {mean(s.gpu_busy for s in samples):.0f}%, GPU 최고 {max(s.gpu_celsius for s in samples):.1f}도, "
+            f"표면 {f'{skin[0]:.1f} -> 최고 {max(skin):.1f}도' if skin else '안 잼'}, "
+            f"Thermal Status 최고 {max(s.thermal_status for s in samples):.0f}",
             flush=True,
         )
     if (out / "out.jsonl").stat().st_size:
@@ -139,7 +143,7 @@ def measure(args: argparse.Namespace) -> int:
     device = Device.from_env()
     wavs = [Path(line) for line in args.list.read_text().splitlines() if line]
     run = f"{FOLDER}/runs/{args.out.name}"
-    library = push_binaries(device, args.backend)
+    library = push_binaries(device, args.build or args.backend)
     model = push_model.place(device, args.model, FOLDER, args.direct)
     push_list(device, wavs, run)
     device.push(ROOT / "scripts/asr/measure.sh", f"{FOLDER}/measure.sh")
@@ -165,6 +169,7 @@ def main() -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("options", nargs="*", help="-- 뒤에 mg-asr 옵션")
     parser.add_argument("--direct", action="store_true")
+    parser.add_argument("--build", help="build_android.sh 의 종류. 없으면 backend 와 같다(예: vulkan-unsafe)")
     try:
         code = measure(parser.parse_args())
     except Disconnected as error:

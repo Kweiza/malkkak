@@ -94,8 +94,11 @@ def public_url(digest: str) -> str:
 
 def fetch_on_device(device: Device, path: str, url: str, size: int) -> None:
     """기기가 스스로 받는다. 무선이 끊겨도 계속되고, 받다 만 자리부터 잇는다."""
+    # 망이 바뀌면(Wi-Fi 에서 이동통신으로) curl 은 끊긴 연결을 붙잡고 한없이 기다린다. 15초 동안
+    # 10 KB/s 를 못 넘으면 스스로 끝내고 새 연결로 잇게 한다.
+    curl = f"curl -sSfL --connect-timeout 15 --speed-limit 10240 --speed-time 15 -C - -o {path} {url}"
     script = f"""echo $$ >{path}.pid; n=0
-until curl -sSfL -C - -o {path} {url} || [ $n -ge 60 ]; do n=$((n + 1)); sleep 5; done
+until {curl} || [ $n -ge 60 ]; do n=$((n + 1)); sleep 3; done
 rm -f {path}.pid
 """
     running = f"grep -l fetch.sh /proc/$(cat {path}.pid 2>/dev/null || echo 0)/cmdline 2>/dev/null"

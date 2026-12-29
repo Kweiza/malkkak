@@ -11,6 +11,7 @@ endif()
 
 option(MG_ASR_VULKAN "Vulkan backend 를 넣는다" OFF)
 option(MG_ASR_TOOLS "GGUF 양자화 도구(transcribe-quantize)도 빌드한다" OFF)
+option(MG_ASR_ALLOW_UNSAFE_PRECISION "Vulkan 에서 양자화 모델도 받는다. 기기가 맞는 답을 내는지 재 볼 때만 켠다" OFF)
 if(ANDROID)
     set(_mg_host OFF)
 else()
@@ -37,7 +38,8 @@ target_link_libraries(malgyeol_asr PRIVATE transcribe ggml)
 target_compile_options(malgyeol_asr PRIVATE -Wall -Wextra -Werror)
 # 풀어 놓은 소스에는 .git 이 없어 런타임이 제 commit 을 모른다.
 string(SUBSTRING "${MG_TRANSCRIBE_COMMIT}" 0 12 _mg_short_commit)
-target_compile_definitions(malgyeol_asr PRIVATE MG_RUNTIME_COMMIT="${_mg_short_commit}+mg")
+target_compile_definitions(malgyeol_asr PRIVATE MG_RUNTIME_COMMIT="${_mg_short_commit}+mg"
+    $<$<BOOL:${MG_ASR_ALLOW_UNSAFE_PRECISION}>:MG_ASR_ALLOW_UNSAFE_PRECISION>)
 set_target_properties(malgyeol_asr PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 # mg_asr_* 만 내보낸다. 화자 분리 엔진이 다른 ggml 을 들고 있어도 한 프로세스에서
