@@ -3,7 +3,6 @@
 // 출력 한도를 작게 잡아(CMakeLists.txt) 다시 푸는 토막도 밖의 encoder 를 거치게 한다.
 #include "check.h"
 #include "malgyeol_asr.h"
-#include "pcm_source.h"
 #include "test_changes.h"
 #include "test_env.h"
 #include "test_host.h"
@@ -20,13 +19,11 @@ int main() {
     if (!env.ready) {
         return kTestSkipped;
     }
-    mg::PcmSource source;
-    CHECK(source.open(env.wav, "") == mg::PcmStatus::ok);
-    CHECK(source.size() >= 20 * mg::kSampleRate);
-    std::vector<float> pcm;
+    const std::vector<float> once = read_wav(env.wav, 20 * mg::kSampleRate);
+    std::vector<float>       pcm;
     constexpr auto     kSamples = static_cast<size_t>(72 * mg::kSampleRate);  // 세 조각
     while (pcm.size() < kSamples) {
-        pcm.insert(pcm.end(), source.data(), source.data() + source.size());
+        pcm.insert(pcm.end(), once.begin(), once.end());
     }
     pcm.resize(kSamples);
 
@@ -49,11 +46,12 @@ int main() {
     CpuEncoder cpu(env.model, env.threads);
     int        split_again = -1;  // 다시 풀다가 또 나눈 토막. 나누기 전에도 한 번 encode 를 거친다. 묶음 크기와 상관없다
 
-    // 묶음 크기가 어떻든 글, 단어, 시각, 토막이 비트까지 같다.
+    // 묶음 크기가 어떻든 글, 단어, 시각, 토막이 비트까지 같다. 앞서 도는 묶음은 다른 스레드에서 파일을 읽는다.
+    const WavFile file(pcm);
     for (const int batch : { 2, 1, 100 }) {
         Host         host{ cpu };
         const Engine engine = open_with(env, host, batch);
-        const Result got    = run(engine, pcm, plain, MG_ASR_OK);
+        const Result got    = run(engine, file, plain, MG_ASR_OK);
         check_pieces(got, all, 0, pieces);
         CHECK(std::strcmp(mg_asr_result_text(got.get()), mg_asr_result_text(all.get())) == 0);
         const mg_asr_encoder_report report = mg_asr_result_encoder(got.get());
@@ -116,6 +114,28 @@ int main() {
         };
         check_pieces(run(engine, pcm, params, MG_ASR_OK), all, 0, pieces);
         CHECK(rest.pauses == pieces);
+    }
+
+    // 앞서 도는 묶음이 파일을 못 읽어도 그 앞의 조각까지 알리고 읽기 실패로 끝난다. 묶음이 하나씩이면 셋째 조각은
+    // 첫 조각을 알린 뒤에 읽는다.
+    {
+        struct Cut {
+            const WavFile file;
+            int64_t       keep;
+            int           pieces = 0;
+        } cut{ WavFile(pcm), mg_asr_result_piece(all.get(), 1)->end_sample };
+        Host          host{ cpu };
+        const Engine  engine = open_with(env, host, 1);
+        mg_asr_params params = plain;
+        params.user_data     = &cut;
+        params.on_piece      = [](const mg_asr_piece *, void * user_data) {
+            Cut & c = *static_cast<Cut *>(user_data);
+            c.file.cut(c.keep);
+            ++c.pieces;
+        };
+        mg_asr_result * result = nullptr;
+        CHECK(mg_asr_transcribe_file(engine.get(), cut.file.path().c_str(), &params, &result) == MG_ASR_IO_ERROR);
+        CHECK(cut.pieces == 2 && result == nullptr);
     }
 
     // 도중에 실패하면 그 앞까지와 까닭이 오고, 거기서부터 CPU 로 이어 가면 처음부터 CPU 로 한 것과 같다.

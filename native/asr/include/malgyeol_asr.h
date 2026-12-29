@@ -47,7 +47,7 @@ typedef enum mg_asr_status {
     MG_ASR_TRUNCATED           = 2, /* 다시 풀어도 전사하지 못한 구간이 있다. 결과는 나온다 */
     MG_ASR_INVALID_ARGUMENT    = 10,
     MG_ASR_FILE_NOT_FOUND      = 11,
-    MG_ASR_IO_ERROR            = 12, /* 읽기 실패, 임시 파일을 못 만듦, 저장 공간 부족 */
+    MG_ASR_IO_ERROR            = 12, /* 음성이나 모델 파일을 읽지 못했다. 전사하던 중일 수도 있다 */
     MG_ASR_BAD_MODEL           = 13, /* GGUF 가 아니거나 Cohere Transcribe 2 가 아니다 */
     MG_ASR_BACKEND_UNAVAILABLE = 14, /* 이 빌드나 기기에 그 backend 가 없다 */
     MG_ASR_UNSUPPORTED_AUDIO   = 15, /* 16 kHz, 8채널 이하 WAV(PCM 16/24/32bit, float32)가 아니다 */
@@ -227,10 +227,7 @@ typedef struct mg_asr_params {
      */
     int64_t start_sample;
 
-    /*
-     * mg_asr_transcribe_file 이 float32 로 푼 음성을 잠시 두는 폴더.
-     * 1시간에 약 230 MB. NULL 이면 시스템 임시 폴더(Android 에서는 꼭 준다).
-     */
+    /* 더는 쓰지 않는다. 음성을 파일에서 조각마다 읽으므로 임시 파일이 없다. NULL 이면 된다. */
     const char * scratch_dir;
 
     mg_asr_cancel_token * cancel; /* 없으면 NULL */
@@ -403,8 +400,8 @@ MG_ASR_API mg_asr_params mg_asr_default_params(void);
  * *out 은 MG_ASR_OK, MG_ASR_CANCELLED, MG_ASR_TRUNCATED, MG_ASR_ENCODER_FAILED 일 때 결과를
  * 받고 그 밖에는 NULL 이다. params 가 NULL 이면 기본값이다.
  *
- * pcm 은 16 kHz mono float32(-1~1)다. 엔진은 복사하지 않고 지금 돌리는 조각만
- * 읽으므로 메모리 매핑한 파일을 그대로 넘겨도 된다.
+ * pcm 은 16 kHz mono float32(-1~1)다. 복사하지 않지만 유한하지 않은 값이 있는지 처음에
+ * 전체를 한 번 읽는다. 긴 음성이 파일에 있으면 매핑해 넘기지 말고 mg_asr_transcribe_file 을 쓴다.
  */
 MG_ASR_API mg_asr_status mg_asr_transcribe_pcm(mg_asr_engine *       engine,
                                                const float *         pcm,
@@ -414,7 +411,8 @@ MG_ASR_API mg_asr_status mg_asr_transcribe_pcm(mg_asr_engine *       engine,
 
 /*
  * 16 kHz WAV. 여러 채널은 평균을 낸다. 샘플레이트를 바꾸지 않는다.
- * PCM 전체를 메모리에 올리지 않고 임시 파일에 풀어 매핑한다.
+ * 조각을 풀 때마다 그 자리만 파일에서 읽는다. 그러니 전사하는 동안 파일의 내용을 바꾸거나
+ * 줄이지 않는다. 이름을 지우는 것은 괜찮다. 읽다 실패하면 MG_ASR_IO_ERROR 다.
  */
 MG_ASR_API mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
                                                 const char *          wav_path,

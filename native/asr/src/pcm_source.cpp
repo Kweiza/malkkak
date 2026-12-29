@@ -1,35 +1,17 @@
 #include "pcm_source.h"
 
 #include <fcntl.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
-#include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
 namespace mg {
 namespace {
-
-class Fd {
-public:
-    explicit Fd(int fd) : fd_(fd) {}
-    ~Fd() {
-        if (fd_ >= 0) {
-            ::close(fd_);
-        }
-    }
-    Fd(const Fd &)             = delete;
-    Fd & operator=(const Fd &) = delete;
-
-    int get() const { return fd_; }
-
-private:
-    int fd_;
-};
 
 bool read_at(int fd, void * out, size_t bytes, int64_t offset) {
     auto * p = static_cast<uint8_t *>(out);
@@ -48,22 +30,6 @@ bool read_at(int fd, void * out, size_t bytes, int64_t offset) {
     return true;
 }
 
-bool write_all(int fd, const void * data, size_t bytes) {
-    auto * p = static_cast<const uint8_t *>(data);
-    while (bytes > 0) {
-        const ssize_t n = ::write(fd, p, bytes);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            return false;
-        }
-        p += n;
-        bytes -= static_cast<size_t>(n);
-    }
-    return true;
-}
-
 uint16_t le16(const uint8_t * p) {
     return static_cast<uint16_t>(p[0] | (p[1] << 8));
 }
@@ -73,15 +39,7 @@ uint32_t le32(const uint8_t * p) {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
-enum class Encoding { pcm16, pcm24, pcm32, float32 };
-
-struct WavFormat {
-    Encoding encoding    = Encoding::pcm16;
-    int      channels    = 0;
-    int      frame_bytes = 0;
-    int64_t  data_offset = 0;
-    int64_t  frames      = 0;
-};
+using Encoding = WavFormat::Encoding;
 
 // 녹음기가 내는 채널 수를 넉넉히 덮는다. 머리말을 그대로 믿으면 채널 65,535개짜리
 // 가짜 WAV 하나가 버퍼로 16 GB 를 잡는다.
@@ -187,113 +145,113 @@ float sample_at(const uint8_t * p, Encoding encoding) {
     return 0.0f;
 }
 
-PcmStatus spool_mono(int in, const WavFormat & wav, int out, const std::atomic<bool> * cancelled) {
-    const int64_t        block_frames = std::min<int64_t>(1 << 16, wav.frames);
-    const int            sample_bytes = wav.frame_bytes / wav.channels;
-    std::vector<uint8_t> raw(static_cast<size_t>(block_frames * wav.frame_bytes));
-    std::vector<float>   mono(static_cast<size_t>(block_frames));
+// 한 번에 읽는 프레임 수. 조각 하나(35초)를 읽는 버퍼가 음성만큼 커지지 않게 한다.
+constexpr int64_t kBlockFrames = 1 << 16;
 
-    for (int64_t done = 0; done < wav.frames;) {
-        if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
-            return PcmStatus::cancelled;
-        }
-        const int64_t n     = std::min(block_frames, wav.frames - done);
-        const size_t  bytes = static_cast<size_t>(n * wav.frame_bytes);
-        if (!read_at(in, raw.data(), bytes, wav.data_offset + done * wav.frame_bytes)) {
-            return PcmStatus::io_error;
-        }
-        for (int64_t i = 0; i < n; ++i) {
-            const uint8_t * frame = raw.data() + i * wav.frame_bytes;
-            float           sum   = 0.0f;
-            for (int c = 0; c < wav.channels; ++c) {
-                sum += sample_at(frame + c * sample_bytes, wav.encoding);
-            }
-            mono[static_cast<size_t>(i)] = sum / static_cast<float>(wav.channels);
-        }
-        if (!write_all(out, mono.data(), static_cast<size_t>(n) * sizeof(float))) {
-            return PcmStatus::io_error;
-        }
-        done += n;
-    }
-    return PcmStatus::ok;
+// 앞서 읽기를 끈다. 켜 두면 앞서 읽은 것을 forget_pages 가 버리고 다시 읽어 몇 배를 읽는다.
+void read_only_what_is_asked(int fd) {
+#if defined(__linux__)
+    ::posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
+#else
+    (void) fd;
+#endif
 }
 
-std::string default_scratch_dir() {
-    const char * dir = std::getenv("TMPDIR");
-    return dir != nullptr && dir[0] != '\0' ? dir : "/tmp";
-}
-
-int open_unlinked_temp(const std::string & dir) {
-    std::string path = (dir.empty() ? default_scratch_dir() : dir) + "/mg-asr-pcm-XXXXXX";
-    const int   fd   = ::mkstemp(path.data());
-    if (fd >= 0) {
-        ::unlink(path.c_str());
-    }
-    return fd;
+// 한 시간 음성을 앞에서부터 읽는 동안 지나간 자리의 페이지가 쌓이면, 메모리가 빠듯한 폰에서는
+// 뒤의 앱이 밀려난다. 다시 읽을 일(한도에 걸린 조각)은 드물어 그때 저장 장치에서 읽으면 된다.
+// 읽은 자리만 고르지 않고 파일을 통째로 비운다. 자리에 걸친 큰 묶음(folio)은 범위를 주면 남는다.
+void forget_pages(int fd) {
+#if defined(__linux__)
+    ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+#else
+    (void) fd;
+#endif
 }
 
 }  // namespace
 
 PcmSource::~PcmSource() {
-    if (mapping_ != nullptr) {
-        ::munmap(mapping_, mapping_bytes_);
-    }
+    close();
 }
 
-bool PcmSource::map(int fd, int64_t byte_offset, int64_t n_samples) {
-    const int64_t page    = ::sysconf(_SC_PAGESIZE);
-    const int64_t aligned = byte_offset / page * page;
-    const int64_t lead    = byte_offset - aligned;
-    const size_t  bytes   = static_cast<size_t>(lead + n_samples * static_cast<int64_t>(sizeof(float)));
-    void *        base    = ::mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, aligned);
-    if (base == MAP_FAILED) {
-        return false;
+void PcmSource::close() {
+    if (fd_ >= 0) {
+        ::close(fd_);
     }
-    ::madvise(base, bytes, MADV_SEQUENTIAL);
-    mapping_       = base;
-    mapping_bytes_ = bytes;
-    data_          = reinterpret_cast<const float *>(static_cast<const uint8_t *>(base) + lead);
-    size_          = n_samples;
-    return true;
+    fd_  = -1;
+    wav_ = {};
 }
 
-PcmStatus PcmSource::open(const std::string &       wav_path,
-                          const std::string &       scratch_dir,
-                          const std::atomic<bool> * cancelled) {
-    const Fd in(::open(wav_path.c_str(), O_RDONLY | O_CLOEXEC));
-    if (in.get() < 0) {
+PcmStatus PcmSource::open(const std::string & wav_path, const std::atomic<bool> * cancelled) {
+    close();
+    fd_ = ::open(wav_path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd_ < 0) {
         return errno == ENOENT ? PcmStatus::not_found : PcmStatus::io_error;
     }
+    PcmStatus status = parse();
+    if (status == PcmStatus::ok) {
+        read_only_what_is_asked(fd_);
+        status = check_finite(cancelled);
+    }
+    if (status != PcmStatus::ok) {
+        close();
+    }
+    return status;
+}
+
+PcmStatus PcmSource::parse() {
     struct stat info {};
-    if (::fstat(in.get(), &info) != 0) {
+    if (::fstat(fd_, &info) != 0) {
         return PcmStatus::io_error;
     }
     if (!S_ISREG(info.st_mode)) {
         return PcmStatus::unsupported;
     }
+    const PcmStatus status = parse_wav(fd_, info.st_size, wav_);
+    return status == PcmStatus::ok && wav_.frames == 0 ? PcmStatus::unsupported : status;
+}
 
-    WavFormat wav;
-    if (const PcmStatus status = parse_wav(in.get(), info.st_size, wav); status != PcmStatus::ok) {
-        return status;
+PcmStatus PcmSource::check_finite(const std::atomic<bool> * cancelled) const {
+    if (wav_.encoding != Encoding::float32) {
+        return PcmStatus::ok;
     }
-    if (wav.frames == 0) {
-        return PcmStatus::unsupported;
+    std::vector<float> mono(static_cast<size_t>(std::min(kBlockFrames, wav_.frames)));
+    for (int64_t done = 0; done < wav_.frames; done += kBlockFrames) {
+        if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
+            return PcmStatus::cancelled;
+        }
+        const int64_t n = std::min(kBlockFrames, wav_.frames - done);
+        if (!read(done, n, mono.data())) {
+            return PcmStatus::io_error;
+        }
+        if (!std::all_of(mono.begin(), mono.begin() + n, [](float v) { return std::isfinite(v); })) {
+            return PcmStatus::unsupported;
+        }
     }
+    return PcmStatus::ok;
+}
 
-    const bool usable_as_is = wav.encoding == Encoding::float32 && wav.channels == 1 &&
-                              wav.data_offset % static_cast<int64_t>(sizeof(float)) == 0;
-    if (usable_as_is) {
-        return map(in.get(), wav.data_offset, wav.frames) ? PcmStatus::ok : PcmStatus::io_error;
+bool PcmSource::read(int64_t begin, int64_t n, float * out) const {
+    const int            sample_bytes = wav_.frame_bytes / wav_.channels;
+    std::vector<uint8_t> raw(static_cast<size_t>(std::min(kBlockFrames, n) * wav_.frame_bytes));
+    for (int64_t done = 0; done < n; done += kBlockFrames) {
+        const int64_t frames = std::min(kBlockFrames, n - done);
+        const int64_t offset = wav_.data_offset + (begin + done) * wav_.frame_bytes;
+        const int64_t bytes  = frames * wav_.frame_bytes;
+        if (!read_at(fd_, raw.data(), static_cast<size_t>(bytes), offset)) {
+            return false;
+        }
+        for (int64_t i = 0; i < frames; ++i) {
+            const uint8_t * frame = raw.data() + i * wav_.frame_bytes;
+            float           sum   = sample_at(frame, wav_.encoding);
+            for (int c = 1; c < wav_.channels; ++c) {
+                sum += sample_at(frame + c * sample_bytes, wav_.encoding);
+            }
+            out[done + i] = sum / static_cast<float>(wav_.channels);
+        }
     }
-
-    const Fd spool(open_unlinked_temp(scratch_dir));
-    if (spool.get() < 0) {
-        return PcmStatus::io_error;
-    }
-    if (const PcmStatus status = spool_mono(in.get(), wav, spool.get(), cancelled); status != PcmStatus::ok) {
-        return status;
-    }
-    return map(spool.get(), 0, wav.frames) ? PcmStatus::ok : PcmStatus::io_error;
+    forget_pages(fd_);
+    return true;
 }
 
 }  // namespace mg

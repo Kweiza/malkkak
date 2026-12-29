@@ -10,7 +10,8 @@ add_test(NAME word_list COMMAND test_word_list)
 
 set(MG_COHERE_SOURCE "${MG_TRANSCRIBE_SOURCE}/src/arch/cohere_v2")
 add_executable(test_missed test_missed.cpp "${MG_COHERE_SOURCE}/missed.cpp" "${MG_COHERE_SOURCE}/piece.cpp")
-target_include_directories(test_missed PRIVATE "${MG_COHERE_SOURCE}")
+target_include_directories(test_missed PRIVATE "${MG_COHERE_SOURCE}" "${MG_TRANSCRIBE_SOURCE}/src"
+    "${MG_TRANSCRIBE_SOURCE}/include")
 add_test(NAME missed COMMAND test_missed)
 
 add_executable(test_host_batches test_host_batches.cpp)

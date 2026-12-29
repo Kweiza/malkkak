@@ -5,6 +5,7 @@
 
 <이름> 은 build_encoder.sh 가 만든 models/npu/<이름> 이고, 「cpu」 면 NPU 없이 모델의 encoder 를 CPU 에서 돌린다(견줄 때).
 <GGUF> 가 「/data/」 로 시작하면 기기에 이미 있는 파일이고, 아니면 보낸다. 앱처럼 하려면 -- --npu-or-cpu 를 준다.
+맨 앞에 --dry-run 을 주면 시작하는 여유 메모리의 기준만 말한다.
 먼저 scripts/npu/build_android.sh 로 빌드한다. 환경변수와 끊겼을 때의 일은 on_device.py 에 있다.
 """
 
@@ -12,12 +13,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from on_device import FOLDER, LIBRARIES, NOT_STARTED, Device, Run, contexts, keep_trying, print_conditions, print_samples, push_engine, push_model
 
 # 시작할 때의 여유 메모리. NPU 조각은 하나씩만 올리지만, 모델의 encoder 를 CPU 에서 돌릴 수 있으면 GGUF 전체(2.3 GB)가 올라간다
 NEED_MB = {False: 2500, True: 3500}
+
+
+def parts_of(name: str) -> list[Path]:
+    """NPU 에서 돌릴 조각. 「cpu」 면 없다. 조각이 없는 이름으로 조용히 CPU 에서 돌지 않는다."""
+    parts = [] if name == "cpu" else contexts(name)
+    if name != "cpu" and not parts:
+        sys.exit(f"{name} 의 문맥 바이너리가 없다. scripts/npu/build_encoder.sh 로 만든다")
+    return parts
+
+
+def needed_mb(parts: list[Path], options: list[str]) -> int:
+    return NEED_MB[not parts or "--npu-or-cpu" in options]
 
 
 def summarize(out: Path) -> None:
@@ -47,7 +61,7 @@ def summarize(out: Path) -> None:
 def measure(device: Device, args: argparse.Namespace) -> int:
     run = Run(device, args.out)
     if not run.exists:
-        parts = [] if args.name == "cpu" else contexts(args.name)
+        parts = parts_of(args.name)
         push_engine(device, args.name, parts)
         model = str(args.model) if str(args.model).startswith("/data/") else push_model.place(device, args.model, FOLDER)
         device.shell(f"mkdir -p {FOLDER}/wav")
@@ -57,7 +71,7 @@ def measure(device: Device, args: argparse.Namespace) -> int:
         options = ["--model", model, "--list", f"{run.folder}/items", "--scratch", run.folder, "--rest-file", f"{run.folder}/rest", "--pieces"]
         if parts:
             options += ["--npu", f"{FOLDER}/{args.name}", "--npu-lib", LIBRARIES]
-        run.start("mg-asr", [*options, *args.options], "".join(f"{FOLDER}/wav/{wav.name}\n" for wav in wavs), NEED_MB[not parts or "--npu-or-cpu" in args.options])
+        run.start("mg-asr", [*options, *args.options], "".join(f"{FOLDER}/wav/{wav.name}\n" for wav in wavs), needed_mb(parts, args.options))
     code = run.finish()
     print_conditions(args.out) if code == NOT_STARTED else summarize(args.out)
     return code
@@ -70,7 +84,13 @@ def main() -> None:
     parser.add_argument("list", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("options", nargs="*", help="-- 뒤에 mg-asr 옵션")
+    parser.add_argument("--dry-run", action="store_true", help="기기를 건드리지 않고 시작하는 여유 메모리의 기준만 말한다")
     args = parser.parse_args()
+    if "--dry-run" in args.options:
+        parser.error("--dry-run 은 맨 앞에 쓴다")
+    if args.dry_run:
+        print(f"{args.name}: 여유 메모리 {needed_mb(parts_of(args.name), args.options)} MB 이상일 때 시작한다")
+        return
     keep_trying(lambda device: measure(device, args))
 
 

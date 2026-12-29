@@ -4,6 +4,8 @@
 #include "pcm_source.h"
 #include "test_changes.h"
 #include "test_env.h"
+#include "test_pieces.h"
+#include "test_wav.h"
 
 #include <chrono>
 #include <cstring>
@@ -100,6 +102,51 @@ void word_list_changes_only_what_it_reports(mg_asr_engine * engine, const std::v
     check_unchanged(engine, pcm, list, plain);
 }
 
+// 파일로 주면 조각마다 그 자리만 읽는다. 답은 음성을 통째로 준 `full` 과 같다. 둘째 조각부터 이어 해도 같다.
+void file_equals_memory(mg_asr_engine * engine, const std::vector<float> & pcm, const mg_asr_result * full) {
+    const WavFile file(pcm);
+    const int32_t pieces = mg_asr_result_piece_count(full);
+    for (const int32_t first : { 0, 1 }) {
+        mg_asr_params params   = mg_asr_default_params();
+        params.start_sample    = mg_asr_result_piece(full, first)->begin_sample;
+        mg_asr_result * result = nullptr;
+        CHECK(mg_asr_transcribe_file(engine, file.path().c_str(), &params, &result) == MG_ASR_OK);
+        CHECK(mg_asr_result_piece_count(result) == pieces - first);
+        for (int32_t i = first; i < pieces; ++i) {
+            check_same(*mg_asr_result_piece(result, i - first), *mg_asr_result_piece(full, i));
+        }
+        mg_asr_result_free(result);
+    }
+}
+
+// 정수 PCM 도 풀어 두지 않고 읽는다. 임시 파일이 없으니 둘 곳이 없어도 된다.
+void no_scratch_file(mg_asr_engine * engine) {
+    const WavFile silence(std::vector<int16_t>(2 * mg::kSampleRate));
+    mg_asr_params params   = mg_asr_default_params();
+    params.scratch_dir     = "/nonexistent";
+    mg_asr_result * result = nullptr;
+    CHECK(mg_asr_transcribe_file(engine, silence.path().c_str(), &params, &result) == MG_ASR_OK);
+    mg_asr_result_free(result);
+}
+
+// 전사하다 파일을 못 읽게 되면 그 앞의 조각까지 알리고 읽기 실패로 끝난다.
+void unreadable_audio_ends_the_run(mg_asr_engine * engine, const std::vector<float> & pcm) {
+    struct Cut {
+        const WavFile file;
+        int           pieces = 0;
+    } cut{ WavFile(pcm) };
+    mg_asr_params params = mg_asr_default_params();
+    params.user_data     = &cut;
+    params.on_piece      = [](const mg_asr_piece * piece, void * user_data) {
+        Cut & c = *static_cast<Cut *>(user_data);
+        ++c.pieces;
+        c.file.cut(piece->end_sample);
+    };
+    mg_asr_result * result = nullptr;
+    CHECK(mg_asr_transcribe_file(engine, cut.file.path().c_str(), &params, &result) == MG_ASR_IO_ERROR);
+    CHECK(cut.pieces == 1 && result == nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -118,12 +165,10 @@ int main() {
     std::printf("backend %s, 정밀도 %s, %s\n", info.backend, info.model_precision, info.runtime);
 
     // 같은 녹음을 세 번 이어 두 조각 이상이 되게 한다. 그래서 20초가 넘는 녹음이 있어야 한다.
-    mg::PcmSource source;
-    CHECK(source.open(env.wav, "") == mg::PcmStatus::ok);
-    CHECK(source.size() >= 20 * mg::kSampleRate);
-    std::vector<float> pcm;
+    const std::vector<float> once = read_wav(env.wav, 20 * mg::kSampleRate);
+    std::vector<float>       pcm;
     for (int i = 0; i < 3; ++i) {
-        pcm.insert(pcm.end(), source.data(), source.data() + source.size());
+        pcm.insert(pcm.end(), once.begin(), once.end());
     }
     const auto n = static_cast<int64_t>(pcm.size());
 
@@ -224,6 +269,9 @@ int main() {
     }
     CHECK(stopped_early > 0);
 
+    no_scratch_file(engine);
+    file_equals_memory(engine, pcm, full);
+    unreadable_audio_ends_the_run(engine, pcm);
     word_list_changes_only_what_it_reports(engine, pcm, full);
 
     // 취소 뒤에도 엔진은 멀쩡하고 결과가 그대로다.

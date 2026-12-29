@@ -8,6 +8,7 @@
 #include "test_changes.h"
 #include "test_env.h"
 #include "test_pieces.h"
+#include "test_wav.h"
 
 #include <chrono>
 #include <cstring>
@@ -27,11 +28,21 @@ Engine opened(const TestEnv & env, mg_asr_backend backend) {
     return Engine(engine, mg_asr_close);
 }
 
+Result ended(mg_asr_status status, mg_asr_result * result) {
+    CHECK(status == MG_ASR_OK || status == MG_ASR_TRUNCATED || status == MG_ASR_CANCELLED);
+    return Result(result, mg_asr_result_free);
+}
+
 Result run(const Engine & engine, const std::vector<float> & pcm, const mg_asr_params & params) {
     mg_asr_result *     result = nullptr;
     const mg_asr_status status = mg_asr_transcribe_pcm(engine.get(), pcm.data(), static_cast<int64_t>(pcm.size()), &params, &result);
-    CHECK(status == MG_ASR_OK || status == MG_ASR_TRUNCATED || status == MG_ASR_CANCELLED);
-    return Result(result, mg_asr_result_free);
+    return ended(status, result);
+}
+
+Result run(const Engine & engine, const WavFile & file, const mg_asr_params & params) {
+    mg_asr_result *     result = nullptr;
+    const mg_asr_status status = mg_asr_transcribe_file(engine.get(), file.path().c_str(), &params, &result);
+    return ended(status, result);
 }
 
 // 되찾은 말을 빼면 끄고 돌린 조각과 글, 단어, 시각이 같고, 되찾은 말은 3초 이상 비었던 자리를 넘지 않는다.
@@ -120,11 +131,10 @@ int main() {
     if (!env.ready) {
         return kTestSkipped;
     }
-    mg::PcmSource source;
-    CHECK(source.open(env.wav, "") == mg::PcmStatus::ok);
-    constexpr int64_t kSamples = 70 * mg::kSampleRate;
-    CHECK(source.size() >= kSamples);
-    const std::vector<float> pcm(source.data(), source.data() + kSamples);
+    constexpr int64_t  kSamples = 70 * mg::kSampleRate;
+    std::vector<float> pcm      = read_wav(env.wav, kSamples);
+    pcm.resize(static_cast<size_t>(kSamples));
+    const WavFile file(pcm);  // 다시 들을 자리도 파일에서 읽는다
 
     const Engine  engine = opened(env, env.backend);
     mg_asr_params params = mg_asr_default_params();
@@ -163,7 +173,7 @@ int main() {
 
     // 이어하기.
     params.start_sample = mg_asr_result_piece(full.get(), 0)->end_sample;
-    const Result tail   = run(engine, pcm, params);
+    const Result tail   = run(engine, file, params);
     CHECK(mg_asr_result_piece_count(tail.get()) == pieces - 1);
     check_pieces(tail, full, 1);
     params.start_sample = 0;
@@ -206,7 +216,7 @@ int main() {
     mg_asr_engine *      built   = nullptr;
     CHECK(mg_asr_open_with_encoder(env.model, &encoder, env.threads, &built) == MG_ASR_OK);
     const Engine hosted(built, mg_asr_close);
-    const Result outside = run(hosted, pcm, params);
+    const Result outside = run(hosted, file, params);
     CHECK(mg_asr_result_piece_count(own.get()) == pieces && mg_asr_result_piece_count(outside.get()) == pieces);
     check_pieces(outside, own, 0);
     int32_t windows = 0;

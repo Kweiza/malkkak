@@ -2,13 +2,21 @@
 #include "pcm_source.h"
 
 #include <unistd.h>
+#if defined(__linux__)
+#include <fcntl.h>
+#include <linux/magic.h>
+#include <sys/mman.h>
+#include <sys/vfs.h>
+#endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -87,9 +95,6 @@ private:
     fs::path path_;
 };
 
-bool near(float a, float b) {
-    return std::fabs(a - b) < 1e-6f;
-}
 
 Bytes pcm16(std::initializer_list<int> samples) {
     Bytes out;
@@ -109,12 +114,66 @@ Bytes float32(std::initializer_list<float> samples) {
     return out;
 }
 
+std::vector<float> read_all(const mg::PcmSource & source) {
+    std::vector<float> pcm(static_cast<size_t>(source.size()));
+    CHECK(source.read(0, source.size(), pcm.data()));
+    return pcm;
+}
+
+#if defined(__linux__)
+// 파일 가운데 지금 메모리(페이지 캐시)에 있는 바이트.
+int64_t cached_bytes(const std::string & path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    CHECK(fd >= 0);
+    const auto bytes = static_cast<size_t>(fs::file_size(path));
+    void *     view  = ::mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
+    CHECK(view != MAP_FAILED);
+    const auto                 page = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+    std::vector<unsigned char> pages((bytes + page - 1) / page);
+    CHECK(::mincore(view, bytes, pages.data()) == 0);
+    ::munmap(view, bytes);
+    ::close(fd);
+    const auto in_memory = std::count_if(pages.begin(), pages.end(), [](unsigned char state) { return (state & 1) != 0; });
+    return static_cast<int64_t>(in_memory) * static_cast<int64_t>(page);
+}
+
+// 메모리에 있는 폴더(tmpfs)에서는 페이지를 뺄 수 없다.
+bool in_memory_only(const std::string & dir) {
+    struct statfs info {};
+    return ::statfs(dir.c_str(), &info) == 0 && info.f_type == TMPFS_MAGIC;
+}
+
+// 긴 음성을 앞에서부터 조각마다 읽는 동안 지나간 자리가 메모리에 쌓이지 않는다. 폰에서 이것이 쌓이면 뒤의 앱이
+// 밀려난다. Android 도 이 갈래다.
+void check_reading_leaves_nothing(const std::string & path) {
+    constexpr int64_t kPiece = 35 * mg::kSampleRate;
+    const int         fd     = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    CHECK(fd >= 0 && ::fsync(fd) == 0);
+    CHECK(::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) == 0);
+    ::close(fd);
+    const int64_t before = cached_bytes(path);
+    CHECK(before < static_cast<int64_t>(fs::file_size(path)) / 10);  // 비울 수 있는 파일 시스템이다
+
+    mg::PcmSource source;
+    CHECK(source.open(path) == mg::PcmStatus::ok);
+    CHECK(cached_bytes(path) <= before + (1 << 18));  // 여는 것만으로는 음성을 읽지 않는다
+    std::vector<float> piece(static_cast<size_t>(kPiece));
+    for (int64_t at = 0; at + kPiece <= source.size(); at += kPiece) {
+        CHECK(source.read(at, kPiece, piece.data()));
+        CHECK(cached_bytes(path) <= before + (1 << 20));
+    }
+    std::ifstream in(path, std::ios::binary);  // 그냥 읽으면 올라온다: 정말 재고 있다
+    const Bytes   whole{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+    CHECK(cached_bytes(path) > static_cast<int64_t>(whole.size()) / 2);
+}
+#endif
+
 }  // namespace
 
 int main() {
     const TempDir   dir;
     const auto      open = [&](mg::PcmSource & source, const char * name, const Wav & wav) {
-        return source.open(dir.write(name, build(wav)), dir.path());
+        return source.open(dir.write(name, build(wav)));
     };
 
     {  // 16bit mono, data 앞에 홀수 길이 덩어리
@@ -123,10 +182,10 @@ int main() {
         wav.data      = pcm16({ 0, 16384, -32768, 32767 });
         mg::PcmSource source;
         CHECK(open(source, "s16.wav", wav) == mg::PcmStatus::ok);
-        CHECK(source.size() == 4);
-        CHECK(near(source.data()[1], 0.5f));
-        CHECK(near(source.data()[2], -1.0f));
-        CHECK(near(source.data()[3], 32767.0f / 32768.0f));
+        CHECK(read_all(source) == (std::vector<float>{ 0.0f, 0.5f, -1.0f, 32767.0f / 32768.0f }));
+        float middle[2];
+        CHECK(source.read(1, 2, middle) && middle[0] == 0.5f && middle[1] == -1.0f);
+        CHECK(source.read(4, 0, middle));
     }
     {  // 여러 채널은 평균
         Wav wav;
@@ -134,9 +193,7 @@ int main() {
         wav.data     = pcm16({ 16384, 0, -16384, -16384 });
         mg::PcmSource source;
         CHECK(open(source, "stereo.wav", wav) == mg::PcmStatus::ok);
-        CHECK(source.size() == 2);
-        CHECK(near(source.data()[0], 0.25f));
-        CHECK(near(source.data()[1], -0.5f));
+        CHECK(read_all(source) == (std::vector<float>{ 0.25f, -0.5f }));
     }
     {  // 24bit 음수 부호
         Wav wav;
@@ -144,19 +201,17 @@ int main() {
         wav.data = { 0x00, 0x00, 0x40, 0x00, 0x00, 0x80 };
         mg::PcmSource source;
         CHECK(open(source, "s24.wav", wav) == mg::PcmStatus::ok);
-        CHECK(near(source.data()[0], 0.5f));
-        CHECK(near(source.data()[1], -1.0f));
+        CHECK(read_all(source) == (std::vector<float>{ 0.5f, -1.0f }));
     }
-    {  // mono float32 는 임시 파일 없이 그대로 매핑한다: 쓸 수 없는 폴더를 줘도 된다
+    {  // float32 는 값 그대로다
         Wav wav;
         wav.format = 3;
         wav.bits   = 32;
-        wav.data   = float32({ 0.125f, -0.75f, 1.0f });
-        mg::PcmSource     source;
-        const std::string path = dir.write("f32.wav", build(wav));
-        CHECK(source.open(path, "/nonexistent") == mg::PcmStatus::ok);
-        CHECK(source.size() == 3);
-        CHECK(source.data()[1] == -0.75f);
+        wav.data   = float32({ 0.125f, -0.75f, 1.0f, -0.0f });
+        mg::PcmSource source;
+        CHECK(open(source, "f32.wav", wav) == mg::PcmStatus::ok);
+        const std::vector<float> pcm = read_all(source);
+        CHECK(pcm == (std::vector<float>{ 0.125f, -0.75f, 1.0f, -0.0f }) && std::signbit(pcm[3]));
     }
     for (const uint32_t length : { 0u, 0xFFFFFFFFu }) {  // 마무리되지 않은 녹음
         Wav wav;
@@ -167,22 +222,44 @@ int main() {
         CHECK(open(source, "unfinished.wav", wav) == mg::PcmStatus::ok);
         CHECK(source.size() == 5);
     }
-    {  // 한 번에 읽는 크기(65536 프레임)를 넘는 길이
+    {  // 한 번에 읽는 크기(65,536 프레임)를 여러 번 넘는 길이. 아무 자리나, 앞으로 돌아가서도 읽는다
+        constexpr uint32_t kSamples = 5'000'000;
+        const auto         sample   = [](uint32_t i) { return static_cast<uint16_t>(i * 7919u); };
+        const auto         value    = [&](int64_t i) {
+            return static_cast<float>(static_cast<int16_t>(sample(static_cast<uint32_t>(i)))) / 32768.0f;
+        };
         Wav wav;
-        for (int i = 0; i < 200000; ++i) {
-            put16(wav.data, static_cast<uint32_t>(i % 1000));
+        for (uint32_t i = 0; i < kSamples; ++i) {
+            put16(wav.data, sample(i));
         }
         mg::PcmSource source;
-        CHECK(open(source, "long.wav", wav) == mg::PcmStatus::ok);
-        CHECK(source.size() == 200000);
-        for (int i = 0; i < 200000; i += 997) {
-            CHECK(near(source.data()[i], static_cast<float>(i % 1000) / 32768.0f));
+        CHECK(open(source, "minutes.wav", wav) == mg::PcmStatus::ok);
+        CHECK(source.size() == kSamples);
+        std::vector<float> part;
+        for (const auto & [begin, n] : { std::pair<int64_t, int64_t>{ 4'000'001, 999'999 }, { 65'535, 2 }, { 0, 1'000'000 } }) {
+            part.assign(static_cast<size_t>(n), 2.0f);
+            CHECK(source.read(begin, n, part.data()));
+            bool same = true;
+            for (int64_t i = 0; i < n; ++i) {
+                same &= part[static_cast<size_t>(i)] == value(begin + i);
+            }
+            CHECK(same);
         }
-    }
-    {  // 임시 파일은 폴더에 남지 않는다
-        for (const auto & entry : fs::directory_iterator(dir.path())) {
-            CHECK(entry.path().filename().string().rfind("mg-asr-pcm-", 0) != 0);
+        // 열어 둔 사이 파일이 짧아지면 남은 데까지는 읽고, 없는 자리는 실패다.
+        const fs::path file = fs::path(dir.path()) / "minutes.wav";
+#if defined(__linux__)
+        if (in_memory_only(dir.path())) {
+            std::puts("임시 폴더가 메모리에 있어, 읽은 음성이 쌓이지 않는지는 보지 못했다");
+        } else {
+            check_reading_leaves_nothing(file.string());
         }
+#endif
+        fs::resize_file(file, 44 + 2 * 1'000'000);
+        CHECK(source.read(0, 1'000'000, part.data()));
+        CHECK(!source.read(999'999, 2, part.data()));
+        // 이름을 지우는 것은 괜찮다.
+        fs::remove(file);
+        CHECK(source.read(0, 1'000'000, part.data()));
     }
 
     // 못 받는 입력
@@ -207,16 +284,26 @@ int main() {
     bad.data.clear();
     CHECK(rejects("empty.wav", bad));
 
+    // 유한하지 않은 값. 첫 블록 뒤에 있어도 찾고, 찾는 동안 취소를 듣는다.
+    Wav broken;
+    broken.format = 3;
+    broken.bits   = 32;
+    broken.data   = float32({ 0.5f });
+    broken.data.resize(4 * 100'000);
     mg::PcmSource source;
-    CHECK(source.open(dir.write("junk.wav", { 'n', 'o', 'p', 'e' }), dir.path()) == mg::PcmStatus::unsupported);
-    CHECK(source.open(dir.path() + "/none.wav", dir.path()) == mg::PcmStatus::not_found);
-    CHECK(source.open(dir.path(), dir.path()) == mg::PcmStatus::unsupported);
-    Wav needs_scratch;
-    needs_scratch.data = pcm16({ 1, 2 });
-    const std::string spooled = dir.write("s16b.wav", build(needs_scratch));
-    CHECK(source.open(spooled, "/nonexistent") == mg::PcmStatus::io_error);
+    CHECK(open(source, "zeros.wav", broken) == mg::PcmStatus::ok);
     const std::atomic<bool> cancelled{ true };
-    CHECK(source.open(spooled, dir.path(), &cancelled) == mg::PcmStatus::cancelled);
+    CHECK(source.open(dir.path() + "/zeros.wav", &cancelled) == mg::PcmStatus::cancelled);
+    for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+        const Bytes last = float32({ value });
+        std::copy(last.begin(), last.end(), broken.data.end() - 4);
+        CHECK(rejects("not-finite.wav", broken));
+    }
+
+    CHECK(source.open(dir.write("junk.wav", { 'n', 'o', 'p', 'e' })) == mg::PcmStatus::unsupported);
+    CHECK(source.size() == 0);
+    CHECK(source.open(dir.path() + "/none.wav") == mg::PcmStatus::not_found);
+    CHECK(source.open(dir.path()) == mg::PcmStatus::unsupported);
 
     std::puts("ok");
     return 0;

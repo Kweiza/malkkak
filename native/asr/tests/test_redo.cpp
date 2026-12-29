@@ -7,6 +7,7 @@
 #include "test_changes.h"
 #include "test_env.h"
 #include "test_pieces.h"
+#include "test_wav.h"
 
 #include <chrono>
 #include <cstring>
@@ -88,12 +89,10 @@ int main() {
     CHECK(mg_asr_open(env.model, env.backend, env.threads, &engine) == MG_ASR_OK);
 
     // 같은 녹음을 세 번 이어 두 조각 이상이 되게 한다. 뒤 조각의 시각까지 보려는 것이다.
-    mg::PcmSource source;
-    CHECK(source.open(env.wav, "") == mg::PcmStatus::ok);
-    CHECK(source.size() >= 20 * mg::kSampleRate);
-    std::vector<float> pcm;
+    const std::vector<float> once = read_wav(env.wav, 20 * mg::kSampleRate);
+    std::vector<float>       pcm;
     for (int i = 0; i < 3; ++i) {
-        pcm.insert(pcm.end(), source.data(), source.data() + source.size());
+        pcm.insert(pcm.end(), once.begin(), once.end());
     }
     const auto n = static_cast<int64_t>(pcm.size());
 
@@ -114,12 +113,13 @@ int main() {
     }
     CHECK(kept.text == totals.text && kept.solved == totals.solved && kept.failed == totals.failed);
 
-    // 첫 조각의 끝에서 이어 해도 나머지 조각이 토막까지 같다.
+    // 첫 조각의 끝에서 이어 해도 나머지 조각이 토막까지 같다. 이번에는 파일에서 읽는다. 다시 풀 때 앞으로 돌아가 읽는다.
+    const WavFile file(pcm);
     Totals rest;
     params.user_data        = &rest;
     params.start_sample     = mg_asr_result_piece(all, 0)->end_sample;
     mg_asr_result * resumed = nullptr;
-    const mg_asr_status status = mg_asr_transcribe_pcm(engine, pcm.data(), n, &params, &resumed);
+    const mg_asr_status status = mg_asr_transcribe_file(engine, file.path().c_str(), &params, &resumed);
     CHECK(status == MG_ASR_OK || status == MG_ASR_TRUNCATED);
     CHECK(mg_asr_result_piece_count(resumed) == mg_asr_result_piece_count(all) - 1);
     for (int32_t i = 0; i < mg_asr_result_piece_count(resumed); ++i) {

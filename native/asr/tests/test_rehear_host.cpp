@@ -5,7 +5,6 @@
 #include "check.h"
 #include "cpu_encoder.h"
 #include "malgyeol_asr.h"
-#include "pcm_source.h"
 #include "test_changes.h"
 #include "test_env.h"
 #include "test_host.h"
@@ -88,10 +87,8 @@ int main() {
     if (!env.ready) {
         return kTestSkipped;
     }
-    mg::PcmSource source;
-    CHECK(source.open(env.wav, "") == mg::PcmStatus::ok);
-    CHECK(source.size() >= 2 * kPart);
-    const std::vector<float> clip(source.data(), source.data() + 2 * kPart);
+    std::vector<float> clip = read_wav(env.wav, 2 * kPart);
+    clip.resize(static_cast<size_t>(2 * kPart));
     const std::vector<float> pcm = repeated(clip, kPieces * kPeriod);
 
     mg_asr_params plain = mg_asr_default_params();

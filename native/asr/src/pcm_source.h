@@ -1,8 +1,9 @@
-// 16 kHz WAV 를 mono float32 로 풀어 메모리 매핑한다.
+// 16 kHz WAV 를 mono float32 로 읽는다.
 //
-// 런타임은 이어진 float32 배열을 받는다. PCM 전체를 힙에 올리는 대신 파일을
-// 매핑해 넘기면 지금 읽는 조각의 페이지만 물리 메모리에 있고, 쓴 페이지는
-// 운영체제가 언제든 되가져갈 수 있다.
+// 런타임은 조각을 풀 때마다 그 조각의 표본만 달라고 한다. 음성 전체를 float32 로 풀어 두면
+// 한 시간에 230 MB 이고, 힙이든 임시 파일이든 그만큼의 메모리나 페이지 캐시가 든다. 그래서
+// 원본에서 그때그때 읽는다. 이어 하기, 한도에 걸린 조각 다시 풀기, 빠진 말 다시 듣기는
+// 아무 자리나 다시 읽으면 된다.
 #pragma once
 
 #include <atomic>
@@ -15,6 +16,16 @@ constexpr int kSampleRate = 16000;
 
 enum class PcmStatus { ok, not_found, io_error, unsupported, cancelled };
 
+struct WavFormat {
+    enum class Encoding { pcm16, pcm24, pcm32, float32 };
+
+    Encoding encoding    = Encoding::pcm16;
+    int      channels    = 1;
+    int      frame_bytes = 0;
+    int64_t  data_offset = 0;
+    int64_t  frames      = 0;
+};
+
 class PcmSource {
 public:
     PcmSource() = default;
@@ -22,24 +33,25 @@ public:
     PcmSource(const PcmSource &)             = delete;
     PcmSource & operator=(const PcmSource &) = delete;
 
-    // scratch_dir 이 비면 시스템 임시 폴더를 쓴다. 임시 파일은 만들자마자 이름을
-    // 지우므로 프로세스가 죽어도 남지 않는다. 이미 mono float32 인 WAV 는 임시
-    // 파일 없이 그대로 매핑한다. cancelled 가 참이 되면 푸는 도중에 멈춘다.
-    PcmStatus open(const std::string &       wav_path,
-                   const std::string &       scratch_dir,
-                   const std::atomic<bool> * cancelled = nullptr);
+    // 정수 PCM 은 머리말만 읽는다. float32 는 유한하지 않은 값이 있으면 unsupported 로
+    // 거절하느라 한 번 훑는다. cancelled 가 참이 되면 훑다가 멈춘다.
+    //
+    // 열어 둔 동안 파일의 이름을 지우는 것은 괜찮다. 내용을 바꾸거나 줄이면 안 된다.
+    PcmStatus open(const std::string & wav_path, const std::atomic<bool> * cancelled = nullptr);
 
-    const float * data() const { return data_; }
+    // 표본 [begin, begin + n) 을 out 에 쓴다. 0 <= begin, begin + n <= size() 여야 한다.
+    // 여러 스레드가 함께 불러도 된다. 읽지 못하면 false.
+    bool read(int64_t begin, int64_t n, float * out) const;
 
-    int64_t size() const { return size_; }
+    int64_t size() const { return wav_.frames; }
 
 private:
-    bool map(int fd, int64_t byte_offset, int64_t n_samples);
+    void      close();
+    PcmStatus parse();
+    PcmStatus check_finite(const std::atomic<bool> * cancelled) const;
 
-    void *        mapping_       = nullptr;
-    uint64_t      mapping_bytes_ = 0;
-    const float * data_          = nullptr;
-    int64_t       size_          = 0;
+    int       fd_ = -1;
+    WavFormat wav_;
 };
 
 }  // namespace mg

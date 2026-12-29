@@ -32,7 +32,7 @@ constexpr const char * kUsage =
     "  --style verbatim|clean       기본 verbatim\n"
     "  --list <파일>                한 줄에 WAV 경로 하나\n"
     "  --start-sample N             이 샘플부터 이어서 전사\n"
-    "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
+    "  --scratch <폴더>             더는 쓰지 않는다(임시 파일이 없다)\n"
     "  --words 파일                 자주 쓰는 단어. 한 줄에 하나, 발음 별칭은 탭으로 나눠 뒤에 쓴다\n"
     "  --rehear                     글이 3초 이상 비었는데 말소리가 있는 곳을 다시 듣는다\n"
     "  --npu <폴더>                 encoder 를 NPU 에서. part0_ctx.onnx ... 이 있는 폴더. Android 만\n"

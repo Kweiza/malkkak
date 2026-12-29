@@ -7,6 +7,7 @@
 #include "malgyeol_asr.h"
 #include "test_env.h"
 #include "test_pieces.h"
+#include "test_wav.h"
 
 #include <atomic>
 #include <chrono>
@@ -74,12 +75,7 @@ inline Engine open_with(const TestEnv & env, Host & host, int batch) {
     return Engine(engine, mg_asr_close);
 }
 
-inline Result run(const Engine &             engine,
-                  const std::vector<float> & pcm,
-                  const mg_asr_params &      params,
-                  mg_asr_status              want) {
-    mg_asr_result * result = nullptr;
-    mg_asr_status   status = mg_asr_transcribe_pcm(engine.get(), pcm.data(), static_cast<int64_t>(pcm.size()), &params, &result);
+inline Result ended(mg_asr_status status, mg_asr_result * result, mg_asr_status want) {
     // 끝내 못 푼 토막이 있는지는 음성에 달렸다. 조각을 견줄 때 함께 견준다.
     status = status == MG_ASR_TRUNCATED ? MG_ASR_OK : status;
     if (status != want) {
@@ -87,6 +83,21 @@ inline Result run(const Engine &             engine,
     }
     CHECK(status == want && result != nullptr);
     return Result(result, mg_asr_result_free);
+}
+
+inline Result run(const Engine &             engine,
+                  const std::vector<float> & pcm,
+                  const mg_asr_params &      params,
+                  mg_asr_status              want) {
+    mg_asr_result *     result = nullptr;
+    const mg_asr_status status = mg_asr_transcribe_pcm(engine.get(), pcm.data(), static_cast<int64_t>(pcm.size()), &params, &result);
+    return ended(status, result, want);
+}
+
+inline Result run(const Engine & engine, const WavFile & file, const mg_asr_params & params, mg_asr_status want) {
+    mg_asr_result *     result = nullptr;
+    const mg_asr_status status = mg_asr_transcribe_file(engine.get(), file.path().c_str(), &params, &result);
+    return ended(status, result, want);
 }
 
 // `got` 이 `all` 의 first 번째 조각부터 그대로인지.

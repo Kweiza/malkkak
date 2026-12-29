@@ -80,6 +80,7 @@ class Run:
         """사용자가 쓰는 폰이라 여유 메모리가 오르내린다. 넉넉해질 때까지 기다린다."""
         patience = int(os.environ.get("MEMORY_PATIENCE", "300"))
         deadline = time.monotonic() + patience
+        print(f"시작하는 여유 메모리 기준 {need_mb} MB", flush=True)
         while (available := int(self.device.shell("grep ^MemAvailable: /proc/meminfo | tr -dc 0-9")) // 1024) < need_mb:
             if time.monotonic() > deadline:
                 sys.exit(f"여유 메모리가 {patience}초 동안 {need_mb} MB 에 못 미친다(지금 {available} MB)")

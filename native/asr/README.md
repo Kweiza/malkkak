@@ -30,6 +30,8 @@ NPU encoder 와 함께 돌리는 것은 `native/npu/README.md` 에 있다(`mg-as
 ```sh
 export MG_ASR_TEST_MODEL=<모델.gguf> MG_ASR_TEST_WAV=<20초 넘는 16 kHz WAV> MG_ASR_TEST_BACKEND=metal
 ctest --test-dir native/asr/build/host --output-on-failure
+# 읽은 음성이 메모리에 쌓이지 않는지는 Linux 에서만 본다. 폰과 같은 갈래다
+docker run --rm -v "$PWD/native/asr:/asr:ro" gcc:14 sh -c 'cd /asr && g++ -std=c++17 -Isrc tests/test_pcm_source.cpp src/pcm_source.cpp -o /tmp/t && /tmp/t'
 cd bench/asr && uv run pytest
 ```
 
@@ -65,11 +67,13 @@ cd bench/asr && uv run pytest
   - 끝내 못 푼 토막은 `parts[i].failed` 이고 `truncated` 와 `MG_ASR_TRUNCATED` 가 선다. 그 구간의 글은 조각의 글과
     단어에 안 들어가므로 화면에는 `begin_sample ~ end_sample` 을 「전사 못 함」으로 보인다.
   - 조각의 경계와 `on_piece` 가 불리는 차례는 다시 풀어도 같다. 이어하기 자리는 토막이 아니라 조각의 `end_sample` 이다.
-- **취소**는 파일을 푸는 동안, 디코더 토큰 사이, 조각 사이에서 듣는다. encoder 가 도는 동안에는 기다린다. 하다 만
+- **취소**는 float32 파일을 훑는 동안, 디코더 토큰 사이, 조각 사이에서 듣는다. encoder 가 도는 동안에는 기다린다. 하다 만
   조각의 글은 버리므로 결과의 글은 늘 끝난 조각을 이은 것이다.
 - **CPU 스레드**: `n_threads` 0 은 쓸 수 있는 코어를 8개까지 모두 쓴다. S24 Ultra 에서는 느린 코어 둘을 뺀 6 이 짧은 녹음에서 가장 빨랐다.
-- **메모리**: 파일은 float32 임시 파일로 풀어 매핑한다(1시간에 약 230 MB, `scratch_dir`). 만들자마자 이름을 지우므로
-  앱이 죽어도 남지 않는다. Android 에서는 `scratch_dir` 를 꼭 준다.
+- **메모리**: 음성은 조각마다 그 자리만 파일에서 읽는다(패치 0009). 통째로 풀어 두지 않고 임시 파일도 만들지 않는다.
+  그러니 전사하는 동안 그 파일의 내용을 바꾸거나 줄이면 안 된다. 이름을 지우는 것은 괜찮다. 읽다 실패하면
+  `MG_ASR_IO_ERROR` 이고, `on_piece` 로 준 조각까지는 쓸 수 있다. 다시 들을 구간을 기다리던 조각은 주지 않은 것이다. 나눌 자리를
+  찾느라 맨 먼저 조각마다 끝 5초를 훑으므로, 거기서 실패하면 준 조각이 하나도 없다.
 - **backend 를 몰래 바꾸지 않는다.** 고른 것을 못 쓰면 실패한다. `mg_asr_stats` 의 노드 수와 행렬곱 비율은 스케줄러가
   실제로 배치한 장치를 읽은 것이다. 조각마다도 준다(`mg_asr_piece` 의 `nodes_*`). 끝까지 가지 못해도 받은 조각이 어디서 돌았는지 안다.
 - **전사문은 로그 콜백에 넘기지 않는다.**
@@ -181,6 +185,7 @@ FP16 최댓값의 126%까지 커지므로 이 헤드는 F16 으로 바꾸면 안
 | `0006-score-alternatives` | 받아 적은 글의 다른 표기를 같은 음성에서 채점해 나은 것으로 바꾸기. 0001, 0005 위에 얹는다 |
 | `0007-host-encoder` | encoder 의 결과를 밖에서 받기, encoder 를 뺀 가중치만 올리기, 묶음을 미리 돌리기. 0001, 0005, 0006 위에 얹는다 |
 | `0008-rehear-missed` | 글이 비었는데 말소리가 있는 구간을 다시 듣고 끼우기. 0001, 0005, 0006, 0007 위에 얹는다 |
+| `0009-read-audio-as-needed` | 음성을 통째로 받지 않고 조각마다 그 자리를 달라고 하기. 0001, 0005, 0006, 0007, 0008 위에 얹는다 |
 
 CPU 는 `armv8.2-a+dotprod+fp16` 으로 짓는다. i8mm 은 일부러 뺐다(켜면 ggml 이 tinyBLAS 를 빼 더 느려진다, transcribe.cpp #194).
 S24 Ultra 에서 두 판의 속도를 견준 적은 없다.

@@ -12,6 +12,7 @@
 #include <climits>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -184,6 +185,7 @@ mg_asr_status from_runtime(transcribe_status status) {
         case TRANSCRIBE_ERR_UNSUPPORTED_ARCH:
         case TRANSCRIBE_ERR_UNSUPPORTED_VARIANT: return MG_ASR_BAD_MODEL;
         case TRANSCRIBE_ERR_OOM: return MG_ASR_OUT_OF_MEMORY;
+        case TRANSCRIBE_ERR_AUDIO_READ: return MG_ASR_IO_ERROR;
         case TRANSCRIBE_ERR_INVALID_ARG:
         case TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE:
         case TRANSCRIBE_ERR_INPUT_TOO_SHORT: return MG_ASR_INVALID_ARGUMENT;
@@ -401,9 +403,22 @@ void finish_result(const transcribe_session * session, double total_ms, mg_asr_r
     result.stats.matmul_accelerator_ratio = accelerator_ratio(placement);
 }
 
+struct FileSamples {
+    const mg::PcmSource & source;
+    int64_t               first;  // 런타임이 0 으로 부르는 표본
+};
+
+bool read_samples(void * user_data, int64_t begin, int64_t n, float * out) {
+    const auto & samples = *static_cast<const FileSamples *>(user_data);
+    return samples.source.read(samples.first + begin, n, out);
+}
+
+// 입력의 `first` 부터 `count` 표본을 런타임에 넘겨 돌린다. 음성이 메모리에 있는지 파일에 있는지는 여기서만 안다.
+using Start = std::function<transcribe_status(int64_t first, int count, const transcribe_run_params & params)>;
+
 mg_asr_status run_locked(mg_asr_engine &       engine,
-                         const float *         pcm,
                          int64_t               n_samples,
+                         const Start &         start,
                          const mg_asr_params & params,
                          mg_asr_result **      out) {
     // 런타임이 샘플 수를 int 로 받는다. 16 kHz 로 약 37시간이다.
@@ -433,8 +448,8 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
     transcribe_set_rehear_missed(engine.session, params.rehear_missed);
     transcribe_set_step_callback(engine.session, params.on_step != nullptr ? pass_step : nullptr, &run);
     const auto              started = std::chrono::steady_clock::now();
-    const transcribe_status status  = transcribe_run(engine.session, pcm + params.start_sample,
-                                                     static_cast<int>(n_samples - params.start_sample), &run_params);
+    const transcribe_status status =
+        start(params.start_sample, static_cast<int>(n_samples - params.start_sample), run_params);
     const double            total   = elapsed_ms(started);
     transcribe_set_abort_callback(engine.session, nullptr, nullptr);
     transcribe_set_piece_callback(engine.session, nullptr, nullptr);
@@ -491,8 +506,8 @@ mg_asr_status guarded(Fn && fn) noexcept {
     }
 }
 
-// 엔진을 차지하고 fn(고른 params) 을 돌린다. 파일을 푸는 일도 이 안에서 해야 겹쳐 부른
-// 쪽이 수백 MB 를 쓴 뒤가 아니라 바로 BUSY 를 받는다.
+// 엔진을 차지하고 fn(고른 params) 을 돌린다. 파일을 여는 일도 이 안에서 해야 겹쳐 부른
+// 쪽이 파일을 다 훑은 뒤가 아니라 바로 BUSY 를 받는다.
 template <typename Fn>
 mg_asr_status with_engine(mg_asr_engine * engine, const mg_asr_params * params, mg_asr_result ** out, Fn && fn) noexcept {
     if (out == nullptr) {
@@ -588,7 +603,7 @@ const char * mg_asr_status_message(mg_asr_status status) {
         case MG_ASR_TRUNCATED: return "일부 구간은 전사하지 못했습니다";
         case MG_ASR_INVALID_ARGUMENT: return "잘못된 인자입니다";
         case MG_ASR_FILE_NOT_FOUND: return "파일이 없습니다";
-        case MG_ASR_IO_ERROR: return "파일을 읽거나 임시 파일을 쓰지 못했습니다";
+        case MG_ASR_IO_ERROR: return "파일을 읽지 못했습니다";
         case MG_ASR_BAD_MODEL: return "쓸 수 없는 모델 파일입니다";
         case MG_ASR_BACKEND_UNAVAILABLE: return "이 기기에서 쓸 수 없는 가속 방식입니다";
         case MG_ASR_UNSUPPORTED_AUDIO: return "16 kHz WAV 가 아닙니다";
@@ -660,7 +675,13 @@ mg_asr_status mg_asr_transcribe_pcm(mg_asr_engine *       engine,
                                     const mg_asr_params * params,
                                     mg_asr_result **      out) {
     return with_engine(engine, params, out, [&](const mg_asr_params & chosen) {
-        return pcm != nullptr ? run_locked(*engine, pcm, n_samples, chosen, out) : MG_ASR_INVALID_ARGUMENT;
+        if (pcm == nullptr) {
+            return MG_ASR_INVALID_ARGUMENT;
+        }
+        const Start start = [&](int64_t first, int count, const transcribe_run_params & run) {
+            return transcribe_run(engine->session, pcm + first, count, &run);
+        };
+        return run_locked(*engine, n_samples, start, chosen, out);
     });
 }
 
@@ -674,12 +695,18 @@ mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
         }
         mg::PcmSource       source;
         const mg_asr_status opened =
-            from_pcm(source.open(wav_path, chosen.scratch_dir != nullptr ? chosen.scratch_dir : "",
-                                 chosen.cancel != nullptr ? &chosen.cancel->cancelled : nullptr));
+            from_pcm(source.open(wav_path, chosen.cancel != nullptr ? &chosen.cancel->cancelled : nullptr));
         if (opened == MG_ASR_CANCELLED) {
             *out = empty_result(*engine);
         }
-        return opened == MG_ASR_OK ? run_locked(*engine, source.data(), source.size(), chosen, out) : opened;
+        if (opened != MG_ASR_OK) {
+            return opened;
+        }
+        const Start start = [&](int64_t first, int count, const transcribe_run_params & run) {
+            FileSamples samples{ source, first };
+            return transcribe_run_source(engine->session, read_samples, &samples, count, &run);
+        };
+        return run_locked(*engine, source.size(), start, chosen, out);
     });
 }
 
