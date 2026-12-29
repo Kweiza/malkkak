@@ -1,0 +1,25 @@
+{
+  "qnn-runtime-2.53.0.aar": {
+    "license": "Qualcomm AI Stack License (AAR 안의 LICENSE.pdf)",
+    "url": "https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar",
+    "sha256": "19145be81c2a0d9d067a8b9570dbda29686946757f482337cff25fd8126bccb7",
+    "unpack": "aar/runtime"
+  },
+  "onnxruntime-android-qnn-2.9.0.aar": {
+    "license": "MIT",
+    "url": "https://repo1.maven.org/maven2/com/qualcomm/qti/onnxruntime-android-qnn/2.9.0/onnxruntime-android-qnn-2.9.0.aar",
+    "sha256": "a232f448629c0207532193d72d16640c6f46eb5712cc5cdcfb63681278b2133a",
+    "unpack": "aar/ep"
+  },
+  "onnxruntime-android-1.30.0.aar": {
+    "license": "MIT",
+    "url": "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar",
+    "sha256": "e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1",
+    "unpack": "aar/ort"
+  },
+  "onnxruntime_qnn-2.9.0-cp312-cp312-manylinux_2_35_x86_64.whl": {
+    "license": "MIT, 안의 QNN 라이브러리는 Qualcomm AI Stack License",
+    "url": "https://pypi.org/pypi/onnxruntime-qnn/2.9.0/json",
+    "sha256": "213b8d8657f7a8e0cc00440a50925fe47eeff6044ea915f59d9302b265541134"
+  }
+}
