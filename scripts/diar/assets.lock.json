@@ -1,0 +1,23 @@
+{
+  "model": {
+    "repo": "nvidia/Nemotron-3-Diarization",
+    "revision": "52a432672732425e4c19765b9fec9b5810e6f4ba",
+    "license": "OpenMDW-1.1",
+    "files": {
+      "Nemotron-3-Diarization.nemo": "867c53f552998f772e5b5e5c082962ae85ee7ca5669c2bc17d7f615133d4e96d",
+      "model.safetensors": "c074d86335b3b794f8fa5edc25594558f128bdb3914d27806a3a5a2e44963cb6"
+    }
+  },
+  "transcribe-cpp": {
+    "repo": "https://github.com/handy-computer/transcribe.cpp",
+    "commit": "fcdf11ce393741db1bf7a84c9d3b6d74c6684866",
+    "license": "MIT",
+    "use": "ggml/ 만 쓴다. 전사 엔진(native/asr)과 같은 commit 이어야 한다"
+  },
+  "diar-forced-alignment": {
+    "repo": "https://github.com/nttcslab-sp/diar-forced-alignment",
+    "commit": "9527b7c64846fb38316a610f32e9d3466bd6d8b7",
+    "license": "AMI 부분은 CC-BY-4.0",
+    "use": "모델 카드가 지정한 AMI 정답 RTTM"
+  }
+}
