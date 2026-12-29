@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
  */
 @AndroidEntryPoint
 class ProcessingService : LifecycleService() {
+    @Inject lateinit var leftBehind: LeftBehind
     @Inject lateinit var processor: RecordingProcessor
     @Inject lateinit var repository: ProcessingRepository
     @Inject lateinit var notifications: ProcessingNotification
@@ -44,7 +45,11 @@ class ProcessingService : LifecycleService() {
 
     private fun work() {
         wakeLock.acquire(ForegroundWork.TIME_LIMIT_MILLIS)
-        worker = lifecycleScope.launch { starts.handleAll(::stopSelfResult) { processor.drain(notifications::showSettled) } }
+        worker = lifecycleScope.launch {
+            // 돌기 시작한 뒤에 정리하면 지금 돌리는 것까지 줄 선 것으로 바뀐다. 누가 깨웠든 먼저 한다.
+            leftBehind.settle()
+            starts.handleAll(::stopSelfResult) { processor.drain(notifications::showSettled) }
+        }
         lifecycleScope.launch { notifications.follow(repository.observeStatuses(), ProcessingNotification.ID) }
     }
 

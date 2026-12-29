@@ -26,7 +26,7 @@ from pathlib import Path
 from statistics import mean
 
 import push_model
-from device import DISCONNECTED, FOLDER, Device, Disconnected
+from device import DISCONNECTED, FOLDER, Device, Disconnected, lock_device, unlock_device
 from samples import read_samples
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,28 +113,6 @@ def summarize(out: Path) -> None:
         subprocess.run([*speed, f"{out.name}={out / 'out.jsonl'}"], check=False)
 
 
-def lock_device() -> Path | None:
-    if "DEVICE_LOCK" not in os.environ:
-        return None
-    lock = Path(os.environ["DEVICE_LOCK"])
-    owner = lock / "owner"
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        if not owner.exists() or owner.read_text().strip() != OWNER:
-            sys.exit(f"다른 작업이 기기를 쓰고 있다: {lock}")
-    owner.write_text(OWNER + "\n")
-    (lock / "measuring").write_text("속도를 재는 중\n")
-    return lock
-
-
-def unlock_device(lock: Path | None) -> None:
-    if lock is not None:
-        (lock / "measuring").unlink()
-        (lock / "owner").unlink()
-        lock.rmdir()
-
-
 def measure(args: argparse.Namespace) -> int:
     code = args.out / "exit_code"
     if code.exists() and code.read_text().strip() == "0":
@@ -146,9 +124,10 @@ def measure(args: argparse.Namespace) -> int:
     library = push_binaries(device, args.build or args.backend)
     model = push_model.place(device, args.model, FOLDER, args.direct)
     push_list(device, wavs, run)
-    device.push(ROOT / "scripts/asr/measure.sh", f"{FOLDER}/measure.sh")
+    for script in ("measure.sh", "device_state.sh"):
+        device.push(ROOT / "scripts/asr" / script, f"{FOLDER}/{script}")
 
-    lock = lock_device()
+    lock = lock_device(OWNER)
     options = " ".join(args.options)
     exit_code = run_to_the_end(device, run, f"sh {FOLDER}/measure.sh {run} {library} {args.backend} {model} {options}")
     args.out.mkdir(parents=True, exist_ok=True)

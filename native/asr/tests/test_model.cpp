@@ -30,8 +30,11 @@ void on_piece(const mg_asr_piece * piece, void * user_data) {
     CHECK(piece->end_sample > piece->begin_sample && piece->end_sample <= piece->total_samples);
     seen.begins.push_back(piece->begin_sample);
     seen.ends.push_back(piece->end_sample);
-    seen.text += seen.text.empty() ? "" : " ";
-    seen.text += piece->text;
+    // 말이 없는 조각은 글이 비어 있고, 전체 글은 그런 조각을 건너뛰어 잇는다.
+    if (piece->text[0] != '\0') {
+        seen.text += seen.text.empty() ? "" : " ";
+        seen.text += piece->text;
+    }
     if (seen.reenter != nullptr) {
         const float     pcm[2] = {};
         mg_asr_result * result = nullptr;

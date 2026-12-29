@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""adb 로 만나는 Android 기기. push_model.py 와 run_on_device.py 가 함께 쓴다.
+"""adb 로 만나는 Android 기기. push_model.py, run_on_device.py, scripts/android/measure_app.py 가 함께 쓴다.
 
   ADB_SERIAL=<기기> python3 scripts/asr/device.py canary
 
@@ -80,6 +80,29 @@ class Device:
         subprocess.run([*self.adb, "pull", remote, str(local)], capture_output=True, check=False)
         if not local.exists() or hashlib.sha256(local.read_bytes()).hexdigest() != digest:
             raise Disconnected(f"{remote} 을 가져오지 못했다")
+
+
+def lock_device(name: str) -> Path | None:
+    """DEVICE_LOCK 폴더를 만들어 기기를 혼자 쓴다고 알린다. 이미 [name] 이 쥐고 있으면 그대로 이어 쓴다."""
+    if "DEVICE_LOCK" not in os.environ:
+        return None
+    lock = Path(os.environ["DEVICE_LOCK"])
+    owner = lock / "owner"
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        if not owner.exists() or owner.read_text().strip() != name:
+            sys.exit(f"다른 작업이 기기를 쓰고 있다: {lock}")
+    owner.write_text(name + "\n")
+    (lock / "measuring").write_text("속도를 재는 중\n")
+    return lock
+
+
+def unlock_device(lock: Path | None) -> None:
+    if lock is not None:
+        (lock / "measuring").unlink()
+        (lock / "owner").unlink()
+        lock.rmdir()
 
 
 def canary(device: Device) -> str:

@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 build=$root/native/diar/build/pc
 python=${MALGYEOL_HOME:-$HOME/Developments/malgyeol}/third_party/venv-diar/bin/python
+mkdir -p "$(dirname "$build")"
 cmake -S "$root/native/diar" -B "$build" -G Ninja > "$build.log" 2>&1 || { tail -20 "$build.log"; exit 1; }
 ninja -C "$build" >> "$build.log" 2>&1 || { grep -E 'error|FAILED' "$build.log" | head; exit 1; }
 status=0

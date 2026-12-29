@@ -196,7 +196,9 @@ def write_recording(sources: list[Path], out: Path) -> float:
         parts += [soxr.resample(samples.astype(np.float64), rate, 48_000, quality="VHQ"), np.zeros(int(0.8 * 48_000))]
     audio = np.concatenate(parts[:-1])
     pcm = np.round(np.clip(audio, -1, 32767 / 32768) * 32768).astype("<i2").tobytes()
-    header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48_000, 96_000, 2, 16)
+    # 앱의 WavHeader 와 같은 80바이트. 짧으면 앱의 복구가 머리를 다시 쓸 때 앞의 소리를 덮는다.
+    header = b"RIFF" + struct.pack("<I", 72 + len(pcm)) + b"WAVEJUNK" + struct.pack("<I28x", 28)
+    header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48_000, 96_000, 2, 16)
     out.write_bytes(header + b"data" + struct.pack("<I", len(pcm)) + pcm)
     return len(audio) / 48_000
 
@@ -487,7 +489,8 @@ def compare_with_pc(checks: Checks, app: dict, pc: dict, terms: list[list[str]])
     gap = float(np.abs(probabilities - app["probabilities"]).max()) if same_shape else float("nan")
     checks.check("화자 확률", same_shape and gap < 0.01, f"{app['probabilities'].shape}, 차이 최대 {gap:.2e}")
 
-    expected = attribute_on_pc(theirs, probabilities)
+    # 앱의 글로 배정한다. PC 의 글로 하면 단어 하나만 달라도 뒤가 모두 어긋나 배정이 틀린 것처럼 보인다.
+    expected = attribute_on_pc(ours, probabilities)
     slots = [(w.word.speaker, w.uncertain, w.overlapped, w.other_speaker) for w in expected.words]
     actual = [(s[0], bool(s[2]), bool(s[3]), s[4]) for s in app["speakers"]]
     checks.check("단어의 화자", slots == actual, f"화자 {len({s[0] for s in actual} - {None})}명, 불확실 {sum(s[1] for s in actual)}개")
