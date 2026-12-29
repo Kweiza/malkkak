@@ -96,7 +96,6 @@ fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onExport: () -> Un
 
     if (detail == DetailState.Deleted) LaunchedEffect(Unit) { onClose() }
     val shown = (detail as? DetailState.Shown)?.detail
-    val title = shown?.recording?.title.orEmpty()
     when (opened) {
         Opened.NOTHING -> ReadingScreen(viewModel, shown, page, edits, list, snackbar, onClose, onExport, onOpenModels, open)
         Opened.EDITOR -> {
@@ -105,7 +104,7 @@ fun TranscriptRoute(recordingId: String, onClose: () -> Unit, onExport: () -> Un
             LineEditor(
                 line,
                 isRepeating = playback.isPlaying && playback.repeat != null,
-                onListen = { if (it) viewModel.player.playRepeating(line.range(), title) else viewModel.player.run { stopRepeating(); pause() } },
+                onListen = { if (it) viewModel.player.playRepeating(line.range()) else viewModel.player.run { stopRepeating(); pause() } },
                 onSave = { viewModel.setText(line.id, it) },
                 onSplit = { viewModel.split(line.id, it) },
                 onClose = { viewModel.player.stopRepeating(); back() },
@@ -141,6 +140,7 @@ private fun ReadingScreen(
     val isRecorderBusy by viewModel.isRecorderBusy.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val hasModel by viewModel.hasModel.collectAsStateWithLifecycle()
+    val defaultStyle by viewModel.defaultStyle.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val matches by viewModel.matches.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
@@ -163,11 +163,10 @@ private fun ReadingScreen(
     val follower = rememberFollower(list, FIRST_ROW, playing)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
-    val title = shown?.recording?.title.orEmpty()
     val playFrom = { millis: Long ->
         if (!isRecorderBusy) {
             follower.resume()
-            viewModel.player.playFrom(millis, title)
+            viewModel.player.playFrom(millis)
         }
     }
     LaunchedEffect(matches, chosenMatch) {
@@ -214,8 +213,8 @@ private fun ReadingScreen(
                     waveform = waveform,
                     detail = shown,
                     isBlocked = isRecorderBusy,
-                    onPlayOrPause = { viewModel.player.playOrPause(title) },
-                    onSeek = { follower.resume(); viewModel.player.seekTo(it, title) },
+                    onPlayOrPause = { viewModel.player.playOrPause() },
+                    onSeek = { follower.resume(); viewModel.player.seekTo(it) },
                     onSpeed = viewModel.player::setSpeed,
                     onRepeat = viewModel.player::nextRepeat,
                 )
@@ -253,6 +252,7 @@ private fun ReadingScreen(
                             ProcessingPanel(
                                 status = known,
                                 hasModel = hasModel ?: return@Column,
+                                defaultStyle = defaultStyle,
                                 onStart = viewModel::transcribe,
                                 onStop = viewModel::stopProcessing,
                                 onResume = viewModel::resumeProcessing,
@@ -294,7 +294,7 @@ private fun ReadingScreen(
         }
     }
 
-    if (isRestarting) RestartDialog(onRestart = viewModel::transcribe, onDismiss = { isRestarting = false })
+    if (isRestarting) RestartDialog(defaultStyle, onRestart = viewModel::transcribe, onDismiss = { isRestarting = false })
     if (isSplitExplained) {
         NoticeDialog(
             stringResource(R.string.transcript_speaker_split), stringResource(R.string.transcript_speaker_split_how),
@@ -326,7 +326,7 @@ private fun ReadingScreen(
             LineTask.SELECT -> viewModel.selection.value = LineSelection(setOf(line.id))
             LineTask.RESTORE -> viewModel.setText(line.id, null)
             LineTask.BOOKMARK -> viewModel.addBookmark(line.startMillis)
-            LineTask.REPEAT -> if (!isRecorderBusy) { follower.resume(); viewModel.player.playRepeating(line.range(), title) }
+            LineTask.REPEAT -> if (!isRecorderBusy) { follower.resume(); viewModel.player.playRepeating(line.range()) }
             LineTask.COPY -> scope.launch { clipboard.setClipEntry(line.toClip()) }
         }
     })

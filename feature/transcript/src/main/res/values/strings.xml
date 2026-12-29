@@ -9,11 +9,10 @@
     <string name="transcript_model_missing_body">모델을 기기에 설치하면 이 녹음을 글로 바꿀 수 있어요.</string>
     <string name="transcript_waiting_title">아직 전사하지 않았어요</string>
     <string name="transcript_waiting_body">소리와 글은 이 기기 밖으로 나가지 않아요. 오래 걸리면 화면을 꺼 두어도 돼요.</string>
-    <string name="transcript_style_verbatim">말한 그대로</string>
-    <string name="transcript_style_clean">군말 빼기</string>
     <string name="transcript_open_models">모델 관리</string>
     <string name="transcript_start">전사 시작</string>
     <string name="transcript_stop">멈추기</string>
+    <string name="transcript_start_now">지금 하기</string>
     <string name="transcript_resume">이어서 하기</string>
     <string name="transcript_restart">처음부터 다시 전사</string>
     <string name="transcript_restart_title">처음부터 다시 전사할까요?</string>
@@ -24,7 +23,9 @@
     <string name="transcript_transcribing">말을 글로 바꾸는 중</string>
     <string name="transcript_diarizing">화자를 나누는 중</string>
     <string name="transcript_percent">%1$d%%</string>
+    <string name="transcript_playback_title">녹음 듣는 중</string>
     <string name="transcript_paused">전사를 잠깐 멈췄어요</string>
+    <string name="transcript_waits_for_charger">충전기를 기다리고 있어요</string>
     <string name="transcript_cancelled">전사를 멈췄어요</string>
     <string name="transcript_cancelled_body">멈춘 곳까지는 저장되어 있어요.</string>
     <string name="transcript_transcribe_failed">글로 바꾸지 못했어요</string>

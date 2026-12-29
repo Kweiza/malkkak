@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.malgyeol.hilt)
     alias(libs.plugins.malgyeol.release.signing)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.licensee)
 }
 
 android {
@@ -53,8 +54,20 @@ android {
     androidResources { localeFilters += listOf("ko", "en") }
 }
 
+// 실제로 앱에 들어가는 라이브러리의 라이선스를 POM 에서 읽어 앱에 넣는다. 여기 없는 라이선스가 끼면 빌드가 멈춘다.
+licensee {
+    allow("Apache-2.0")
+    allow("BSD-3-Clause")
+    bundleAndroidAsset = true
+}
+
 // LogRulesTest 는 소스를 직접 읽는다. 네이티브 코드만 바뀌어도 다시 돌게 한다.
+// LicensesTest 는 릴리스 앱에 들어가는 라이브러리의 목록을 읽는다.
 tasks.withType<Test>().configureEach {
+    val report = layout.buildDirectory.file("reports/licensee/androidOnlineRelease/artifacts.json")
+    dependsOn("licenseeAndroidOnlineRelease")
+    inputs.file(report)
+    systemProperty("malgyeol.artifacts", report.get().asFile.path)
     inputs.files(rootProject.fileTree("native") { include("**/*.c", "**/*.cpp", "**/*.h", "**/*.hpp"); exclude("**/build/**") })
 }
 

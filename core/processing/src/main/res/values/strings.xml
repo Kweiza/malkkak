@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="processing_style_verbatim">말한 그대로</string>
+    <string name="processing_style_clean">군말 빼기</string>
     <string name="processing_channel">전사 진행</string>
+    <string name="processing_channel_result">전사 결과</string>
     <string name="processing_preparing">전사 준비 중</string>
     <string name="processing_transcribing">말을 글로 바꾸는 중</string>
     <string name="processing_diarizing">화자를 나누는 중</string>
@@ -9,4 +12,16 @@
     <string name="processing_paused_recording">녹음하는 동안에는 쉬고 있어요. 녹음이 끝나면 저절로 이어져요.</string>
     <string name="processing_paused_time_limit">뒤에서 돌 수 있는 하루 6시간을 다 썼어요. 앱을 열어 두면 이어져요.</string>
     <string name="processing_paused_interrupted">전사하는 동안 앱이 여러 번 꺼졌어요. 이어서 하기를 누르면 저장한 곳부터 다시 해 볼게요.</string>
+    <string name="processing_paused_charger">충전기를 꽂으면 저절로 글로 옮겨요. 배터리가 10% 이하면 꽂아야만 할 수 있어요.</string>
+    <string name="processing_done">전사가 끝났어요</string>
+    <string name="processing_failed">전사하지 못했어요</string>
+    <plurals name="processing_done_count">
+        <item quantity="other">녹음 %d개를 글로 옮겼어요.</item>
+    </plurals>
+    <plurals name="processing_failed_count">
+        <item quantity="other">녹음 %d개는 옮기지 못했어요. 앱을 열면 까닭을 볼 수 있어요.</item>
+    </plurals>
+    <plurals name="processing_waiting_count">
+        <item quantity="other">녹음 %d개는 충전기를 꽂으면 이어서 할게요.</item>
+    </plurals>
 </resources>

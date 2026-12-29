@@ -109,6 +109,10 @@ class MergedManifestTest {
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.POST_PROMOTED_NOTIFICATIONS",
             "android.permission.WAKE_LOCK",
+            // 충전할 때 하기로 한 전사를 휴대폰을 다시 켠 뒤에도 잇는다.
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            // 앱 잠금.
+            "android.permission.USE_BIOMETRIC",
         )
 
         /** 모델을 받는 데 드는 것. offline 판에는 하나도 없어야 한다. */
@@ -116,7 +120,6 @@ class MergedManifestTest {
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.RUN_USER_INITIATED_JOBS",
-            "android.permission.RECEIVE_BOOT_COMPLETED",
         )
 
         /** Android 빌드가 단위 시험에 넘겨 주는 값. 합쳐진 manifest 의 자리가 들어 있다. */

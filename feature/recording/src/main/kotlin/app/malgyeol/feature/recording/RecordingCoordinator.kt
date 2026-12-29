@@ -34,6 +34,7 @@ import app.malgyeol.core.database.model.Gap
 import app.malgyeol.core.database.model.GapKind
 import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.NewRecording
+import app.malgyeol.core.processing.Processing
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.util.UUID
@@ -69,6 +70,7 @@ class RecordingCoordinator @Inject constructor(
     private val microphones: MicrophoneCatalog,
     private val settings: CaptureSettings,
     private val storage: StorageProbe,
+    private val processing: Processing,
     @param:ApplicationScope private val scope: CoroutineScope,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) : Recorder {
@@ -270,6 +272,8 @@ class RecordingCoordinator @Inject constructor(
         session = null
         _meter.value = CaptureMeter.EMPTY
         _state.value = RecorderState.Idle(outcome)
+        // 녹음 서비스가 내려가기 전에 부른다. 앱이 뒤에 있어도 처리 서비스를 시작할 수 있는 때는 지금뿐이다.
+        if (outcome is Outcome.Saved && outcome.reason != StopReason.WRITE_FAILED) processing.onRecorded(outcome.recordingId)
     }
 
     /** 받은 표본은 디스크에 있다. 행이 「녹음 중」으로 남아 다음 실행의 복구가 마무리한다. */

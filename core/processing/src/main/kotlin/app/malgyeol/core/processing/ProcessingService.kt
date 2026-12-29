@@ -1,6 +1,5 @@
 package app.malgyeol.core.processing
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
@@ -10,13 +9,11 @@ import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.StartRequests
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
-import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.ui.ForegroundWork
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 /**
@@ -47,14 +44,8 @@ class ProcessingService : LifecycleService() {
 
     private fun work() {
         wakeLock.acquire(ForegroundWork.TIME_LIMIT_MILLIS)
-        worker = lifecycleScope.launch { starts.handleAll(::stopSelfResult) { processor.drain() } }
-        lifecycleScope.launch {
-            val manager = getSystemService(NotificationManager::class.java)
-            repository.observeStatuses().conflate().collect { statuses ->
-                val current = statuses.values.firstOrNull { it is ProcessingStatus.Running || it is ProcessingStatus.Paused }
-                manager.notify(ProcessingNotification.ID, notifications.build(current))
-            }
-        }
+        worker = lifecycleScope.launch { starts.handleAll(::stopSelfResult) { processor.drain(notifications::showSettled) } }
+        lifecycleScope.launch { notifications.follow(repository.observeStatuses(), ProcessingNotification.ID) }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {

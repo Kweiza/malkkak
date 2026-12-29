@@ -26,22 +26,34 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
     @Inject
     constructor() : this(File::getUsableSpace)
 
-    /** @param checkActive 조각마다 불린다. 취소됐으면 예외를 던진다. */
-    fun make(source: File, target: File, checkActive: () -> Unit = {}): SpeechAudio = try {
+    /**
+     * @param maxSeconds 앞에서 이만큼만 쓴다.
+     * @param checkActive 조각마다 불린다. 취소됐으면 예외를 던진다.
+     */
+    fun make(source: File, target: File, maxSeconds: Int = Int.MAX_VALUE, checkActive: () -> Unit = {}): SpeechAudio = try {
         WavReader(source).use { reader ->
+            val frames = minOf(reader.frames, maxSeconds.toLong() * reader.format.sampleRateHz)
             val resampler = Resampler(reader.format.sampleRateHz, SpeechAudio.SAMPLE_RATE_HZ)
-            val audio = SpeechAudio(target, resampler.outputFrames(reader.frames))
-            if (!audio.isComplete()) write(reader, resampler, audio, checkActive)
+            val audio = SpeechAudio(target, resampler.outputFrames(frames))
+            if (!audio.isComplete()) write(reader, frames, resampler, audio, checkActive)
             audio
         }
     } catch (e: IOException) {
         throw EngineException(EngineFailure.AUDIO_UNREADABLE, e.javaClass.simpleName, e)
     }
 
-    private fun write(reader: WavReader, resampler: Resampler, audio: SpeechAudio, checkActive: () -> Unit) {
+    /** [make] 가 만든 것과 만들다 만 것을 지운다. */
+    fun discard(target: File) {
+        target.delete()
+        partOf(target).delete()
+    }
+
+    private fun partOf(target: File) = File(target.path + ".part")
+
+    private fun write(reader: WavReader, frames: Long, resampler: Resampler, audio: SpeechAudio, checkActive: () -> Unit) {
         if (audio.totalSamples == 0L) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "소리가 없다")
         if (audio.bytes > MAX_WAV_BYTES) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "한 번에 다룰 수 있는 길이를 넘었다")
-        val partial = File(audio.file.path + ".part")
+        val partial = partOf(audio.file)
         // 앞서 쓰다 만 것이 차지한 자리부터 돌려받는다.
         partial.delete()
         val directory = checkNotNull(audio.file.absoluteFile.parentFile)
@@ -51,7 +63,7 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
         try {
             FileOutputStream(partial).channel.use { channel ->
                 channel.writeFully(header(audio.totalSamples))
-                convert(reader, resampler, channel, checkActive)
+                convert(reader, frames, resampler, channel, checkActive)
                 channel.force(true)
             }
             if (!partial.renameTo(audio.file)) throw IOException("이름을 바꾸지 못했다")
@@ -60,7 +72,7 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
         }
     }
 
-    private fun convert(reader: WavReader, resampler: Resampler, channel: FileChannel, checkActive: () -> Unit) {
+    private fun convert(reader: WavReader, frames: Long, resampler: Resampler, channel: FileChannel, checkActive: () -> Unit) {
         val channels = reader.format.channels
         val pcm = ByteArray(FRAMES_PER_READ * reader.format.frameBytes)
         val shorts = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -73,17 +85,19 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
             out.asFloatBuffer().put(samples, 0, count)
             channel.writeFully(out)
         }
-        while (true) {
+        var remaining = frames
+        while (remaining > 0) {
             checkActive()
             val bytes = reader.read(pcm)
             if (bytes < 0) break
-            val frames = bytes / reader.format.frameBytes
-            for (frame in 0 until frames) {
+            val count = minOf(remaining, (bytes / reader.format.frameBytes).toLong()).toInt()
+            for (frame in 0 until count) {
                 var sum = 0
                 for (channelIndex in 0 until channels) sum += shorts.get(frame * channels + channelIndex)
                 mono[frame] = sum / (FULL_SCALE * channels)
             }
-            resampler.process(mono, frames, sink)
+            resampler.process(mono, count, sink)
+            remaining -= count
         }
         resampler.finish(sink)
     }

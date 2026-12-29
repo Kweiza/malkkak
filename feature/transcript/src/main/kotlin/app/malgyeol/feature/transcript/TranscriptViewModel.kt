@@ -22,13 +22,14 @@ import app.malgyeol.core.database.model.RecordingDetail
 import app.malgyeol.core.database.model.SpeakerPick
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptEdit
-import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.database.model.TranscriptVersion
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.Processing
+import app.malgyeol.core.processing.ProcessingSettings
+import app.malgyeol.core.processing.TranscriptDefaults
 import app.malgyeol.feature.transcript.playback.RecordingPlayer
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -83,6 +84,7 @@ class TranscriptViewModel @AssistedInject constructor(
     transcripts: TranscriptRepository,
     private val transcriptEditor: TranscriptEditor,
     private val processing: Processing,
+    processingSettings: ProcessingSettings,
     val editor: RecordingEditor,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
@@ -98,6 +100,10 @@ class TranscriptViewModel @AssistedInject constructor(
         .whileVisible(DetailState.Loading)
 
     val folders: StateFlow<List<Folder>> = repository.observeFolders().whileVisible(emptyList())
+
+    /** 새로 전사할 때 먼저 골라 두는 방식. */
+    val defaultStyle: StateFlow<TranscriptStyle> =
+        processingSettings.defaults.map { it.style }.whileVisible(TranscriptDefaults().style)
 
     /** 몇 시간짜리 녹음은 처음 한 번 읽는 데 몇 초 걸린다. 그동안은 null. */
     val waveform: StateFlow<FloatArray?> = flow {
@@ -139,7 +145,7 @@ class TranscriptViewModel @AssistedInject constructor(
         viewModelScope.launch { repository.observeDetail(recordingId).first { it == null }; player.stopIfLoaded() }
     }
 
-    fun transcribe(style: TranscriptStyle) = processing.start(recordingId, TranscriptOptions(style = style))
+    fun transcribe(style: TranscriptStyle) = processing.start(recordingId, style)
 
     fun resumeProcessing() = processing.resume(recordingId)
 

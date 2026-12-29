@@ -17,16 +17,23 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 조각과 조각 사이에서 쉬어야 하는지. */
 interface ProcessingGate {
-    /** 쉬어야 할 까닭. 계속해도 되면 null. 모으기 시작하면 지금 값부터 나온다. */
+    /**
+     * 쉬어야 할 까닭. 계속해도 되면 null. 모으기 시작하면 지금 값부터 나온다.
+     *
+     * [PauseReason.CHARGER] 는 여기서 기다리지 말고 물러나라는 뜻이다. 기다리는 동안에도 배터리를 쓴다.
+     */
     val blockedBy: Flow<PauseReason?>
 }
 
 internal class DeviceGate @Inject constructor(
     @param:ApplicationContext private val context: Context,
     recorder: Recorder,
+    monitor: PowerMonitor,
 ) : ProcessingGate {
     override val blockedBy: Flow<PauseReason?> =
-        combine(recorder.state, thermalStatus()) { recording, heat -> blockedBy(recording.isBusy, heat) }.distinctUntilChanged()
+        combine(recorder.state, thermalStatus(), monitor.power) { recording, heat, power ->
+            blockedBy(recording.isBusy, heat, power)
+        }.distinctUntilChanged()
 
     private fun thermalStatus(): Flow<Int> = callbackFlow {
         val power = context.getSystemService(PowerManager::class.java)
@@ -38,8 +45,9 @@ internal class DeviceGate @Inject constructor(
 }
 
 /** 녹음이 먼저다. 추론이 CPU 를 다 쓰면 녹음이 표본을 놓칠 수 있다. */
-internal fun blockedBy(isRecording: Boolean, thermalStatus: Int): PauseReason? = when {
+internal fun blockedBy(isRecording: Boolean, thermalStatus: Int, power: Power): PauseReason? = when {
     isRecording -> PauseReason.RECORDING
+    power.isBelow(STOP_PERCENT) -> PauseReason.CHARGER
     thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> PauseReason.HEAT
     else -> null
 }

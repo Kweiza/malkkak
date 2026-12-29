@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -34,6 +32,7 @@ import app.malgyeol.core.ui.DestructiveDialog
 import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
+import app.malgyeol.core.ui.PanelDivider
 import app.malgyeol.core.ui.ScreenPadding
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.SwitchRow
@@ -144,7 +143,7 @@ private fun ModelSection(
     SectionTitle(title)
     Panel {
         rows.forEachIndexed { index, status ->
-            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            if (index > 0) PanelDivider()
             ModelRow(status, status.actions(canDownload), onAction = { onAction(status.spec.id, it) })
         }
     }

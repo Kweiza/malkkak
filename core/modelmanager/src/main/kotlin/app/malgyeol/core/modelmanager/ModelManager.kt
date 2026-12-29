@@ -175,6 +175,9 @@ class ModelManager internal constructor(
 
     suspend fun availableSpace(): Long = withContext(io) { space.available() }
 
+    /** 받다 만 것까지 모델이 차지한 자리. */
+    suspend fun usedSpace(): Long = withContext(io) { store.usedBytes() }
+
     private fun exclusively(id: ModelId, action: (ModelSpec) -> Unit) {
         val spec = catalog.find(id)
         scope.launch(io) {

@@ -4,8 +4,15 @@ import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.TranscriptStyle
 
-/** @property language null 이면 자동으로 알아낸다. */
-data class TranscriptOptions(val language: String? = "ko", val style: TranscriptStyle = TranscriptStyle.VERBATIM)
+/**
+ * @property language null 이면 자동으로 알아낸다.
+ * @property hasSpeakers 누가 말했는지도 나눈다. 아니면 모든 말의 화자가 「모름」이다.
+ */
+data class TranscriptOptions(
+    val language: String? = "ko",
+    val style: TranscriptStyle = TranscriptStyle.VERBATIM,
+    val hasSpeakers: Boolean = true,
+)
 
 /** 녹음 하나의 처리가 어디쯤인가. */
 sealed interface ProcessingStatus {

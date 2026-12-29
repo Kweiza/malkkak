@@ -15,7 +15,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:inference` | 엔진, 화자 배정, 확인된 모델의 인터페이스와 실패 종류. 순수 JVM | 없음 |
 | `:core:engine` | 위 인터페이스의 네이티브 구현. 추론 프로세스, AIDL, JNI | inference |
 | `:core:database` | Room 표와 마이그레이션, 저장소, 처리 대기열, 전사 고치기와 되돌리기, 용어 사전, 지우기 | common, inference |
-| `:core:processing` | 녹음 하나를 끝까지 처리하는 순서, 쉬기와 이어 하기, 처리 서비스와 알림 | common, audio, database, inference, ui |
+| `:core:processing` | 녹음 하나를 끝까지 처리하는 순서, 쉬기와 이어 하기, 자동 전사와 충전 대기, 처리 서비스와 알림, 처리 설정, 측정과 벤치마크(`measure`) | common, audio, database, inference, ui |
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
 | `:core:export` | 전사 결과를 TXT, SRT, VTT, JSON, Markdown 글로 만드는 순수 함수. 자기 입력 모델만 안다. 순수 JVM | 없음 |
@@ -24,14 +24,14 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, ui |
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 용어 사전 화면 | common, audio, database, inference, processing, ui |
 | `:feature:export` | 내보내기 화면, 고른 자리에 저장하기(화면을 떠나도 끝까지)와 공유하기 | common, database, export, importer, ui |
-| `:feature:settings` | 소리 처리와 전사 장치 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 앱 정보 | common, audio, inference, modelmanager, processing, ui |
+| `:feature:settings` | 설정, 모델 관리 화면과 첫 실행 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
 빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
 
 `native/` 에는 C++ 엔진 셋(`asr`, `diar`, `align`)과, 그것을 앱용으로 묶는 `native/CMakeLists.txt` 와 `native/jni` 가 있습니다.
 
-SPEC 12 의 `inference:*` 는 `:core:engine` 하나입니다. 두 엔진이 ggml 한 벌을 나눠 써야 해서 라이브러리가 하나이기 때문입니다. `domain:*`, `benchmark` 는 아직 없습니다.
+SPEC 12 의 `inference:*` 는 `:core:engine` 하나입니다. 두 엔진이 ggml 한 벌을 나눠 써야 해서 라이브러리가 하나이기 때문입니다. `benchmark` 는 `:core:processing` 의 `measure` 입니다. 처리와 같은 엔진 길을 써야 잰 값이 뜻이 있어 따로 나누지 않았습니다. `domain:*` 은 없습니다.
 
 ## 녹음
 
@@ -226,11 +226,39 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 `ProcessingService` 의 종류는 `mediaProcessing` 입니다. 소리 파일을 다른 꼴로 바꾸는 오래 걸리는 일에 쓰라고 만든 종류이고, 24시간에 6시간까지 돌며, 앱을 앞에 띄우면 다시 채워집니다([서비스 종류](https://developer.android.com/develop/background-work/services/fgs/service-types), [시간 제한](https://developer.android.com/develop/background-work/services/fgs/timeout), 2026-12-29 확인). 다 쓰면 저장한 자리에서 멈추고 알립니다. 이 종류가 없던 Android 14 에서는 `dataSync` 로 돕니다.
 `ServiceCompat.startForeground` 는 쓰지 않습니다. Android 14 에 있던 종류만 넘기고 `mediaProcessing` 을 지워, 시스템이 「종류 없음」으로 보고 앱을 죽입니다(에뮬레이터 API 37 에서 확인).
 
+### 저절로 전사하기
+
+녹음이 끝나면 `Processing.onRecorded` 가 설정과 배터리를 보고 정합니다. 처음에는 꺼져 있습니다. 전사가 배터리를 많이 쓰기 때문입니다(S24 Ultra 실측 12분에 6%).
+
+| 고른 것 | 하는 일 |
+|---|---|
+| 끔 | 아무것도 하지 않습니다 |
+| 충전할 때 | `CHARGER` 로 미뤄 두고 시스템 작업에 맡깁니다. 이미 꽂혀 있으면 시스템이 곧 부릅니다 |
+| 항상 | 처리 서비스를 바로 시작합니다. 충전하지 않는데 배터리가 20% 이하면 「충전할 때」처럼 미룹니다 |
+
+모델이 없으면 줄을 세우지 않습니다. 실패만 쌓이기 때문입니다.
+
+**쉬는 규칙**(직접 시작한 것도 같습니다, `ProcessingGate`):
+
+- 충전하지 않는데 배터리가 10% 이하: 기다리지 않고 멈춰 `CHARGER` 로 미룹니다. 기다리는 동안에도 배터리를 쓰기 때문입니다. 충전하면 저장한 자리부터 잇습니다.
+- Thermal Status 3(SEVERE) 이상: 엔진을 띄운 채 쉬었다가 식으면 잇습니다.
+- 녹음 중: 녹음이 끝날 때까지 쉽니다.
+
+`ChargingJob` 은 JobScheduler 의 「충전 중」 조건으로 불립니다. 뒤에 있는 앱은 포그라운드 서비스를 시작할 수 없어 작업 안에서 바로 돕니다. 시스템이 한 번에 10분쯤만 주므로 조각마다 저장한 자리에서 이어 갑니다. 재부팅해도 남습니다. 앱을 강제 종료하면 사라지므로 앱을 열 때 기다리는 것이 있으면 다시 맡깁니다. 처리 서비스와 작업과 벤치마크는 `EngineTurn` 하나를 나눠 써서 엔진이 두 번 뜨지 않습니다.
+
+끝나거나 멈추면 알립니다. 화면을 보고 있으면 알리지 않고, 못 본 사이의 일은 녹음마다 마지막 상태만 세어 알림 하나에 **개수만** 적습니다. 녹음 제목, 파일 이름, 전사한 글은 어느 알림에도 넣지 않습니다. 재생 알림과 잠금 화면에는 「녹음 듣는 중」이라고만 나옵니다.
+
+### 측정과 벤치마크
+
+`EngineMeter` 가 엔진이 내는 것을 흘려보내면서 잽니다. 처리와 벤치마크가 같은 자를 씁니다. 엔진이 알려 준 것(장치, 가속기의 몫, 정밀도, 런타임, 설정)과 시계, `/proc/<pid>/status` 의 `VmRSS`(1초마다), Thermal Status 뿐입니다. 모르는 값은 null 이고 화면에는 「모름」이라고 나옵니다. RTF 는 엔진이 계산한 시간만 셉니다. 저장하고 쉰 시간은 뺍니다. 단계마다 마지막 값 하나를 DataStore(`diagnostics`)에 둡니다.
+
+벤치마크는 앱에 든 FLEURS 세 문장(42.6초, 정답 있음)이나 사용자의 녹음(앞 5분)으로 한 번 돌립니다. 화면을 떠나면 멈춥니다. 뒤로 간 앱은 시스템이 늦춰 잰 값을 믿을 수 없습니다. 결과는 DB 에 넣지 않고, 내보내는 JSON 에는 녹음의 제목과 번호, 전사한 글이 없습니다. 정답이 없는 소리에는 CER 칸이 없고, DER 은 칸 자체가 없습니다.
+
 ### 모델과 장치 고르기
 
 처리기는 `VerifiedModels` 가 내준 파일만 엽니다. 구현은 `:app` 의 `InstalledVerifiedModels` 이고 아래 「모델」의 `InstalledModels` 를 그대로 옮깁니다. 처리기와 모델 관리는 서로 모릅니다. 엔진이 열지 못하면 `reportUnusable` 이 `verify` 를 불러 파일을 다시 확인하게 합니다. 쓸 모델은 `available` 의 맨 앞 하나이고, 열기에 실패했다고 다른 모델로 이어 하지 않습니다.
 
-전사 장치는 설정 > 전사와 화자 분리 > 연산 장치(`ProcessingSettings`)로 고릅니다. 기본은 CPU 이고 스레드는 6개(코어가 더 적으면 코어 수)입니다. S24 Ultra 에서 잰 결과입니다([ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) 「S24 Ultra 실측」). GPU 는 보이지만 고를 수 없습니다. F16 은 메모리 때문에 버티지 못했고, Q8_0 의 Vulkan 은 CPU 보다 느려 엔진이 막아 두었습니다. GPU 에서 쓸 모델이 생기면 `USABLE_TRANSCRIPTION_DEVICES` 에 더합니다. 엔진이 장치를 거절하면 실패로 보여 주고 CPU 로 몰래 바꾸지 않습니다. 하던 전사는 설정을 바꿔도 시작한 장치에서 마칩니다. 화자 분리는 CPU 뿐입니다.
+전사 장치는 설정 > 고급 설정과 진단 > 연산 장치(`ProcessingSettings`)로 고릅니다. 기본은 CPU 이고 스레드는 6개(코어가 더 적으면 코어 수)입니다. S24 Ultra 에서 잰 결과입니다([ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) 「S24 Ultra 실측」). GPU 는 보이지만 고를 수 없습니다. F16 은 메모리 때문에 버티지 못했고, Q8_0 의 Vulkan 은 CPU 보다 느려 엔진이 막아 두었습니다. GPU 에서 쓸 모델이 생기면 `USABLE_TRANSCRIPTION_DEVICES` 에 더합니다. 엔진이 장치를 거절하면 실패로 보여 주고 CPU 로 몰래 바꾸지 않습니다. 하던 전사는 설정을 바꿔도 시작한 장치에서 마칩니다. 화자 분리는 CPU 뿐입니다.
 
 ## 모델
 
@@ -266,7 +294,10 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 
 - `offline` 판의 합쳐진 manifest 에 `INTERNET` 이 없음을 `MergedManifestTest` 가 확인합니다. 이 시험은 허용한 권한 목록과 통째로 견주므로, 라이브러리가 새 권한을 끼워 넣어도 걸립니다.
 - `online` 판이 스스로 나가는 곳은 모델 저장소(Hugging Face) 하나이고, 사용자가 내려받기를 눌렀을 때만입니다. 파일 주소와 받을 자리만 보내고, 기기 이름이 든 기본 User-Agent 는 보내지 않습니다.
+- 에뮬레이터(API 37, 2026-12-29)에서 확인했습니다. offline 판의 uid 로 소켓을 열면 커널이 거절합니다(`Operation not permitted`). online 판은 녹음, 가져오기, 전사, 벤치마크, 설정을 쓰는 동안 시스템의 앱별 통신량이 0바이트였습니다. 같은 uid 로 일부러 보낸 몇백 바이트는 그 표에 잡혔습니다.
 - 자동 백업과 기기 옮기기에서 앱 자료를 모두 뺍니다.
+- 앱 잠금(`AppLock`, `LockHost`)은 시스템의 본인 확인 창(강한 생체 인증이나 화면 잠금)을 씁니다. 잠긴 동안 앱의 화면을 그리지 않습니다. 가리기만 하면 그 위에 뜨는 대화상자나 화면 읽기로 내용이 샙니다. 앱을 새로 띄우거나 떠난 지 1분이 지나면 잠기고, 켜 두면 최근 앱 목록의 미리 보기도 끕니다. 켜고 끌 때도 본인을 확인합니다. 화면 잠금이 없는 폰에서는 켤 수 없고, 켠 뒤에 화면 잠금을 없앴으면 물을 길이 없어 엽니다(없애는 데 이미 본인 확인이 듭니다).
+- Android Keystore 로 DB 와 녹음을 따로 암호화하는 것은 검토하고 하지 않았습니다. 앱 전용 저장소는 이미 화면 잠금에서 나온 열쇠로 암호화되어 있고(FBE), 다른 앱은 읽을 수 없습니다. Keystore 열쇠를 더해도 앱 권한을 얻은 공격자는 같은 열쇠를 부를 수 있어 막는 것이 거의 늘지 않습니다. 본인 확인에 묶은 열쇠를 쓰면 화면이 꺼진 동안 녹음을 쓰거나 전사할 수 없습니다. 재생과 이어 쓰기, 4GB 넘는 파일을 다시 만들어야 하고, 열쇠를 잃으면 녹음을 모두 잃습니다.
 - 녹음은 이 앱의 녹음 단추를 눌러야만 시작됩니다. 단추가 만드는 한 번짜리 `RecordingRequests` 가 없으면 녹음 화면은 그냥 닫힙니다. 다른 앱이 화면 주소를 담아 여는 것은 Navigation 2.10.2 도 걸러 주지만, 마이크를 켜는 일을 라이브러리의 판정에 맡기지 않습니다.
 - 녹음하는 동안 다른 앱이 같은 소리를 함께 받지 못하게 `setPrivacySensitive(true)` 를 줍니다.
 - 재생 세션에는 이 앱과 시스템만 붙을 수 있고, 밖에서는 녹음 id 만 받습니다. 파일 자리는 서비스 안에서만 풉니다.
@@ -324,6 +355,11 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 여러 파일 공유, 파일 고르기, 취소, 강제 종료, 공간 부족, 권한 없는 파일, 끊긴 파일, 녹음 중에 온 파일 | `app/e2e` `ImportFlowTest` (`verify_import.py --flow`) |
 | 로그에 예외 메시지나 글을 넘기는 코드가 없음 | `app` `LogRulesTest` |
 | 서비스가 요청을 빠뜨리지 않고 헛돌지 않게 끝남 | `core/common` `StartRequestsTest` |
+| 자동 전사의 갈림길, 설정의 언어와 화자 나누기, 알림의 글 | `core/processing` `AutoTranscriptionTest`, `ProcessingRulesTest` |
+| 벤치마크의 결과와 지우기, 글자 오류율, 할 수 없을 때 | `core/processing` `BenchmarkTest` |
+| 앱 잠금의 규칙 | `feature/settings` `AppLockTest` |
+| 저장공간 세기, 원본만 지우기 | `feature/settings` `StorageSurveyTest` |
+| 라이선스 문서의 표가 실제 의존성과 같음 | `app` `LicensesTest` |
 | 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |

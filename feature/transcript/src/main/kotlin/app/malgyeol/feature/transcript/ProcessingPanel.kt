@@ -27,6 +27,7 @@ import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.processing.label
 import app.malgyeol.core.processing.message
 import app.malgyeol.core.ui.ChoiceRow
 import app.malgyeol.core.ui.Panel
@@ -39,6 +40,7 @@ import app.malgyeol.core.ui.R as UiR
 internal fun ProcessingPanel(
     status: ProcessingStatus,
     hasModel: Boolean,
+    defaultStyle: TranscriptStyle,
     onStart: (TranscriptStyle) -> Unit,
     onStop: () -> Unit,
     onResume: () -> Unit,
@@ -48,7 +50,7 @@ internal fun ProcessingPanel(
     Panel {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
-                ProcessingStatus.None -> if (hasModel) StartForm(onStart) else MissingModel(onOpenModels)
+                ProcessingStatus.None -> if (hasModel) StartForm(defaultStyle, onStart) else MissingModel(onOpenModels)
                 is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onOpenModels)
                 ProcessingStatus.Done -> Unit
             }
@@ -65,8 +67,8 @@ private fun MissingModel(onOpenModels: () -> Unit) {
 }
 
 @Composable
-private fun StartForm(onStart: (TranscriptStyle) -> Unit) {
-    var style by rememberSaveable { mutableStateOf(TranscriptStyle.VERBATIM) }
+private fun StartForm(defaultStyle: TranscriptStyle, onStart: (TranscriptStyle) -> Unit) {
+    var style by rememberSaveable(defaultStyle) { mutableStateOf(defaultStyle) }
     TitleAndDescription(stringResource(R.string.transcript_waiting_title), stringResource(R.string.transcript_waiting_body))
     StylePicker(style) { style = it }
     Button({ onStart(style) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_start)) }
@@ -74,7 +76,7 @@ private fun StartForm(onStart: (TranscriptStyle) -> Unit) {
 
 @Composable
 private fun StylePicker(chosen: TranscriptStyle, onChoose: (TranscriptStyle) -> Unit) =
-    ChoiceRow(TranscriptStyle.entries, chosen, { stringResource(it.label) }, onChoose)
+    ChoiceRow(TranscriptStyle.entries, chosen, { stringResource(it.label()) }, onChoose)
 
 @Composable
 private fun Progress(
@@ -101,6 +103,10 @@ private fun Progress(
     if (status.waitsForUser) {
         Button(onResume, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_resume)) }
     } else {
+        // 충전기를 기다리는 중이다. 연결하면 저절로 이어지지만 기다리지 않아도 된다.
+        if (status is ProcessingStatus.Paused && status.reason == PauseReason.CHARGER) {
+            Button(onResume, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_start_now)) }
+        }
         TextButton(onStop, Modifier.fillMaxWidth()) { Text(stringResource(R.string.transcript_stop)) }
     }
     if (status is ProcessingStatus.Failed && status.failure in MODEL_FAILURES) {
@@ -110,8 +116,8 @@ private fun Progress(
 
 /** 다시 하면 지금 결과가 지워진다. 방식을 바꾸려고 다시 하는 일이 많아 여기서 함께 고른다. */
 @Composable
-internal fun RestartDialog(onRestart: (TranscriptStyle) -> Unit, onDismiss: () -> Unit) {
-    var style by rememberSaveable { mutableStateOf(TranscriptStyle.VERBATIM) }
+internal fun RestartDialog(defaultStyle: TranscriptStyle, onRestart: (TranscriptStyle) -> Unit, onDismiss: () -> Unit) {
+    var style by rememberSaveable(defaultStyle) { mutableStateOf(defaultStyle) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.transcript_restart_title)) },
@@ -141,16 +147,10 @@ internal val ProcessingStatus.waitsForUser: Boolean
         else -> false
     }
 
-private val TranscriptStyle.label: Int
-    @StringRes get() = when (this) {
-        TranscriptStyle.VERBATIM -> R.string.transcript_style_verbatim
-        TranscriptStyle.CLEAN -> R.string.transcript_style_clean
-    }
-
 private val ProcessingStatus.Unfinished.title: Int
     @StringRes get() = when (this) {
         is ProcessingStatus.Queued -> R.string.transcript_queued
-        is ProcessingStatus.Paused -> R.string.transcript_paused
+        is ProcessingStatus.Paused -> if (reason == PauseReason.CHARGER) R.string.transcript_waits_for_charger else R.string.transcript_paused
         is ProcessingStatus.Cancelled -> R.string.transcript_cancelled
         is ProcessingStatus.Running -> when (stage) {
             RunStage.TRANSCRIBE -> R.string.transcript_transcribing

@@ -9,6 +9,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import app.malgyeol.feature.transcript.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,9 @@ private const val SHORTEST_REPEAT_MILLIS = 500L
 
 /** 화면 하나가 녹음 하나를 듣는 손잡이. 재생 자체는 [PlaybackService] 가 한다. 메인 스레드에서만 쓴다. */
 class RecordingPlayer(context: Context, private val recordingId: String, scope: CoroutineScope) {
+    /** 알림과 잠금 화면에 나온다. 남이 볼 수 있어 녹음 제목은 넣지 않는다. */
+    private val notificationTitle = context.getString(R.string.transcript_playback_title)
+
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
@@ -91,30 +95,30 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     /** 다른 녹음이 이미 재생 중이면 그대로 두고, 사용자가 재생을 누를 때 이 녹음으로 바꾼다. */
     private val isLoaded: Boolean get() = controller?.currentMediaItem?.mediaId == recordingId
 
-    fun playOrPause(title: String) {
+    fun playOrPause() {
         val player = controller ?: return
         if (isLoaded && player.isPlaying) return player.pause()
-        if (needsLoading) load(player, title, startMillis = 0) else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (needsLoading) load(player, startMillis = 0) else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         player.play()
     }
 
     /** 되풀이하던 구간 밖으로 옮기면 되풀이를 그만둔다. */
-    fun seekTo(positionMillis: Long, title: String) {
+    fun seekTo(positionMillis: Long) {
         val player = controller ?: return
         _state.update { if (it.repeat?.contains(positionMillis) == false) it.copy(repeat = null) else it }
-        if (needsLoading) load(player, title, positionMillis) else player.seekTo(positionMillis)
+        if (needsLoading) load(player, positionMillis) else player.seekTo(positionMillis)
     }
 
-    fun playFrom(positionMillis: Long, title: String) {
-        seekTo(positionMillis, title)
+    fun playFrom(positionMillis: Long) {
+        seekTo(positionMillis)
         controller?.play()
     }
 
     fun nextRepeat() = _state.update { it.copy(repeat = it.repeat.next(_position.value)) }
 
-    fun playRepeating(range: RepeatRange, title: String) {
+    fun playRepeating(range: RepeatRange) {
         _state.update { it.copy(repeat = range) }
-        playFrom(range.startMillis, title)
+        playFrom(range.startMillis)
     }
 
     fun pause() {
@@ -140,12 +144,12 @@ class RecordingPlayer(context: Context, private val recordingId: String, scope: 
     private val needsLoading: Boolean get() = !isLoaded || _state.value.hasFailed
 
     /** 시작할 자리를 함께 넘긴다. 불러오라고 한 뒤에 따로 옮기면 서비스가 파일을 여는 사이에 그 자리가 지워져 처음부터 나온다. */
-    private fun load(player: MediaController, title: String, startMillis: Long) {
+    private fun load(player: MediaController, startMillis: Long) {
         _state.update { it.copy(hasFailed = false) }
         player.setMediaItem(
             MediaItem.Builder()
                 .setMediaId(recordingId)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(notificationTitle).build())
                 .build(),
             startMillis,
         )

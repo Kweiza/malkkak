@@ -6,6 +6,8 @@ import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.entity.ProcessingRunEntity
+import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.RunState
 import app.malgyeol.core.inference.ComputeDevice
@@ -18,6 +20,7 @@ import app.malgyeol.core.inference.EngineReport
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.ResumePoint
+import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeakerAttributor
 import app.malgyeol.core.inference.SpeechAudio
 import app.malgyeol.core.inference.TranscriptStyle
@@ -25,6 +28,8 @@ import app.malgyeol.core.inference.TranscriptionEngine
 import app.malgyeol.core.inference.TranscriptionRequest
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
+import app.malgyeol.core.processing.measure.EngineDiagnostics
+import app.malgyeol.core.processing.measure.EngineMeter
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -33,12 +38,24 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** 녹음 하나를 어떻게 끝냈나. */
+enum class Settled { DONE, FAILED, WAITS_FOR_CHARGER }
+
+/**
+ * 엔진을 쓸 차례. 처리와 벤치마크가 함께 쥔다. 앞서 멈춘 것이 모델을 다 내리기 전에 다음 것이 시작하지 않게 한다.
+ */
+@Singleton
+class EngineTurn @Inject constructor() {
+    val mutex = Mutex()
+}
 
 /**
  * 줄 선 단계를 하나씩 끝까지 돌린다: 전사 → 저장 → 전사 모델 내리기 → 화자 분리 → 화자 배정 → 저장.
@@ -57,14 +74,25 @@ class RecordingProcessor @Inject constructor(
     private val maker: SpeechAudioMaker,
     private val files: RecordingFiles,
     private val gate: ProcessingGate,
+    private val charger: ChargerWait,
+    private val turn: EngineTurn,
+    private val meter: EngineMeter,
+    private val diagnostics: EngineDiagnostics,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
-    /** 앞서 멈춘 것이 모델을 다 내리기 전에 다음 것이 시작하지 않게 한다. */
-    private val turn = Mutex()
-
-    /** 줄이 빌 때까지 돌린다. */
-    suspend fun drain() = turn.withLock {
-        while (true) process(repository.next() ?: break)
+    /** 줄이 빌 때까지 돌린다. 녹음 하나가 끝나거나 멈출 때마다 [onSettled] 를 부른다. 사용자가 취소한 것은 뺀다. */
+    suspend fun drain(onSettled: (recordingId: String, Settled) -> Unit = { _, _ -> }) = turn.mutex.withLock {
+        while (true) {
+            val run = repository.next() ?: break
+            process(run)
+            val settled = when (val status = repository.observeStatus(run.recordingId).first()) {
+                ProcessingStatus.Done -> Settled.DONE
+                is ProcessingStatus.Failed -> Settled.FAILED
+                is ProcessingStatus.Paused -> Settled.WAITS_FOR_CHARGER.takeIf { status.reason == PauseReason.CHARGER }
+                else -> null
+            }
+            if (settled != null) onSettled(run.recordingId, settled)
+        }
     }
 
     private suspend fun process(run: ProcessingRunEntity) = coroutineScope {
@@ -84,6 +112,9 @@ class RecordingProcessor @Inject constructor(
             execute(run)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: NeedsChargerException) {
+            repository.hold(run.recordingId, PauseReason.CHARGER, now())
+            charger.schedule()
         } catch (e: EngineException) {
             repository.fail(run.id, e, now())
         } catch (e: Exception) {
@@ -101,7 +132,7 @@ class RecordingProcessor @Inject constructor(
         val model = models.find(role) ?: throw EngineException(EngineFailure.MODEL_MISSING, role.name)
         val audio = withContext(io) {
             val context = currentCoroutineContext()
-            maker.make(files.audio(run.recordingId), files.speech(run.recordingId), context::ensureActive)
+            maker.make(files.audio(run.recordingId), files.speech(run.recordingId), checkActive = context::ensureActive)
         }
         val canContinue = run.processedSamples > 0 && run.engine?.modelSha256 == model.sha256
         val device = device(run, canContinue)
@@ -146,17 +177,21 @@ class RecordingProcessor @Inject constructor(
                 val placement = follow(run, model, from, transcription.transcribe(request)) {
                     repository.savePieces(run.id, it.output, it.resume.nextSample, now())
                 }
-                repository.finishTranscription(run.id, placement, now())
+                if (repository.hasDiarization(run.recordingId)) repository.finishTranscription(run.id, placement, now())
+                else assignSpeakers(run, placement, emptyFlow())
             }
             RunStage.DIARIZE -> {
                 val placement = follow(run, model, from, diarization.diarize(DiarizationRequest(model, audio, from))) {
                     repository.saveActivity(run.id, it.output, it.resume, now())
                 }
-                val attribution = attributor.attribute(repository.words(run.recordingId), repository.activity(run.id))
-                repository.finishDiarization(run, placement, attribution, now())
+                assignSpeakers(run, placement, repository.activity(run.id))
             }
         }
     }
+
+    /** 단어마다 화자를 붙이고 녹음을 끝맺는다. [activity] 가 비었으면 모두 「모름」이 된다. */
+    private suspend fun assignSpeakers(run: ProcessingRunEntity, placement: Placement, activity: Flow<SpeakerActivity>) =
+        repository.finishDiarization(run, placement, attributor.attribute(repository.words(run.recordingId), activity), now())
 
     /** 엔진이 내는 것을 차례로 저장한다. 저장하고 쉬는 동안에는 엔진도 기다린다. */
     private suspend fun <T> follow(
@@ -167,8 +202,9 @@ class RecordingProcessor @Inject constructor(
         save: suspend (EngineEvent.Chunk<T>) -> Unit,
     ): Placement {
         var placement: Placement? = null
+        val measured = meter.measure(events, model, from.nextSample) { diagnostics.save(run.stage, it) }
         try {
-            events.collect { event ->
+            measured.collect { event ->
                 when (event) {
                     is EngineEvent.Started -> {
                         if (from.nextSample > 0 && !run.isMadeBy(event.report)) throw StaleProgressException()
@@ -188,10 +224,11 @@ class RecordingProcessor @Inject constructor(
         return checkNotNull(placement) { "엔진이 끝을 알리지 않았다" }
     }
 
-    /** 뜨겁거나 녹음하는 동안 여기서 기다린다. */
+    /** 뜨겁거나 녹음하는 동안 여기서 기다린다. 배터리가 모자라면 기다리지 않고 물러난다. */
     private suspend fun rest(runId: Long) {
         var hasPaused = false
         gate.blockedBy.transformWhile { emit(it); it != null }.collect { reason ->
+            if (reason == PauseReason.CHARGER) throw NeedsChargerException()
             if (reason != null) {
                 hasPaused = true
                 repository.pause(runId, reason, now())
@@ -207,6 +244,9 @@ class RecordingProcessor @Inject constructor(
         const val TAG = "Processing"
     }
 }
+
+/** 배터리가 모자란다. 충전기를 꽂을 때까지 미룬다. */
+private class NeedsChargerException : Exception()
 
 /** 저장된 앞부분을 지금 엔진이 이어 갈 수 없다. 섞어 붙이지 않고 처음부터 다시 한다. */
 private class StaleProgressException : Exception()

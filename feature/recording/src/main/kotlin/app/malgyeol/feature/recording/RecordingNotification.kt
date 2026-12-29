@@ -18,7 +18,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import app.malgyeol.core.ui.R as UiR
 
-/** 녹음 알림. 잠금화면에서도 내용과 단추가 그대로 보인다. */
+/** 녹음 알림. 잠금화면에서도 단추를 쓸 수 있게 그대로 보인다. 그래서 녹음 제목을 넣지 않는다. */
 @Singleton
 class RecordingNotification @Inject constructor(@param:ApplicationContext private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -41,7 +41,6 @@ class RecordingNotification @Inject constructor(@param:ApplicationContext privat
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING)
             .setSmallIcon(UiR.drawable.ic_mic_fill)
             .setContentTitle(context.getString(active.headline()))
-            .setContentText(active?.title)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

@@ -11,6 +11,7 @@ import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.TranscriptRepository
+import app.malgyeol.core.database.model.LineSpeaker
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
@@ -37,6 +38,9 @@ import app.malgyeol.core.inference.TranscriptionRequest
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.inference.WordSpeaker
+import app.malgyeol.core.processing.measure.DeviceProbe
+import app.malgyeol.core.processing.measure.EngineDiagnostics
+import app.malgyeol.core.processing.measure.EngineMeter
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -47,6 +51,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -107,17 +112,35 @@ class RecordingProcessorTest {
         object : ProcessingGate {
             override val blockedBy: Flow<PauseReason?> = gate
         },
-        Dispatchers.IO,
+        object : ChargerWait {
+            override fun schedule() {
+                log += "충전 기다림"
+            }
+        },
+        EngineTurn(), EngineMeter(FakeProbe), diagnostics, Dispatchers.IO,
     )
 
+    /** 부를 때마다 시계가 10ms 간다. */
+    private object FakeProbe : DeviceProbe {
+        private var now = 0L
+        override fun clockMillis(): Long = synchronized(this) { now.also { now += 10 } }
+        override fun thermalStatus() = 1
+        override fun appMemoryBytes(): Long? = null
+        override fun engineMemoryBytes(): Long = 5_000
+    }
+
+    private val diagnostics by lazy {
+        EngineDiagnostics(PreferenceDataStoreFactory.create { folder.root.resolve("d.preferences_pb") })
+    }
+
     /** 5초짜리 녹음을 만들어 줄을 세운다. 가짜 엔진은 1초를 한 조각으로 본다. */
-    private suspend fun enqueue(id: String) {
+    private suspend fun enqueue(id: String, options: TranscriptOptions = TranscriptOptions()) {
         val format = PcmFormat(48_000)
         files.directory(id).mkdirs()
         val bytes = ByteArray(5 * format.bytesPerSecond) { (it * 7).toByte() }
         WavWriter.create(files.audio(id), format).run { append(bytes, bytes.size); finish() }
         recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
-        processing.enqueue(id, TranscriptOptions(), now = 0)
+        processing.enqueue(id, options, now = 0)
     }
 
     private suspend fun status(id: String) = processing.observeStatus(id).first()
@@ -213,6 +236,69 @@ class RecordingProcessorTest {
         withTimeout(20_000) { process.join() }
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
         assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1)
+    }
+
+    @Test
+    fun `배터리가 모자라면 기다리지 않고 물러나고, 충전하면 저장한 자리부터 잇는다`() = runBlocking<Unit> {
+        enqueue("a")
+        val settled = CopyOnWriteArrayList<Settled>()
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.CHARGER }
+        processor().drain { _, how -> settled += how }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.CHARGER))
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기", "충전 기다림").inOrder()
+        assertThat(settled).containsExactly(Settled.WAITS_FOR_CHARGER)
+        // 앱을 새로 켜거나 다른 녹음의 시간이 다 돼도 충전기를 계속 기다린다.
+        processing.requeueLeftBehind(now = 1)
+        processing.pauseAll(PauseReason.TIME_LIMIT, now = 1)
+        processing.requeueTimeLimited(now = 1)
+        assertThat(processing.next()).isNull()
+
+        gate.value = null
+        transcriber.onChunk = {}
+        processing.resume(checkNotNull(processing.nextHeld(PauseReason.CHARGER)), now = 2)
+        processor().drain { _, how -> settled += how }
+        assertThat(log[3]).isEqualTo("전사 열기 32000")
+        assertThat(settled).containsExactly(Settled.WAITS_FOR_CHARGER, Settled.DONE).inOrder()
+        assertThat(processing.nextHeld(PauseReason.CHARGER)).isNull()
+    }
+
+    @Test
+    fun `화자를 나누지 않기로 하면 전사만 하고 모든 말의 화자가 모름이다`() = runBlocking<Unit> {
+        enqueue("a", TranscriptOptions(hasSpeakers = false))
+        processor().drain()
+        assertThat(log).containsExactly("전사 열기 0", "전사 닫기").inOrder()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done)
+        val transcript = transcripts.observe("a").first()
+        assertThat(transcript.lines.joinToString(" ") { it.text }).isEqualTo("w0 w1 w2 w3 w4")
+        assertThat(transcript.lines.map { it.speaker }.distinct()).containsExactly(LineSpeaker.Unknown)
+        assertThat(transcript.speakers).isEmpty()
+    }
+
+    @Test
+    fun `끝까지 간 단계마다 잰 값을 남긴다`() = runBlocking<Unit> {
+        enqueue("a")
+        assertThat(diagnostics.observe(RunStage.TRANSCRIBE).first()).isNull()
+        processor().drain()
+        val measured = diagnostics.observe(RunStage.TRANSCRIBE).first()!!
+        assertThat(measured.modelSha256).isEqualTo("aaa")
+        assertThat(measured.device).isEqualTo(ComputeDevice.CPU)
+        assertThat(measured.openMillis).isEqualTo(10)
+        assertThat(measured.computeMillis).isEqualTo(50) // 조각 다섯. 저장한 시간은 세지 않는다.
+        assertThat(measured.audioMillis).isEqualTo(5_000)
+        assertThat(measured.realTimeFactor).isEqualTo(0.01)
+        assertThat(measured.peakMemoryBytes).isEqualTo(5_000)
+        assertThat(diagnostics.observe(RunStage.DIARIZE).first()!!.modelId).isEqualTo("diar")
+
+        // 마지막 조각을 저장한 뒤에 멈췄다 이으면 새로 처리할 것이 없다. 그 0초짜리로 덮지 않는다.
+        enqueue("b")
+        transcriber.onChunk = { if (it == 4) gate.value = PauseReason.CHARGER }
+        processor().drain()
+        gate.value = null
+        transcriber.onChunk = {}
+        processing.resume("b", now = 1)
+        processor().drain()
+        assertThat(status("b")).isEqualTo(ProcessingStatus.Done)
+        assertThat(diagnostics.observe(RunStage.TRANSCRIBE).first()).isEqualTo(measured)
     }
 
     @Test
@@ -372,8 +458,11 @@ class RecordingProcessorTest {
 
     private object FakeAttributor : SpeakerAttributor {
         override suspend fun attribute(words: List<RecognizedWord>, activity: Flow<SpeakerActivity>) = Attribution(
-            words.indices.map { WordSpeaker(it % 2, 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null) },
-            words.mapIndexed { i, word -> SpokenUtterance(i % 2, i, 1, 0, 0, word.startMillis, word.endMillis) },
+            words.indices.map { WordSpeaker(activity.slot(it), 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null) },
+            words.mapIndexed { i, word -> SpokenUtterance(activity.slot(i), i, 1, 0, 0, word.startMillis, word.endMillis) },
         )
+
+        /** 근거가 없으면 누구라고 하지 않는다. */
+        private suspend fun Flow<SpeakerActivity>.slot(word: Int): Int? = if (firstOrNull() == null) null else word % 2
     }
 }

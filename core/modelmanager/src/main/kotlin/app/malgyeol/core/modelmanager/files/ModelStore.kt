@@ -150,6 +150,9 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
         listOf(part(spec), journal(spec), problem(spec)).forEach(File::delete)
     }
 
+    /** 받다 만 것까지 모델이 차지한 자리. */
+    fun usedBytes(): Long = root.walk().filter(File::isFile).sumOf(File::length)
+
     private companion object {
         const val RECEIPT = "receipt.json"
     }

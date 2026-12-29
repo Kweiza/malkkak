@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Network
-import app.malgyeol.core.modelmanager.InstallRequest
 import app.malgyeol.core.modelmanager.InstallResult
 import app.malgyeol.core.modelmanager.ModelManager
 import app.malgyeol.core.modelmanager.catalog.ModelId

@@ -53,17 +53,30 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     fun observeStatuses(): Flow<Map<String, ProcessingStatus>> =
         dao.observeAll().map { runs -> runs.groupBy { it.recordingId }.mapValues { statusOf(it.value) } }.distinctUntilChanged()
 
-    /** 처음부터 처리하도록 줄을 세운다. 앞서 만든 결과가 있으면 지운다. */
-    suspend fun enqueue(recordingId: String, options: TranscriptOptions, now: Long) = dao.replaceRuns(
-        recordingId,
-        listOf(
-            ProcessingRunEntity(
-                recordingId = recordingId, stage = RunStage.TRANSCRIBE,
-                language = options.language, style = options.style, createdAt = now, updatedAt = now,
+    /**
+     * 처음부터 처리하도록 줄을 세운다. 앞서 만든 결과가 있으면 지운다.
+     *
+     * @param holdFor 있으면 줄에 세우지 않고 이 까닭으로 멈춰 둔다. [resume] 이 줄에 세운다.
+     */
+    suspend fun enqueue(recordingId: String, options: TranscriptOptions, now: Long, holdFor: PauseReason? = null) {
+        val state = if (holdFor == null) RunState.QUEUED else RunState.PAUSED
+        fun run(stage: RunStage) = ProcessingRunEntity(
+            recordingId = recordingId, stage = stage, state = state, pauseReason = holdFor, createdAt = now, updatedAt = now,
+        )
+        dao.replaceRuns(
+            recordingId,
+            listOfNotNull(
+                run(RunStage.TRANSCRIBE).copy(language = options.language, style = options.style),
+                run(RunStage.DIARIZE).takeIf { options.hasSpeakers },
             ),
-            ProcessingRunEntity(recordingId = recordingId, stage = RunStage.DIARIZE, createdAt = now, updatedAt = now),
-        ),
-    )
+        )
+    }
+
+    /** 끝나지 않은 단계를 줄에서 빼 멈춰 둔다. 저장한 자리는 남는다. */
+    suspend fun hold(recordingId: String, reason: PauseReason, now: Long) = dao.hold(recordingId, reason.name, now)
+
+    /** [reason] 으로 멈춰 둔 녹음 가운데 가장 먼저 청한 것. */
+    suspend fun nextHeld(reason: PauseReason): String? = dao.nextHeld(reason.name)
 
     /** 저장한 자리는 남는다. */
     suspend fun cancel(recordingId: String, now: Long) = dao.cancel(recordingId, now)
@@ -144,6 +157,9 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     suspend fun finishTranscription(runId: Long, placement: Placement, now: Long) =
         dao.finish(runId, placement.device, placement.acceleratorShare, now)
 
+    /** 이 녹음의 화자도 나누기로 했는지. */
+    suspend fun hasDiarization(recordingId: String): Boolean = dao.run(recordingId, RunStage.DIARIZE) != null
+
     /** 전사 단계가 낸 단어. 순서가 [Attribution] 의 순서다. */
     suspend fun words(recordingId: String): List<RecognizedWord> =
         dao.words(transcription(recordingId)).map { RecognizedWord(it.text, it.startMillis, it.endMillis) }
@@ -157,7 +173,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
         }
     }
 
-    /** 단어마다 정한 화자와 발화를 저장하고 화자 분리를 끝맺는다. 한 트랜잭션이다. */
+    /** 단어마다 정한 화자와 발화를 저장하고 마지막 단계인 [run] 을 끝맺는다. 한 트랜잭션이다. */
     suspend fun finishDiarization(run: ProcessingRunEntity, placement: Placement, attribution: Attribution, now: Long) {
         val transcription = transcription(run.recordingId)
         val untimed = dao.untimedPieces(transcription)

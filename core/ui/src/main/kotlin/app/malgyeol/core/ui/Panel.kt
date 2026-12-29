@@ -3,6 +3,7 @@ package app.malgyeol.core.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -206,6 +207,19 @@ fun RadioRow(
         RadioButton(isSelected, onClick = null, enabled = isEnabled)
         TitleAndDescription(title, description, Modifier.weight(1f))
     }
+}
+
+/** 누르면 다른 화면이나 창이 열리는 한 줄. */
+@Composable
+fun LinkRow(title: String, description: String?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 72.dp)
+            .padding(horizontal = PanelPadding, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { TitleAndDescription(title, description) }
 }
 
 /** Material 이 정한, 쓸 수 없는 것의 흐림. */

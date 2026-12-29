@@ -22,9 +22,14 @@ import app.malgyeol.feature.recording.RecordingOutcomeHost
 import app.malgyeol.feature.recording.RecordingRequests
 import app.malgyeol.feature.recording.RecordingRoute
 import app.malgyeol.feature.recording.RecoveryNoticeHost
+import app.malgyeol.feature.settings.SettingsPlace
 import app.malgyeol.feature.settings.SettingsRoute
+import app.malgyeol.feature.settings.advanced.BenchmarkRoute
+import app.malgyeol.feature.settings.advanced.DiagnosticsRoute
+import app.malgyeol.feature.settings.licenses.LicensesRoute
 import app.malgyeol.feature.settings.models.ModelGuideHost
 import app.malgyeol.feature.settings.models.ModelsRoute
+import app.malgyeol.feature.settings.storage.StorageRoute
 import app.malgyeol.feature.transcript.TranscriptRoute
 import kotlinx.serialization.Serializable
 
@@ -34,6 +39,10 @@ import kotlinx.serialization.Serializable
 @Serializable private data class Export(val recordingId: String)
 @Serializable private data object Settings
 @Serializable private data object Models
+@Serializable private data object Storage
+@Serializable private data object Licenses
+@Serializable private data object Diagnostics
+@Serializable private data object Speed
 
 private const val TRANSITION_MILLIS = 260
 
@@ -68,8 +77,23 @@ fun MalgyeolNavigation(requests: RecordingRequests, navigation: NavHostControlle
             TranscriptRoute(id, onClose = close, onExport = { openExport(id) }, onOpenModels = openModels)
         }
         composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = { navigation.popBackStack() }) }
-        composable<Settings> { SettingsRoute(onClose = close, onOpenModels = openModels) }
-        composable<Models> { ModelsRoute(onClose = { navigation.popBackStack() }) }
+        val back: () -> Unit = { navigation.popBackStack() }
+        composable<Settings> {
+            SettingsRoute(onClose = close, onOpen = { place ->
+                val route: Any = when (place) {
+                    SettingsPlace.MODELS -> Models
+                    SettingsPlace.STORAGE -> Storage
+                    SettingsPlace.LICENSES -> Licenses
+                    SettingsPlace.DIAGNOSTICS -> Diagnostics
+                }
+                navigation.navigate(route) { launchSingleTop = true }
+            })
+        }
+        composable<Models> { ModelsRoute(onClose = back) }
+        composable<Storage> { StorageRoute(onClose = back, onOpenModels = openModels) }
+        composable<Licenses> { LicensesRoute(onClose = back) }
+        composable<Diagnostics> { DiagnosticsRoute(onClose = back, onBenchmark = { navigation.navigate(Speed) { launchSingleTop = true } }) }
+        composable<Speed> { BenchmarkRoute(onClose = back) }
     }
 
     RecordingOutcomeHost(

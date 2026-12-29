@@ -3,10 +3,13 @@ package app.malgyeol.core.processing
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.TranscriptStyle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +30,26 @@ val TRANSCRIPTION_DEVICES = listOf(ComputeDevice.CPU, ComputeDevice.GPU)
  */
 val USABLE_TRANSCRIPTION_DEVICES = setOf(ComputeDevice.CPU)
 
+/** 고를 수 있는 말. 모델은 14개를 알지만 정확도를 잰 것은 한국어뿐이다. 이름이 그대로 저장된다. */
+enum class SpokenLanguage(val code: String?) {
+    KOREAN("ko"),
+    ENGLISH("en"),
+    JAPANESE("ja"),
+    CHINESE("zh"),
+
+    /** 모델이 알아낸다. */
+    AUTO(null),
+}
+
+/** 새로 시작하는 전사에 쓰는 값. */
+data class TranscriptDefaults(
+    val language: SpokenLanguage = SpokenLanguage.KOREAN,
+    val style: TranscriptStyle = TranscriptStyle.VERBATIM,
+    val hasSpeakers: Boolean = true,
+) {
+    fun toOptions() = TranscriptOptions(language.code, style, hasSpeakers)
+}
+
 private val Context.processingStore: DataStore<Preferences> by preferencesDataStore("processing")
 
 @Singleton
@@ -41,11 +64,40 @@ class ProcessingSettings internal constructor(
         usable.firstOrNull { it.name == saved[DEVICE] } ?: DEFAULT_TRANSCRIPTION_DEVICE
     }
 
+    /** 전사는 배터리를 많이 쓴다. 그래서 고르기 전에는 저절로 하지 않는다. */
+    val autoTranscription: Flow<AutoTranscription> = store.data.map { it.choice(AUTO, AutoTranscription.OFF) }
+
+    val defaults: Flow<TranscriptDefaults> = store.data.map { saved ->
+        TranscriptDefaults(
+            saved.choice(LANGUAGE, SpokenLanguage.KOREAN), saved.choice(STYLE, TranscriptStyle.VERBATIM), saved[SPEAKERS] ?: true,
+        )
+    }
+
     suspend fun setTranscriptionDevice(device: ComputeDevice) {
         store.edit { it[DEVICE] = device.name }
     }
 
+    suspend fun setAutoTranscription(choice: AutoTranscription) {
+        store.edit { it[AUTO] = choice.name }
+    }
+
+    suspend fun setDefaults(defaults: TranscriptDefaults) {
+        store.edit {
+            it[LANGUAGE] = defaults.language.name
+            it[STYLE] = defaults.style.name
+            it[SPEAKERS] = defaults.hasSpeakers
+        }
+    }
+
     private companion object {
         val DEVICE = stringPreferencesKey("transcription_device")
+        val AUTO = stringPreferencesKey("auto_transcription")
+        val LANGUAGE = stringPreferencesKey("language")
+        val STYLE = stringPreferencesKey("style")
+        val SPEAKERS = booleanPreferencesKey("has_speakers")
     }
 }
+
+/** 저장된 이름이 없거나 이 앱이 모르는 이름이면 [default]. */
+private inline fun <reified T : Enum<T>> Preferences.choice(key: Preferences.Key<String>, default: T): T =
+    enumValues<T>().firstOrNull { it.name == this[key] } ?: default

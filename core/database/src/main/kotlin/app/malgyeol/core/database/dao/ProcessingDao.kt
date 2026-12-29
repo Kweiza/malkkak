@@ -93,13 +93,30 @@ internal interface ProcessingDao {
             state = CASE WHEN idle_starts < :maxIdleStarts THEN 'QUEUED' ELSE 'PAUSED' END,
             pause_reason = CASE WHEN idle_starts < :maxIdleStarts THEN NULL ELSE 'INTERRUPTED' END,
             updated_at = :now
-        WHERE state IN ('RUNNING', 'PAUSED')
+        WHERE state IN ('RUNNING', 'PAUSED') AND pause_reason IS NOT 'CHARGER'
         """,
     )
     suspend fun requeueLeftBehind(maxIdleStarts: Int, now: Long)
 
-    @Query("UPDATE processing_runs SET state = 'PAUSED', pause_reason = :reason, updated_at = :now WHERE state IN ('RUNNING', 'PAUSED')")
+    /** 누가 돌리고 있는 것만 멈춘다. 사용자나 충전기를 기다리는 것은 그대로다. */
+    @Query(
+        """
+        UPDATE processing_runs SET state = 'PAUSED', pause_reason = :reason, updated_at = :now
+        WHERE state = 'RUNNING' OR (state = 'PAUSED' AND pause_reason IN ('HEAT', 'RECORDING'))
+        """,
+    )
     suspend fun pauseAll(reason: String, now: Long)
+
+    @Query(
+        """
+        UPDATE processing_runs SET state = 'PAUSED', pause_reason = :reason, updated_at = :now
+        WHERE recording_id = :recordingId AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
+        """,
+    )
+    suspend fun hold(recordingId: String, reason: String, now: Long)
+
+    @Query("SELECT recording_id FROM processing_runs WHERE state = 'PAUSED' AND pause_reason = :reason ORDER BY id LIMIT 1")
+    suspend fun nextHeld(reason: String): String?
 
     @Query(
         """

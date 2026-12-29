@@ -6,27 +6,44 @@ import android.util.Log
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.ProcessingRepository
-import app.malgyeol.core.database.model.TranscriptOptions
+import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.inference.ModelRole
+import app.malgyeol.core.inference.TranscriptStyle
+import app.malgyeol.core.inference.VerifiedModels
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** 화면이 처리를 시키는 자리. 줄을 세우고 서비스를 깨울 뿐, 돌리는 것은 [ProcessingService] 다. */
+/** 화면과 녹음기가 처리를 시키는 자리. 줄을 세우고 서비스를 깨울 뿐, 돌리는 것은 [ProcessingService] 와 [ChargingJob] 이다. */
 @Singleton
 class Processing @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val repository: ProcessingRepository,
+    private val settings: ProcessingSettings,
+    private val models: VerifiedModels,
+    private val power: PowerMonitor,
+    private val charger: ChargerWait,
+    private val leftBehind: LeftBehind,
+    private val notifications: ProcessingNotification,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
-    /** 이 프로세스에서 처음 한 번, 무엇을 돌리기 전에 앞선 프로세스가 남긴 것을 정리한다. */
-    private val leftBehind = scope.async(start = CoroutineStart.LAZY) { repository.requeueLeftBehind(now()) }
+    /** 처음부터 전사한다. 앞서 만든 결과가 있으면 지운다. 방식 말고는 설정에서 고른 것을 쓴다. */
+    fun start(recordingId: String, style: TranscriptStyle) = submit {
+        repository.enqueue(recordingId, settings.defaults.first().copy(style = style).toOptions(), now())
+    }
 
-    /** 처음부터 전사한다. 앞서 만든 결과가 있으면 지운다. */
-    fun start(recordingId: String, options: TranscriptOptions) = submit { repository.enqueue(recordingId, options, now()) }
+    /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 충전기를 기다린다. */
+    fun onRecorded(recordingId: String) = submit {
+        val defaults = settings.defaults.first()
+        val plan = planFor(settings.autoTranscription.first(), hasModels(defaults), power.power.first())
+        if (plan != AutoPlan.NOTHING) {
+            val holdFor = PauseReason.CHARGER.takeIf { plan == AutoPlan.WHEN_CHARGING }
+            repository.enqueue(recordingId, defaults.toOptions(), now(), holdFor)
+        }
+    }
 
     /** 멈췄거나 실패했거나 취소한 것을 저장한 자리부터 잇는다. */
     fun resume(recordingId: String) = submit { repository.resume(recordingId, now()) }
@@ -37,12 +54,21 @@ class Processing @Inject constructor(
     }
 
     /** 화면이 앞에 나왔다. 앱이 죽거나 시간이 다 되어 멈춘 일이 있으면 잇는다. */
-    fun onAppVisible() = submit { repository.requeueTimeLimited(now()) }
+    fun onAppVisible() {
+        notifications.clearSettled()
+        submit { repository.requeueTimeLimited(now()) }
+    }
+
+    private suspend fun hasModels(defaults: TranscriptDefaults): Boolean =
+        listOfNotNull(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION.takeIf { defaults.hasSpeakers })
+            .all { models.observe(it).first() != null }
 
     private fun submit(change: suspend () -> Unit) {
         scope.launch {
-            leftBehind.await()
+            leftBehind.settle()
             change()
+            // 시스템이 맡아 둔 작업은 앱을 강제 종료하면 사라진다. 기다리는 것이 있는데 없어졌으면 다시 맡긴다.
+            if (repository.nextHeld(PauseReason.CHARGER) != null) charger.schedule()
             if (repository.next() != null) wake()
         }
     }
