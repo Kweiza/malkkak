@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.PauseReason
@@ -25,6 +26,7 @@ import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.processing.StartChoice
+import app.malgyeol.core.processing.StartRefusal
 import app.malgyeol.core.processing.label
 import app.malgyeol.core.processing.message
 import app.malgyeol.core.processing.title
@@ -32,6 +34,7 @@ import app.malgyeol.core.ui.AppDialog
 import app.malgyeol.core.ui.ChoiceRow
 import app.malgyeol.core.ui.DialogAction
 import app.malgyeol.core.ui.DialogText
+import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.ProgressLine
@@ -39,6 +42,7 @@ import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.SwitchRow
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.core.ui.cancelAction
+import app.malgyeol.core.ui.sizeText
 import app.malgyeol.core.ui.tabular
 
 /**
@@ -176,6 +180,21 @@ internal fun RestartDialog(defaultStyle: TranscriptStyle, wordCount: Int, onRest
         DialogText(stringResource(R.string.transcript_restart_body))
         Column(Modifier.padding(start = SheetPadding, top = 16.dp, end = SheetPadding)) { StartOptions(choice, wordCount) { choice = it } }
     }
+}
+
+/** 비우라고 적을 크기. [sizeText] 가 줄여 적지 않게 10MB 로 올린다. 적힌 만큼만 비워도 모자라지 않다. */
+internal val StartRefusal.bytesToFree: Long get() = (shortBytes + 9_999_999) / 10_000_000 * 10_000_000
+
+/** 다시 전사하지 않은 까닭과, 지운 것이 없다는 것을 알린다. */
+@Composable
+internal fun RefusalDialog(refusal: StartRefusal, onDismiss: () -> Unit) {
+    val why = when (refusal.failure) {
+        EngineFailure.STORAGE_FULL ->
+            stringResource(R.string.transcript_refused_storage, LocalResources.current.sizeText(refusal.bytesToFree))
+        EngineFailure.MODEL_MISSING -> stringResource(R.string.transcript_refused_model)
+        else -> stringResource(refusal.failure.message())
+    }
+    NoticeDialog(stringResource(R.string.transcript_refused_title), stringResource(R.string.transcript_refused_body, why), onDismiss)
 }
 
 /** 화자를 나누기로 해 두었는데 그 모델이 없다. 몇십 분 걸려 전사한 뒤가 아니라 시작하기 전에 고르게 한다. */

@@ -29,6 +29,10 @@
     <string name="transcript_restart_title">처음부터 다시 전사할까요?</string>
     <string name="transcript_restart_body">지금 있는 글과 화자, 직접 고친 것까지 모두 지워져요. 되돌릴 수 없어요. 녹음은 그대로 남아요.</string>
     <string name="transcript_restart_action">지우고 다시 전사</string>
+    <string name="transcript_refused_title">다시 전사하지 않았어요</string>
+    <string name="transcript_refused_storage">저장공간이 모자라요. %1$s를 더 비운 뒤 다시 해 주세요.</string>
+    <string name="transcript_refused_model">전사 모델이 기기에 없어요. 모델을 설치한 뒤 다시 해 주세요.</string>
+    <string name="transcript_refused_body">%1$s 아무것도 지우지 않았어요.</string>
 
     <string name="transcript_percent">%1$d%%</string>
     <string name="transcript_playback_title">녹음 듣는 중</string>

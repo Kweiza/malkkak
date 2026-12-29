@@ -14,6 +14,9 @@ import android.os.Process
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import app.malgyeol.core.audio.PcmFormat
+import app.malgyeol.core.audio.capture.StoragePolicy
+import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.SpareSpace
@@ -25,6 +28,7 @@ import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.TranscriptOptions
+import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModel
@@ -66,6 +70,9 @@ class ProcessingTest {
     private val power = MutableStateFlow(Power(isPlugged = false, percent = 80))
     private var installed = setOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION)
     private var chargerWaits = 0
+    private var usableBytes = Long.MAX_VALUE
+    private val maker = SpeechAudioMaker { usableBytes }
+    private val refusals = CopyOnWriteArrayList<StartRefusal>()
 
     /** 앱에서는 이것이 앱을 죽인다. */
     private val crashes = CopyOnWriteArrayList<Throwable>()
@@ -89,8 +96,8 @@ class ProcessingTest {
                     chargerWaits++
                 }
             },
-            LeftBehind(repository, files, SpeechAudioMaker { Long.MAX_VALUE }, Dispatchers.IO),
-            ProcessingNotification(app), edits, scope,
+            LeftBehind(repository, files, maker, Dispatchers.IO),
+            ProcessingNotification(app), edits, maker, files, Dispatchers.IO, scope,
         )
     }
 
@@ -167,19 +174,74 @@ class ProcessingTest {
     fun `직접 시작할 때도 설정의 언어와 화자 나누기를 쓴다`() = runBlocking<Unit> {
         settings.changeDefaults { TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false) }
         recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
-        processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false))
+        usableBytes = 0 // 잃을 것이 없는 첫 전사는 줄을 세운다. 모자라면 처리기가 까닭과 함께 실패로 남긴다.
+        processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false), refusals::add)
         settle()
         val run = checkNotNull(repository.next())
         assertThat(run.language).isEqualTo("en")
         assertThat(run.style).isEqualTo(TranscriptStyle.CLEAN)
         assertThat(repository.hasDiarization("a")).isFalse()
+        assertThat(refusals).isEmpty()
+    }
+
+    @Test
+    fun `다시 전사해도 실패할 것이 뻔하면 앞서 만든 것을 지우지 않고 까닭을 알린다`() = runBlocking<Unit> {
+        addSound("a")
+        repository.enqueue("a", TranscriptOptions(), now = 0)
+        val made = checkNotNull(repository.next()).id // 글과 고친 것이 모두 여기에 매여 있어 함께 지워진다.
+        run("UPDATE processing_runs SET state = 'DONE'")
+        val restart = { processing.start("a", StartChoice(TranscriptStyle.CLEAN), refusals::add) }
+
+        // 앞선 프로세스가 만들어 둔 소리는 시작하면서 치우므로 있는 것으로 치지 않는다.
+        usableBytes = maker.make(files.audio("a"), files.speech("a")).totalSamples * 4
+        restart()
+        settle()
+        assertThat(refusals).containsExactly(StartRefusal(EngineFailure.STORAGE_FULL, shortBytes = StoragePolicy.RESERVE_BYTES + 44))
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+        assertThat(repository.observeRun(made).first()).isNotNull()
+        assertThat(isServiceStarted()).isFalse()
+
+        usableBytes = Long.MAX_VALUE
+        refusals.clear()
+        val sound = files.audio("a").readBytes()
+        files.audio("a").writeBytes(ByteArray(10))
+        restart()
+        settle()
+        assertThat(refusals).containsExactly(StartRefusal(EngineFailure.AUDIO_UNREADABLE))
+        assertThat(repository.observeRun(made).first()).isNotNull()
+
+        refusals.clear()
+        files.audio("a").writeBytes(sound)
+        installed = setOf(ModelRole.DIARIZATION)
+        restart()
+        settle()
+        assertThat(refusals).containsExactly(StartRefusal(EngineFailure.MODEL_MISSING))
+        assertThat(repository.observeRun(made).first()).isNotNull()
+
+        refusals.clear()
+        installed = setOf(ModelRole.TRANSCRIPTION)
+        restart()
+        settle()
+        assertThat(refusals).isEmpty()
+        assertThat(repository.observeRun(made).first()).isNull()
+        assertThat(status("a")).isInstanceOf(ProcessingStatus.Queued::class.java)
+        assertThat(isServiceStarted()).isTrue()
+        assertThat(edits.hasFailed.value).isFalse()
+    }
+
+    /** 1초짜리 소리가 있는 녹음. */
+    private suspend fun addSound(id: String) {
+        recordings.begin(NewRecording(id, "제목", 0, null, 48_000, 1))
+        files.directory(id).mkdirs()
+        val format = PcmFormat(48_000)
+        WavWriter.create(files.audio(id), format).run { append(ByteArray(format.bytesPerSecond), format.bytesPerSecond); finish() }
     }
 
     @Test
     fun `시킨 것을 적지 못하면 죽지 않고 알린다`() = runBlocking<Unit> {
-        recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
+        addSound("a")
         repository.enqueue("a", TranscriptOptions(), now = 0, holdFor = PauseReason.CHARGER)
-        val start = { processing.start("a", StartChoice(TranscriptStyle.CLEAN)) }
+        val start = { processing.start("a", StartChoice(TranscriptStyle.CLEAN), refusals::add) }
         val asked = listOf(start, { processing.resume("a") }, { processing.separateSpeakers("a") }, { processing.cancel("a") })
         for (ask in asked) {
             fillDisk()

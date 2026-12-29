@@ -4,10 +4,15 @@ import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.util.Log
 import app.malgyeol.core.common.ApplicationScope
+import app.malgyeol.core.common.IoDispatcher
+import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
+import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.inference.EngineException
+import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
@@ -15,12 +20,21 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.Serializable
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 전사를 시작할 때마다 고르는 것. */
 data class StartChoice(val style: TranscriptStyle, val usesWords: Boolean = true) : Serializable
+
+/**
+ * 다시 전사해도 끝내지 못할 것이 뻔해 시작하지 않았다. 앞서 만든 글은 그대로다.
+ *
+ * @property shortBytes 더 비워야 할 크기. 공간이 모자랄 때만 있다.
+ */
+data class StartRefusal(val failure: EngineFailure, val shortBytes: Long = 0)
 
 /**
  * 화면과 녹음기가 처리를 시키는 자리. 줄을 세우고 서비스를 깨울 뿐, 돌리는 것은 [ProcessingService] 와 [ChargingJob] 이다.
@@ -38,13 +52,36 @@ class Processing @Inject constructor(
     private val leftBehind: LeftBehind,
     private val notifications: ProcessingNotification,
     private val edits: EditRunner,
+    private val maker: SpeechAudioMaker,
+    private val files: RecordingFiles,
+    @param:IoDispatcher private val io: CoroutineDispatcher,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
-    /** 처음부터 전사한다. 앞서 만든 결과가 있으면 지운다. [choice] 에 없는 것은 설정에서 고른 것을 쓴다. */
-    fun start(recordingId: String, choice: StartChoice) = edits.launch {
+    /**
+     * 처음부터 전사한다. 앞서 만든 결과가 있으면 지운다. [choice] 에 없는 것은 설정에서 고른 것을 쓴다.
+     *
+     * 지울 것이 있는데 모델이 없거나 전사할 소리를 만들 수 없으면 아무것도 하지 않고 [onRefused] 를 부른다. 처음 하는 전사는 잃을 것이 없어
+     * 그대로 줄을 세운다. 확인한 뒤에 공간이 줄면 처리기가 다시 보고 실패로 끝내며, 그때 앞서 만든 것은 이미 없다.
+     */
+    fun start(recordingId: String, choice: StartChoice, onRefused: (StartRefusal) -> Unit) = edits.launch {
         submit {
+            // 앞선 프로세스가 남긴 소리를 치운 뒤에 본다. 곧 지울 것을 믿고 공간을 넘겨짚지 않는다.
+            val hasResult = repository.observeStatus(recordingId).first() != ProcessingStatus.None
+            val refusal = if (hasResult) refusalOf(recordingId) else null
+            if (refusal != null) return@submit onRefused(refusal)
             val options = settings.defaults.first().toOptions()
             repository.enqueue(recordingId, options.copy(style = choice.style, usesWords = choice.usesWords), now())
+        }
+    }
+
+    /** 처리기에서 실패할 것을 미리 본다. 공간은 처리기가 소리를 만들 때와 같은 규칙으로 센다. */
+    private suspend fun refusalOf(recordingId: String): StartRefusal? = withContext(io) {
+        if (models.find(ModelRole.TRANSCRIPTION) == null) return@withContext StartRefusal(EngineFailure.MODEL_MISSING)
+        try {
+            val shortBytes = maker.shortBytes(files.audio(recordingId), files.speech(recordingId))
+            if (shortBytes > 0) StartRefusal(EngineFailure.STORAGE_FULL, shortBytes) else null
+        } catch (e: EngineException) {
+            StartRefusal(e.failure)
         }
     }
 

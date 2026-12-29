@@ -4,8 +4,10 @@ import androidx.compose.runtime.mutableStateOf
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.processing.StartChoice
+import app.malgyeol.core.processing.StartRefusal
 import com.google.common.truth.Truth.assertThat
 import java.io.ByteArrayOutputStream
 import java.io.ObjectInputStream
@@ -38,6 +40,13 @@ class ReadingStateTest {
         assertThat(finding.chosenMatch).isEqualTo(matches[1])
         assertThat(finding.marked).containsExactly(matches[1])
         assertThat(finding(query = null).marked).isEmpty()
+    }
+
+    @Test
+    fun `적힌 만큼만 비워도 모자라지 않게 올려 적는다`() {
+        for ((short, told) in listOf(1L to 10_000_000L, 10_000_000L to 10_000_000L, 10_000_001L to 20_000_000L, 1_234_000_000L to 1_240_000_000L)) {
+            assertThat(StartRefusal(EngineFailure.STORAGE_FULL, short).bytesToFree).isEqualTo(told)
+        }
     }
 
     private fun setup(status: ProcessingStatus, hasSpeakerModel: Boolean = true, wantsSpeakers: Boolean = true) =

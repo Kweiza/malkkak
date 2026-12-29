@@ -34,14 +34,32 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
         read(source) { reader ->
             val frames = minOf(reader.frames, maxSeconds.toLong() * reader.format.sampleRateHz)
             val resampler = resampler(reader)
-            val audio = SpeechAudio(target, resampler.outputFrames(frames))
+            val audio = speech(target, resampler.outputFrames(frames))
             if (!audio.isComplete()) write(reader, frames, resampler, audio, checkActive)
             audio
         }
 
     /** [make] 가 만들 소리. 파일은 아직 없을 수 있다. */
     fun plan(source: File, target: File): SpeechAudio =
-        read(source) { reader -> SpeechAudio(target, resampler(reader).outputFrames(reader.frames)) }
+        read(source) { reader -> speech(target, resampler(reader).outputFrames(reader.frames)) }
+
+    private fun speech(target: File, samples: Long): SpeechAudio {
+        val audio = SpeechAudio(target, samples)
+        if (samples == 0L) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "소리가 없다")
+        if (audio.bytes > MAX_WAV_BYTES) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "한 번에 다룰 수 있는 길이를 넘었다")
+        return audio
+    }
+
+    /** [make] 를 끝까지 하려면 더 비워야 할 크기. 남은 공간을 재지 못하면 하나도 없는 것으로 본다. */
+    fun shortBytes(source: File, target: File): Long = shortBytes(plan(source, target))
+
+    /** 쓰다 만 것이 차지한 자리는 쓰기 전에 돌려받으므로 남은 것으로 센다. */
+    private fun shortBytes(audio: SpeechAudio): Long {
+        if (audio.isComplete()) return 0
+        val directory = checkNotNull(audio.file.absoluteFile.parentFile)
+        val wanted = audio.bytes - partOf(audio.file).length() + StoragePolicy.RESERVE_BYTES
+        return (wanted - usableBytes(directory)).coerceAtLeast(0)
+    }
 
     private fun <T> read(source: File, use: (WavReader) -> T): T = try {
         WavReader(source).use(use)
@@ -60,13 +78,10 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
     private fun partOf(target: File) = File(target.path + ".part")
 
     private fun write(reader: WavReader, frames: Long, resampler: Resampler, audio: SpeechAudio, checkActive: () -> Unit) {
-        if (audio.totalSamples == 0L) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "소리가 없다")
-        if (audio.bytes > MAX_WAV_BYTES) throw EngineException(EngineFailure.AUDIO_UNREADABLE, "한 번에 다룰 수 있는 길이를 넘었다")
         val partial = partOf(audio.file)
         // 앞서 쓰다 만 것이 차지한 자리부터 돌려받는다.
         partial.delete()
-        val directory = checkNotNull(audio.file.absoluteFile.parentFile)
-        if (usableBytes(directory) < audio.bytes + StoragePolicy.RESERVE_BYTES) {
+        if (shortBytes(audio) > 0) {
             throw EngineException(EngineFailure.STORAGE_FULL, "${audio.bytes} 바이트가 필요하다")
         }
         try {

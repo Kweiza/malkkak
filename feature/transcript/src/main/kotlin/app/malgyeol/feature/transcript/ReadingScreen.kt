@@ -90,6 +90,7 @@ internal fun ReadingScreen(
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val isRecorderBusy by viewModel.isRecorderBusy.collectAsStateWithLifecycle()
     val isSeparatingAsked by viewModel.isSeparatingAsked.collectAsStateWithLifecycle()
+    val refusal by viewModel.refusal.collectAsStateWithLifecycle()
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
 
     val rows = remember(page, selection?.speakerId) {
@@ -195,6 +196,7 @@ internal fun ReadingScreen(
             stringResource(R.string.transcript_separate_action), onConfirm = viewModel::separateSpeakersAnyway, onDismiss = { viewModel.isSeparatingAsked.value = false },
         )
     }
+    refusal?.let { RefusalDialog(it, onDismiss = { viewModel.refusal.value = null }) }
     overlay?.let { now ->
         Overlays(
             now, viewModel, page, shown?.markers.orEmpty(), setup, listening, start, onInstallModels, onOpen,

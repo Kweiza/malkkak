@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import com.google.common.truth.Truth.assertThat
+import java.util.regex.Pattern
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -50,6 +51,36 @@ class FullStorageFlowTest {
     }
 
     @Test
+    fun 다시_전사할_자리가_모자라면_고친_글을_지우지_않고_얼마를_비울지_알린다() {
+        app.seedRecording(TITLE, SECONDS, LINES)
+        app.launch()
+        app.tapText(TITLE)
+        app.tapDescription("1초 줄 더 보기")
+        app.tapText("글 고치기")
+        app.typeText(EDITED)
+        app.tapText("저장")
+        app.seeText(EDITED)
+
+        app.fillStorage(leaveBytes = 40L * 1024 * 1024)
+        restart()
+        app.seeText("다시 전사하지 않았어요")
+        app.see(By.text(Pattern.compile("저장공간이 모자라요\\. [23]0 MB를 더 비운 뒤 .*")))
+        app.tapText("확인")
+        app.seeText(EDITED)
+
+        app.freeStorage()
+        restart()
+        app.see(By.textStartsWith("모델 파일을 열지 못했어요"))
+        app.gone(By.text(EDITED))
+    }
+
+    private fun restart() {
+        app.scrollToText("처음부터 다시 전사")
+        app.tapText("처음부터 다시 전사")
+        app.tapText("지우고 다시 전사")
+    }
+
+    @Test
     fun 설정을_적지_못하면_알리고_값은_적혀_있던_그대로다() {
         app.launch()
         openSettings()
@@ -82,5 +113,6 @@ class FullStorageFlowTest {
         const val TITLE = "꽉 찬 날"
         const val SECONDS = 30
         val LINES = listOf(Spoken(0, 1_000 to "안녕하세요"))
+        const val EDITED = "안녕하십니까"
     }
 }

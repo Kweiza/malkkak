@@ -32,6 +32,7 @@ import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.Processing
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.StartChoice
+import app.malgyeol.core.processing.StartRefusal
 import app.malgyeol.feature.transcript.playback.RecordingPlayer
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -171,7 +172,10 @@ class TranscriptViewModel @AssistedInject constructor(
     /** 화자를 나누면 고친 것이 지워진다고 알리고 답을 기다린다. */
     val isSeparatingAsked = MutableStateFlow(false)
 
-    fun transcribe(choice: StartChoice) = processing.start(recordingId, choice)
+    /** 지금 글을 지우지 않으려고 다시 전사하지 않은 까닭. 화면이 한 번 알리고 치운다. */
+    val refusal = MutableStateFlow<StartRefusal?>(null)
+
+    fun transcribe(choice: StartChoice) = processing.start(recordingId, choice) { refusal.value = it }
 
     /** 글만 있는 녹음의 화자를 나눈다. 지워질 것이 있으면 먼저 묻는다. */
     fun separateSpeakers() = unlessEdited(::separateSpeakersAnyway)

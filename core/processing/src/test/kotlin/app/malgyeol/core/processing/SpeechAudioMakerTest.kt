@@ -1,6 +1,7 @@
 package app.malgyeol.core.processing
 
 import app.malgyeol.core.audio.PcmFormat
+import app.malgyeol.core.audio.capture.StoragePolicy
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
@@ -84,7 +85,33 @@ class SpeechAudioMakerTest {
         assertThat(full.failure).isEqualTo(EngineFailure.STORAGE_FULL)
         val missing = assertThrows(EngineException::class.java) { maker.make(File(folder.root, "없음.wav"), target) }
         assertThat(missing.failure).isEqualTo(EngineFailure.AUDIO_UNREADABLE)
+        // 머리만 남은 녹음은 만들어 보기 전에도 안다.
+        val empty = assertThrows(EngineException::class.java) { maker.plan(record(48_000, 2, 0), target) }
+        assertThat(empty.failure).isEqualTo(EngineFailure.AUDIO_UNREADABLE)
         assertThat(target.exists()).isFalse()
+    }
+
+    @Test
+    fun `모자란 크기를 만들 때와 같은 규칙으로 센다`() {
+        val source = record(48_000, 1, 48_000)
+        val wanted = 44 + 16_000 * 4 + StoragePolicy.RESERVE_BYTES
+        var usable = 0L // 공간을 재지 못했을 때도 0 이 온다.
+        val maker = SpeechAudioMaker { usable }
+        assertThat(maker.shortBytes(source, target)).isEqualTo(wanted)
+
+        usable = wanted - 1
+        assertThat(maker.shortBytes(source, target)).isEqualTo(1)
+        assertThrows(EngineException::class.java) { maker.make(source, target) }
+
+        // 쓰다 만 것은 먼저 지우므로 그 자리도 쓸 수 있다.
+        usable = wanted - 100
+        File(target.path + ".part").writeBytes(ByteArray(100))
+        assertThat(maker.shortBytes(source, target)).isEqualTo(0)
+
+        usable = wanted
+        maker.make(source, target)
+        usable = 0
+        assertThat(maker.shortBytes(source, target)).isEqualTo(0) // 이미 만들어 두었다.
     }
 
     @Test
