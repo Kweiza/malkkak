@@ -16,7 +16,8 @@ native/asr/build/host/mg-asr --model <모델.gguf> --backend metal 녹음.wav   
 
 scripts/asr/build_android.sh vulkan          # arm64-v8a, CPU + Vulkan. 정렬과 기호까지 검사
 scripts/asr/build_android.sh cpu
-ADB_SERIAL=<기기> scripts/asr/run_on_device.sh vulkan <모델.gguf> <WAV 목록> <결과 폴더>
+ADB_SERIAL=<기기> scripts/asr/run_on_device.py vulkan <모델.gguf> <WAV 목록> <결과 폴더>
+ADB_SERIAL=<기기> scripts/asr/device_session.sh <결과 폴더>   # 실기기 실측 전체. 끊기면 그대로 다시 돌린다
 ```
 
 입력은 16 kHz WAV 다. 샘플레이트 변환은 하지 않고 `MG_ASR_UNSUPPORTED_AUDIO` 로 거절한다.
