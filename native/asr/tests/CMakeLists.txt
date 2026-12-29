@@ -25,8 +25,18 @@ target_include_directories(test_redo PRIVATE ../include ../src)
 target_link_libraries(test_redo PRIVATE transcribe ggml)
 target_compile_definitions(test_redo PRIVATE MG_ASR_SEQUENCE_CAP=28 MG_RUNTIME_COMMIT="test")
 add_test(NAME redo COMMAND test_redo)
-set_tests_properties(model redo PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
-foreach(name IN ITEMS test_pcm_source test_word_list test_c_abi test_model test_redo)
+# encoder 를 밖에서 받는 길. 밖의 encoder 는 transcribe.cpp 의 안쪽 헤더로 만든 CPU encoder 가 대신한다.
+# 35초 조각은 한도에 걸리고 그 반은 거의 풀리게 잡아 다시 푸는 길도 지나간다.
+add_executable(test_host_encoder test_host_encoder.cpp cpu_encoder.cpp ../src/malgyeol_asr.cpp ../src/pcm_source.cpp
+    ${MG_ASR_WORD_SOURCES})
+target_include_directories(test_host_encoder PRIVATE ../include ../src
+    "${MG_TRANSCRIBE_SOURCE}/src" "${MG_TRANSCRIBE_SOURCE}/src/arch/cohere_v2")
+target_link_libraries(test_host_encoder PRIVATE transcribe ggml)
+target_compile_definitions(test_host_encoder PRIVATE MG_ASR_SEQUENCE_CAP=72 MG_RUNTIME_COMMIT="test")
+add_test(NAME host_encoder COMMAND test_host_encoder)
+set_tests_properties(model redo host_encoder PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
+foreach(name IN ITEMS test_pcm_source test_word_list test_c_abi test_model test_redo test_host_encoder)
     target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
 endforeach()

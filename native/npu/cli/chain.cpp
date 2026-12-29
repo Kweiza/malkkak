@@ -12,13 +12,12 @@
 #include <sstream>
 #include <stdexcept>
 
-#include "malgyeol_npu.h"
+#include "../src/relay.hpp"
 
 namespace {
 
+using mg::Buffer;
 using Clock = std::chrono::steady_clock;
-using Buffer = std::vector<char>;
-using Tensors = std::map<std::string, Buffer>;
 
 double milliseconds_since(Clock::time_point started) {
     return std::chrono::duration<double, std::milli>(Clock::now() - started).count();
@@ -60,12 +59,6 @@ void write_file(const std::string &path, const Buffer &data, size_t bytes) {
     if (!out.write(data.data(), static_cast<std::streamsize>(bytes))) throw std::runtime_error(path + " 을 쓰지 못했다");
 }
 
-struct Close {
-    void operator()(mg_npu *npu) const { mg_npu_close(npu); }
-    void operator()(mg_npu_graph *graph) const { mg_npu_unload(graph); }
-};
-using Graph = std::unique_ptr<mg_npu_graph, Close>;
-
 class Chain {
 public:
     Chain(const ChainOptions &options, const std::function<void(const std::string &)> &say) : options_(options), say_(say) {
@@ -78,106 +71,59 @@ public:
     }
 
     void run() {
-        std::vector<Graph> loaded;
-        if (options_.keep_loaded) {
-            for (const std::string &path : options_.graphs) loaded.push_back(load(path));
-        }
-        const size_t total = options_.items.size(), batch = options_.batch > 0 ? options_.batch : total;
+        mg::RelayCalls calls;
+        calls.input = [this](size_t item, const mg_npu_tensor &want) { return input(options_.items[item], want); };
+        calls.output = [this](size_t item, size_t graph, const mg_npu_tensor &made, const Buffer &data) {
+            if (wanted(made.name, graph + 1 == options_.graphs.size())) save(options_.items[item], made, data);
+        };
+        calls.event = [this](const mg::RelayEvent &event) { report(event); };
+        mg::Relay relay(npu_.get(), options_.graphs, options_.provider_options, options_.keep_loaded, calls);
+        const size_t total = options_.items.size(), batch = options_.batch > 0 ? static_cast<size_t>(options_.batch) : total;
         for (int turn = 0; turn < options_.repeat; ++turn) {
-            for (size_t begin = 0; begin < total; begin += batch) run_batch(loaded, begin, std::min(begin + batch, total));
+            for (size_t begin = 0; begin < total; begin += batch) relay.run(begin, std::min(begin + batch, total));
         }
+        std::ostringstream line;
+        line << "{\"event\": \"placement\", \"nodes_npu\": " << relay.placement().nodes_npu << ", \"nodes_cpu\": " << relay.placement().nodes_cpu << "}";
+        say_(line.str());
     }
 
 private:
-    // 그래프마다 [begin, end) 의 음성 조각을 연달아 돌린다. 그래프 사이의 텐서는 메모리에 둔다.
-    void run_batch(const std::vector<Graph> &loaded, size_t begin, size_t end) {
-        std::vector<Tensors> between(end - begin);
-        for (size_t g = 0; g < options_.graphs.size(); ++g) {
-            const std::string &path = options_.graphs[g];
-            Graph once = options_.keep_loaded ? nullptr : load(path);
-            mg_npu_graph *graph = options_.keep_loaded ? loaded[g].get() : once.get();
-            for (size_t i = begin; i < end; ++i) step(graph, path, options_.items[i], between[i - begin], g + 1 == options_.graphs.size());
-            if (once) unload(std::move(once), path);
-        }
-    }
-
-    void unload(Graph graph, const std::string &path) {
-        const auto started = Clock::now();
-        graph.reset();
+    void report(const mg::RelayEvent &event) const {
+        constexpr const char *kNames[] = {"load", "run", "unload"};
         std::ostringstream line;
-        line << "{\"event\": \"unload\", \"graph\": \"" << path << "\", \"ms\": " << milliseconds_since(started) << ", " << memory() << "}";
+        line << "{\"event\": \"" << kNames[event.kind] << "\", \"graph\": \"" << options_.graphs[event.graph] << "\", ";
+        if (event.kind == mg::RelayEvent::kRun) line << "\"item\": \"" << options_.items[event.item] << "\", ";
+        line << "\"ms\": " << event.ms << ", " << memory() << "}";
         say_(line.str());
     }
 
-    Graph load(const std::string &path) {
-        const auto started = Clock::now();
-        Graph graph(mg_npu_load(npu_.get(), path.c_str(), options_.provider_options.c_str()));
-        if (!graph) throw std::runtime_error(mg_npu_last_error());
-        std::ostringstream line;
-        line << "{\"event\": \"load\", \"graph\": \"" << path << "\", \"ms\": " << milliseconds_since(started) << ", " << memory() << "}";
-        say_(line.str());
-        return graph;
-    }
-
-    void step(mg_npu_graph *graph, const std::string &path, const std::string &item, Tensors &tensors, bool last) {
-        std::vector<const void *> inputs;
-        for (size_t i = 0; i < mg_npu_input_count(graph); ++i) {
-            const mg_npu_tensor want = mg_npu_input(graph, i);
-            auto found = tensors.find(want.name);
-            if (found == tensors.end()) {
-                const std::string file = options_.input_dir + "/" + item + "/" + want.name + ".f16";
-                found = tensors.emplace(want.name, read_file(file, want.bytes)).first;
-            }
-            if (found->second.size() != want.bytes) throw std::runtime_error(std::string(want.name) + " 의 크기가 그래프 사이에서 다르다");
-            inputs.push_back(found->second.data());
+    Buffer input(const std::string &item, const mg_npu_tensor &want) {
+        Buffer data = read_file(options_.input_dir + "/" + item + "/" + want.name + ".f16", want.bytes);
+        if (want.name == options_.rows_from) {
+            const auto *values = reinterpret_cast<const uint16_t *>(data.data());
+            rows_[item] = static_cast<size_t>(std::count_if(values, values + data.size() / sizeof(uint16_t), [](uint16_t v) { return v != 0; }));
         }
-        std::vector<Buffer> made;
-        std::vector<void *> outputs;
-        for (size_t i = 0; i < mg_npu_output_count(graph); ++i) made.emplace_back(mg_npu_output(graph, i).bytes);
-        for (Buffer &buffer : made) outputs.push_back(buffer.data());
-
-        const auto started = Clock::now();
-        if (mg_npu_run(graph, inputs.data(), outputs.data()) != 0) throw std::runtime_error(mg_npu_last_error());
-        const double elapsed = milliseconds_since(started);
-        const size_t rows = count_rows(tensors);
-        tensors.clear();  // 다음 그래프는 이 그래프의 출력과 파일의 입력만 쓴다. 긴 음성에서 조각마다 쌓이지 않게 한다
-        for (size_t i = 0; i < made.size(); ++i) {
-            const std::string name = mg_npu_output(graph, i).name;
-            if (wanted(name, last)) save(item, name, made[i], rows ? rows * (made[i].size() / mg_npu_output(graph, i).shape[1]) : made[i].size());
-            if (!last) tensors[name] = std::move(made[i]);
-        }
-        std::ostringstream line;
-        line << "{\"event\": \"run\", \"graph\": \"" << path << "\", \"item\": \"" << item << "\", \"ms\": " << elapsed << ", " << memory() << "}";
-        say_(line.str());
+        return data;
     }
 
     bool wanted(const std::string &name, bool last) const {
         if (options_.output_dir.empty()) return false;
         if (options_.save.empty()) return last;
-        for (const std::string &one : options_.save) {
-            if (one == name) return true;
-        }
-        return false;
+        return std::find(options_.save.begin(), options_.save.end(), name) != options_.save.end();
     }
 
-    // rows_from 이 가리키는 mask 에서 쓰는 걸음의 수. 정하지 않았으면 0.
-    size_t count_rows(const Tensors &tensors) const {
-        const auto mask = tensors.find(options_.rows_from);
-        if (mask == tensors.end()) return 0;
-        const auto *values = reinterpret_cast<const uint16_t *>(mask->second.data());
-        return static_cast<size_t>(std::count_if(values, values + mask->second.size() / sizeof(uint16_t), [](uint16_t v) { return v != 0; }));
-    }
-
-    void save(const std::string &item, const std::string &name, const Buffer &data, size_t bytes) const {
+    void save(const std::string &item, const mg_npu_tensor &made, const Buffer &data) const {
         const std::string folder = options_.output_dir + "/" + item;
         mkdir(options_.output_dir.c_str(), 0755);
         mkdir(folder.c_str(), 0755);
-        write_file(folder + "/" + name + ".f16", data, bytes);
+        const auto rows = rows_.find(item);  // rows_from 을 정했을 때만 있다
+        write_file(folder + "/" + made.name + ".f16", data, rows != rows_.end() ? rows->second * (data.size() / static_cast<size_t>(made.shape[1])) : data.size());
     }
 
     const ChainOptions &options_;
     const std::function<void(const std::string &)> &say_;
-    std::unique_ptr<mg_npu, Close> npu_;
+    mg::Npu npu_;
+    std::map<std::string, size_t> rows_;  // 음성 조각마다 쓰는 걸음의 수
 };
 
 std::vector<std::string> split(std::istream &in, char separator) {

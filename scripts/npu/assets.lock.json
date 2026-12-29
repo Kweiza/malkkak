@@ -11,12 +11,6 @@
     "sha256": "a232f448629c0207532193d72d16640c6f46eb5712cc5cdcfb63681278b2133a",
     "unpack": "aar/ep"
   },
-  "onnxruntime-android-1.30.0.aar": {
-    "license": "MIT",
-    "url": "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar",
-    "sha256": "e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1",
-    "unpack": "aar/ort"
-  },
   "onnxruntime_qnn-2.9.0-cp312-cp312-manylinux_2_35_x86_64.whl": {
     "license": "MIT, 안의 QNN 라이브러리는 Qualcomm AI Stack License",
     "url": "https://pypi.org/pypi/onnxruntime-qnn/2.9.0/json",

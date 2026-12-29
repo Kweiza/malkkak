@@ -25,6 +25,12 @@ typedef struct mg_npu_tensor {
     size_t bytes;
 } mg_npu_tensor;
 
+// 그래프의 연산이 실제로 놓인 자리. 문맥 바이너리는 하나가 연산 하나로 세어진다.
+typedef struct mg_npu_placement {
+    int64_t nodes_npu;
+    int64_t nodes_cpu;
+} mg_npu_placement;
+
 // 실패하면 NULL 이고 mg_npu_last_error 가 까닭을 말한다(스레드마다 따로).
 MG_NPU_API const char *mg_npu_last_error(void);
 
@@ -36,6 +42,8 @@ MG_NPU_API void mg_npu_close(mg_npu *npu);
 // options 는 QNN EP 옵션을 「이름=값」으로 적어 줄바꿈으로 이은 것. NULL 이면 기본값이다.
 MG_NPU_API mg_npu_graph *mg_npu_load(mg_npu *npu, const char *path, const char *options);
 MG_NPU_API void mg_npu_unload(mg_npu_graph *graph);
+
+MG_NPU_API mg_npu_placement mg_npu_get_placement(const mg_npu_graph *graph);
 
 MG_NPU_API size_t mg_npu_input_count(const mg_npu_graph *graph);
 MG_NPU_API size_t mg_npu_output_count(const mg_npu_graph *graph);

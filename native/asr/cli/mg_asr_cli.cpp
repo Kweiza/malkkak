@@ -3,7 +3,12 @@
 // 파일마다 JSON 한 줄을 표준 출력에 쓴다. reference/asr/transcribe_official.py 와
 // 같은 칸을 쓰므로 bench/asr 가 둘을 똑같이 읽는다.
 #include "malgyeol_asr.h"
+#include "malgyeol_npu_encoder.h"
 
+#include <dlfcn.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -11,8 +16,10 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -27,6 +34,12 @@ constexpr const char * kUsage =
     "  --start-sample N             이 샘플부터 이어서 전사\n"
     "  --scratch <폴더>             임시 PCM 을 둘 곳\n"
     "  --words 파일                 자주 쓰는 단어. 한 줄에 하나, 발음 별칭은 탭으로 나눠 뒤에 쓴다\n"
+    "  --npu <폴더>                 encoder 를 NPU 에서. part0_ctx.onnx ... 이 있는 폴더. Android 만\n"
+    "  --npu-lib <폴더>             libmalgyeol_npu.so 와 그것이 쓰는 라이브러리가 있는 폴더\n"
+    "  --npu-batch N                한 번에 NPU 로 보낼 조각 수. 기본 0(라이브러리가 정함)\n"
+    "  --npu-options <이름=값,...>  QNN EP 옵션. 기본은 라이브러리가 정함\n"
+    "  --npu-or-cpu                 NPU 가 실패하면 까닭을 알리고 거기서부터 CPU 로 잇는다\n"
+    "  --rest-file <파일>           이 파일이 있는 동안 조각 사이에서 쉰다(기기가 뜨거울 때)\n"
     "  --pieces                     조각별 구간, 글, 끝난 시각도 쓴다. 다시 푼 조각은 처음 글과 토막까지\n"
     "  --verbose                    런타임 로그를 표준 오류로\n";
 
@@ -41,6 +54,12 @@ struct Options {
     std::string              words;
     bool                     pieces       = false;
     bool                     verbose      = false;
+    std::string              rest_file;
+    std::string              npu_model;
+    std::string              npu_library = ".";
+    std::string              npu_options;
+    int                      npu_batch  = 0;
+    bool                     npu_or_cpu = false;
     std::vector<std::string> files;
 };
 
@@ -102,6 +121,19 @@ Options parse(int argc, char ** argv) {
             options.scratch = value();
         } else if (arg == "--words") {
             options.words = value();
+        } else if (arg == "--npu") {
+            options.npu_model = value();
+        } else if (arg == "--npu-lib") {
+            options.npu_library = value();
+        } else if (arg == "--npu-batch") {
+            options.npu_batch = std::atoi(value().c_str());
+        } else if (arg == "--npu-options") {
+            options.npu_options = value();
+            std::replace(options.npu_options.begin(), options.npu_options.end(), ',', '\n');
+        } else if (arg == "--npu-or-cpu") {
+            options.npu_or_cpu = true;
+        } else if (arg == "--rest-file") {
+            options.rest_file = value();
         } else if (arg == "--pieces") {
             options.pieces = true;
         } else if (arg == "--verbose") {
@@ -114,6 +146,9 @@ Options parse(int argc, char ** argv) {
     }
     if (options.model.empty() || options.files.empty()) {
         usage_error("모델과 WAV 가 있어야 한다");
+    }
+    if (!options.npu_model.empty() && options.backend != MG_ASR_BACKEND_CPU) {
+        usage_error("--npu 면 나머지는 CPU 에서 돈다. --backend 를 함께 쓸 수 없다");
     }
     return options;
 }
@@ -172,13 +207,28 @@ struct Progress {
     bool                show    = false;
     double              started = 0;
     std::vector<double> finished;  // 조각마다
+    std::string         rest_file;
+    double              rested = 0;
 };
 
 // SIGTERM 을 받으면 하던 조각을 버리고 끝난 조각까지의 결과를 쓴 뒤 멈춘다.
-mg_asr_cancel_token * g_stop = nullptr;
+mg_asr_cancel_token *      g_stop    = nullptr;
+volatile std::sig_atomic_t g_stopped = 0;
 
 void on_terminate(int) {
+    g_stopped = 1;
     mg_asr_cancel(g_stop);
+}
+
+// 부르는 쪽이 쉬는 길은 on_piece 에서 돌아가지 않는 것이다. 앞서 돌던 묶음까지만 끝나고 새로 시작하지 않는다.
+void rest(Progress & progress) {
+    const double began = uptime_seconds();
+    bool         any   = false;
+    while (!progress.rest_file.empty() && g_stopped == 0 && access(progress.rest_file.c_str(), F_OK) == 0) {
+        any = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    progress.rested += any ? uptime_seconds() - began : 0;
 }
 
 std::string quoted(const char * text) {
@@ -256,6 +306,15 @@ void print_changes(const mg_asr_result * result) {
     std::printf("], ");
 }
 
+const char * state_name(mg_asr_status status) {
+    switch (status) {
+        case MG_ASR_OK: return "ok";
+        case MG_ASR_CANCELLED: return "cancelled";
+        case MG_ASR_ENCODER_FAILED: return "encoder_failed";
+        default: return "truncated";
+    }
+}
+
 void print_result(const std::string &         file,
                   mg_asr_status               status,
                   const mg_asr_result *       result,
@@ -267,9 +326,8 @@ void print_result(const std::string &         file,
     const mg_asr_stats   stats    = mg_asr_result_stats(result);
     const long long      duration = last != nullptr ? last->total_samples * 1000 / 16000 : 0;
 
-    const char * state = status == MG_ASR_OK ? "ok" : status == MG_ASR_CANCELLED ? "cancelled" : "truncated";
     std::printf("{\"file\": %s, \"status\": \"%s\", \"duration_ms\": %lld, \"text\": %s, \"words\": [",
-                quoted(file.c_str()).c_str(), state, duration, quoted(mg_asr_result_text(result)).c_str());
+                quoted(file.c_str()).c_str(), state_name(status), duration, quoted(mg_asr_result_text(result)).c_str());
     for (int32_t i = 0; i < mg_asr_result_word_count(result); ++i) {
         const mg_asr_word * word = mg_asr_result_word(result, i);
         std::printf("%s[%s, %lld, %lld]", i > 0 ? ", " : "", quoted(word->text).c_str(),
@@ -291,11 +349,17 @@ void print_result(const std::string &         file,
         }
         std::printf("], ");
     }
+    const mg_asr_encoder_report encoder = mg_asr_result_encoder(result);
+    std::printf("\"encoder\": {\"device\": %s, \"batches\": %d, \"pieces\": %d, \"encode_ms\": %.1f, "
+                "\"nodes_cpu\": %lld, \"nodes_accelerator\": %lld, \"error\": %s}, ",
+                quoted(encoder.device).c_str(), encoder.batches, encoder.pieces, encoder.encode_ms,
+                static_cast<long long>(encoder.nodes_cpu), static_cast<long long>(encoder.nodes_accelerator),
+                encoder.error != nullptr ? quoted(encoder.error).c_str() : "null");
     std::printf(
-        "\"elapsed_ms\": %.0f, \"mel_ms\": %.1f, \"encode_ms\": %.1f, \"decode_ms\": %.1f, "
+        "\"rested_s\": %.1f, \"elapsed_ms\": %.0f, \"mel_ms\": %.1f, \"encode_ms\": %.1f, \"decode_ms\": %.1f, "
         "\"nodes_cpu\": %lld, \"nodes_accelerator\": %lld, \"matmul_accelerator_ratio\": %.6f, "
         "\"engine\": {\"engine\": \"native\", \"runtime\": %s, \"model\": %s, \"precision\": %s, \"backend\": %s, \"device\": %s}}\n",
-        stats.total_ms, stats.mel_ms, stats.encode_ms, stats.decode_ms, static_cast<long long>(stats.nodes_cpu),
+        progress.rested, stats.total_ms, stats.mel_ms, stats.encode_ms, stats.decode_ms, static_cast<long long>(stats.nodes_cpu),
         static_cast<long long>(stats.nodes_accelerator), stats.matmul_accelerator_ratio, quoted(info.runtime).c_str(),
         quoted(options.model.substr(options.model.find_last_of('/') + 1).c_str()).c_str(), quoted(info.model_precision).c_str(),
         quoted(info.backend).c_str(),
@@ -313,15 +377,131 @@ void print_log(mg_asr_log_level, const char * message, void *) {
 void on_piece(const mg_asr_piece * piece, void * user_data) {
     Progress & progress = *static_cast<Progress *>(user_data);
     progress.finished.push_back(uptime_seconds());
-    if (!progress.show) {
-        return;
+    if (progress.show) {
+        std::fprintf(stderr, "\r%d/%d 조각, %.0f%%", piece->index + 1, piece->count,
+                     100.0 * static_cast<double>(piece->end_sample) / static_cast<double>(piece->total_samples));
+        if (piece->index + 1 == piece->count) {
+            std::fputc('\n', stderr);
+        }
     }
-    std::fprintf(stderr, "\r%d/%d 조각, %.0f%%", piece->index + 1, piece->count,
-                 100.0 * static_cast<double>(piece->end_sample) / static_cast<double>(piece->total_samples));
-    if (piece->index + 1 == piece->count) {
-        std::fputc('\n', stderr);
+    if (piece->index + 1 < piece->count) {
+        rest(progress);
     }
 }
+
+// libmalgyeol_npu.so 는 있을 때만 연다. 전사 라이브러리와 이 도구는 그것 없이도 돈다.
+class Npu {
+  public:
+    explicit Npu(const Options & options) {
+        const std::string library = options.npu_library + "/libmalgyeol_npu.so";
+        void * const      handle  = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (handle == nullptr) {
+            error_ = dlerror();
+            return;
+        }
+        find(handle, "mg_npu_encoder_open", open_);
+        find(handle, "mg_npu_encoder_close", close_);
+        find(handle, "mg_npu_encoder_for_asr", for_asr_);
+        find(handle, "mg_npu_last_error", last_error_);
+        if (!error_.empty()) {
+            return;
+        }
+        const mg_npu_encoder_options wanted = { options.npu_library.c_str(), options.npu_model.c_str(),
+                                                options.npu_options.empty() ? nullptr : options.npu_options.c_str(),
+                                                options.npu_batch };
+        encoder_ = open_(&wanted);
+        if (encoder_ == nullptr) {
+            error_ = last_error_();
+        }
+    }
+
+    ~Npu() {
+        if (encoder_ != nullptr) {
+            close_(encoder_);
+        }
+    }
+
+    Npu(const Npu &)             = delete;
+    Npu & operator=(const Npu &) = delete;
+
+    const std::string & error() const { return error_; }  // 비어 있으면 열렸다
+    mg_asr_encoder      encoder() const { return for_asr_(encoder_); }
+
+  private:
+    template <typename Function>
+    void find(void * handle, const char * name, Function *& into) {
+        into = reinterpret_cast<Function *>(dlsym(handle, name));
+        if (into == nullptr) {
+            error_ = std::string(name) + " 이 없다";
+        }
+    }
+
+    decltype(mg_npu_encoder_open) *    open_       = nullptr;
+    decltype(mg_npu_encoder_close) *   close_      = nullptr;
+    decltype(mg_npu_encoder_for_asr) * for_asr_    = nullptr;
+    decltype(mg_npu_last_error) *      last_error_ = nullptr;
+    mg_npu_encoder *                   encoder_    = nullptr;
+    std::string                        error_;
+};
+
+// 엔진과, 있으면 그것이 쓰는 NPU encoder. NPU 가 실패하면 use_own_encoder 로 바꾼다.
+class Engine {
+  public:
+    explicit Engine(const Options & options) : options_(options) {
+        if (options.npu_model.empty()) {
+            use_own_encoder();
+            return;
+        }
+        npu_ = std::make_unique<Npu>(options);
+        if (npu_->error().empty()) {
+            const mg_asr_encoder encoder = npu_->encoder();
+            opened([&] { return mg_asr_open_with_encoder(options.model.c_str(), &encoder, options.threads, &engine_); });
+            return;
+        }
+        std::fprintf(stderr, "NPU 를 못 열었다: %s\n", npu_->error().c_str());
+        if (options.npu_or_cpu) {
+            use_own_encoder();
+        }
+    }
+
+    ~Engine() { mg_asr_close(engine_); }
+
+    Engine(const Engine &)             = delete;
+    Engine & operator=(const Engine &) = delete;
+
+    // 모델의 encoder 를 쓰는 엔진으로 바꾼다. NPU 를 골랐으면 --backend 는 늘 CPU 다.
+    void use_own_encoder() {
+        mg_asr_close(engine_);
+        engine_ = nullptr;
+        npu_.reset();
+        opened([&] { return mg_asr_open(options_.model.c_str(), options_.backend, options_.threads, &engine_); });
+    }
+
+    mg_asr_engine *             get() const { return engine_; }  // 못 열었으면 NULL
+    const mg_asr_backend_info & info() const { return info_; }
+
+  private:
+    template <typename Open>
+    void opened(Open open) {
+        const auto          started = std::chrono::steady_clock::now();
+        const mg_asr_status status  = open();
+        if (status != MG_ASR_OK) {
+            std::fprintf(stderr, "모델을 못 열었다: %s\n", mg_asr_status_message(status));
+            return;
+        }
+        mg_asr_get_backend_info(engine_, &info_);
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - started;
+        std::fprintf(stderr, "backend %s (%s), 가속기 %s, encoder %s, 모델 정밀도 %s, %s, 여는 데 %.1f초\n", info_.backend,
+                     info_.device_description, info_.is_accelerator ? "예" : "아니오",
+                     npu_ != nullptr ? npu_->encoder().device : info_.backend, info_.model_precision, info_.runtime,
+                     took.count());
+    }
+
+    const Options &      options_;
+    std::unique_ptr<Npu> npu_;  // 엔진보다 오래 산다
+    mg_asr_engine *      engine_ = nullptr;
+    mg_asr_backend_info  info_   = {};
+};
 
 }  // namespace
 
@@ -331,25 +511,12 @@ int main(int argc, char ** argv) {
         mg_asr_set_log_callback(print_log, nullptr);
     }
 
-    mg_asr_word_list *  words   = options.words.empty() ? nullptr : read_word_list(options.words);
-    mg_asr_engine *     engine  = nullptr;
-    const auto          started = std::chrono::steady_clock::now();
-    const mg_asr_status opened  = mg_asr_open(options.model.c_str(), options.backend, options.threads, &engine);
-    if (opened != MG_ASR_OK) {
-        std::fprintf(stderr, "모델을 못 열었다: %s\n", mg_asr_status_message(opened));
-        return 1;
-    }
-    mg_asr_backend_info info = {};
-    mg_asr_get_backend_info(engine, &info);
-    const std::chrono::duration<double> open_time = std::chrono::steady_clock::now() - started;
-    std::fprintf(stderr, "backend %s (%s), 가속기 %s, 모델 정밀도 %s, %s, 여는 데 %.1f초\n", info.backend,
-                 info.device_description, info.is_accelerator ? "예" : "아니오", info.model_precision, info.runtime,
-                 open_time.count());
+    mg_asr_word_list * words = options.words.empty() ? nullptr : read_word_list(options.words);
+    Engine engine(options);
 
     mg_asr_params params = mg_asr_default_params();
     params.language      = options.language.c_str();
     params.style         = options.style;
-    params.start_sample  = options.start_sample;
     params.scratch_dir   = options.scratch.empty() ? nullptr : options.scratch.c_str();
     params.word_list     = words;
     params.on_piece      = on_piece;
@@ -358,28 +525,42 @@ int main(int argc, char ** argv) {
 
     int  failures = 0;
     bool stopped  = false;
-    for (const std::string & file : options.files) {
-        Progress progress;
-        progress.show    = options.files.size() == 1;
-        progress.started = uptime_seconds();
-        params.user_data = &progress;
-        mg_asr_result *     result = nullptr;
-        const mg_asr_status status = mg_asr_transcribe_file(engine, file.c_str(), &params, &result);
-        if (result == nullptr) {
-            std::fprintf(stderr, "%s: %s\n", file.c_str(), mg_asr_status_message(status));
-            ++failures;
-            continue;
-        }
-        print_result(file, status, result, info, options, progress);
-        mg_asr_result_free(result);
-        if (status == MG_ASR_CANCELLED) {
-            stopped = true;
-            break;
+    for (size_t i = 0; i < options.files.size() && !stopped && engine.get() != nullptr; ++i) {
+        const std::string & file = options.files[i];
+        params.start_sample      = options.start_sample;
+        for (bool again = true; again && engine.get() != nullptr;) {
+            again = false;
+            Progress progress;
+            progress.show      = options.files.size() == 1;
+            progress.rest_file = options.rest_file;
+            progress.started   = uptime_seconds();
+            params.user_data   = &progress;
+            mg_asr_result *     result = nullptr;
+            const mg_asr_status status = mg_asr_transcribe_file(engine.get(), file.c_str(), &params, &result);
+            if (result == nullptr) {
+                std::fprintf(stderr, "%s: %s\n", file.c_str(), mg_asr_status_message(status));
+                ++failures;
+                break;
+            }
+            print_result(file, status, result, engine.info(), options, progress);
+            if (status == MG_ASR_ENCODER_FAILED) {
+                std::fprintf(stderr, "NPU 가 실패했다: %s\n", mg_asr_result_encoder(result).error);
+                if (const int32_t done = mg_asr_result_piece_count(result); done > 0) {
+                    params.start_sample = mg_asr_result_piece(result, done - 1)->end_sample;
+                }
+                again = options.npu_or_cpu;
+                failures += !again;
+            }
+            mg_asr_result_free(result);
+            stopped = status == MG_ASR_CANCELLED;
+            if (again) {
+                std::fprintf(stderr, "샘플 %lld 부터 CPU 로 잇는다\n", static_cast<long long>(params.start_sample));
+                engine.use_own_encoder();
+            }
         }
     }
     std::signal(SIGTERM, SIG_DFL);
     mg_asr_word_list_free(words);
     mg_asr_cancel_token_free(params.cancel);
-    mg_asr_close(engine);
-    return stopped ? 128 + SIGTERM : failures == 0 ? 0 : 1;
+    return engine.get() == nullptr ? 1 : stopped ? 128 + SIGTERM : failures == 0 ? 0 : 1;
 }

@@ -32,9 +32,24 @@ struct mg_asr_word_list {
     mg::WordList words;
 };
 
+// 밖의 encoder 와 한 번 돌리는 동안의 기록. 기록은 encode 를 부르는 스레드가 적고, 전사가
+// 돌아온 뒤에(그 스레드가 끝난 뒤에) 읽는다.
+struct HostEncoder {
+    mg_asr_encoder        host = {};
+    std::string           device;
+    mg_asr_encoder_report report = {};
+    std::string           error;
+
+    void clear() {
+        report = {};
+        error.clear();
+    }
+};
+
 struct mg_asr_engine {
     transcribe_model *   model   = nullptr;
     transcribe_session * session = nullptr;
+    HostEncoder          encoder;  // encode 가 NULL 이면 모델의 encoder 를 쓴다
     std::atomic_flag     running = ATOMIC_FLAG_INIT;
     std::string          runtime;
     const char *         precision = "";
@@ -63,6 +78,9 @@ struct mg_asr_result {
     std::vector<const mg_asr_word *> words;
     std::string                      text;
     mg_asr_stats                     stats = {};
+    std::string                      encoder_device;
+    std::string                      encoder_error;
+    mg_asr_encoder_report            encoder = {};
 };
 
 namespace {
@@ -270,6 +288,67 @@ void collect_piece(const transcribe_piece * in, void * user_data) {
     }
 }
 
+// 정해진 크기의 버퍼에 담기며 글자 가운데서 잘렸으면 그 글자를 뗀다.
+std::string whole_characters(std::string text) {
+    const std::vector<mg::CodePoint> points = mg::decode_utf8(text);
+    for (auto last = points.rbegin(); last != points.rend() && last->value == 0xFFFD; ++last) {
+        text.resize(last->byte);
+    }
+    return text;
+}
+
+// 런타임이 묶음마다 부른다.
+bool encode_batch(const transcribe_encoder_piece * in,
+                  int32_t                          n_pieces,
+                  bool (*should_stop)(void *),
+                  void * stop_data,
+                  void * user_data) {
+    HostEncoder &                     encoder = *static_cast<HostEncoder *>(user_data);
+    std::vector<mg_asr_encoder_piece> pieces;
+    for (int32_t i = 0; i < n_pieces; ++i) {
+        const transcribe_encoder_piece & piece = in[i];
+        pieces.push_back({ piece.mel, piece.n_mels, piece.n_frames, piece.n_valid, piece.n_rows, piece.d_model,
+                           piece.encoded, piece.ctc_tap, piece.boundary_tap });
+    }
+    mg_asr_encoder_call call = {};
+    const auto          started = std::chrono::steady_clock::now();
+    const bool ok = encoder.host.encode(pieces.data(), n_pieces, should_stop, stop_data, &call, encoder.host.user_data);
+    encoder.report.encode_ms += elapsed_ms(started);
+    encoder.report.nodes_cpu += call.nodes_cpu;
+    encoder.report.nodes_accelerator += call.nodes_accelerator;
+    if (ok) {
+        ++encoder.report.batches;
+        encoder.report.pieces += n_pieces;
+    } else if (!should_stop(stop_data)) {
+        call.error[sizeof call.error - 1] = '\0';
+        encoder.error                     = call.error[0] != '\0' ? whole_characters(call.error) : "까닭을 알리지 않았다";
+    }
+    return ok;
+}
+
+void finish_encoder(const mg_asr_engine & engine, mg_asr_result & result) {
+    result.encoder         = engine.encoder.report;
+    result.encoder.is_host = engine.encoder.host.encode != nullptr;
+    result.encoder_error   = engine.encoder.error;
+    result.encoder.error   = result.encoder_error.empty() ? nullptr : result.encoder_error.c_str();
+    if (result.encoder.is_host) {
+        result.encoder_device = engine.encoder.device;
+    } else {
+        mg_asr_backend_info info = {};
+        mg_asr_get_backend_info(&engine, &info);
+        result.encoder_device = info.backend != nullptr ? info.backend : "";
+    }
+    result.encoder.device = result.encoder_device.c_str();
+}
+
+// 끝난 조각이 없는 결과.
+mg_asr_result * empty_result(mg_asr_engine & engine) {
+    auto result = std::make_unique<mg_asr_result>();
+    engine.encoder.clear();
+    finish_encoder(engine, *result);
+    return result.release();
+}
+
 void finish_result(const transcribe_session * session, double total_ms, mg_asr_result & result) {
     // 조각 사이를 잇는 규칙(언어에 따라 빈칸 유무)은 런타임의 것을 그대로 쓴다.
     const char * text = transcribe_full_text(session);
@@ -305,11 +384,11 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
     if (n_samples <= 0 || n_samples > INT_MAX || params.start_sample > n_samples) {
         return MG_ASR_INVALID_ARGUMENT;
     }
-    auto result = std::make_unique<mg_asr_result>();
     if (params.start_sample == n_samples) {  // 마지막 조각까지 끝난 뒤의 이어하기. 남은 것이 없다
-        *out = result.release();
+        *out = empty_result(engine);
         return MG_ASR_OK;
     }
+    auto result = std::make_unique<mg_asr_result>();
     Run run{ params, n_samples, *result };
 
     transcribe_run_params run_params;
@@ -319,6 +398,7 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
     run_params.transcript_style =
         params.style == MG_ASR_STYLE_CLEAN ? TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN : TRANSCRIBE_TRANSCRIPT_STYLE_VERBATIM;
 
+    engine.encoder.clear();
     transcribe_set_abort_callback(engine.session, should_abort, &run);
     transcribe_set_piece_callback(engine.session, collect_piece, &run);
     if (params.word_list != nullptr && !params.word_list->words.empty()) {
@@ -332,9 +412,14 @@ mg_asr_status run_locked(mg_asr_engine &       engine,
     transcribe_set_piece_callback(engine.session, nullptr, nullptr);
     transcribe_set_alternatives_callback(engine.session, nullptr, nullptr);
 
-    const mg_asr_status mapped = from_runtime(status);
-    if (mapped == MG_ASR_OK || mapped == MG_ASR_CANCELLED || mapped == MG_ASR_TRUNCATED) {
+    const bool          failed = status == TRANSCRIBE_ERR_BACKEND && !engine.encoder.error.empty();
+    const mg_asr_status mapped = failed ? MG_ASR_ENCODER_FAILED : from_runtime(status);
+    if (failed || mapped == MG_ASR_OK || mapped == MG_ASR_CANCELLED || mapped == MG_ASR_TRUNCATED) {
+        if (!failed) {
+            engine.encoder.error.clear();  // 미리 돌던 묶음이 실패했어도 그것을 쓰기 전에 끝났다(취소)
+        }
         finish_result(engine.session, total, *result);
+        finish_encoder(engine, *result);
         *out = result.release();
     }
     return mapped;
@@ -397,6 +482,65 @@ mg_asr_status with_engine(mg_asr_engine * engine, const mg_asr_params * params, 
     return status;
 }
 
+// encoder 가 NULL 이면 모델의 encoder 를 backend 에서 돌린다.
+mg_asr_status open_engine(const char *           model_path,
+                          mg_asr_backend         backend,
+                          const mg_asr_encoder * encoder,
+                          int32_t                n_threads,
+                          mg_asr_engine **       out) {
+    if (out == nullptr) {
+        return MG_ASR_INVALID_ARGUMENT;
+    }
+    *out = nullptr;
+    transcribe_backend_request request;
+    if (model_path == nullptr || n_threads < 0 || !to_runtime(backend, request)) {
+        return MG_ASR_INVALID_ARGUMENT;
+    }
+    return guarded([&]() -> mg_asr_status {
+        install_log_once();
+        const std::optional<Precision> precision = read_precision(model_path);
+#ifndef MG_ASR_ALLOW_UNSAFE_PRECISION
+        if (backend == MG_ASR_BACKEND_VULKAN && precision && precision->quantized) {
+            return MG_ASR_UNSAFE_PRECISION;
+        }
+#endif
+        if (!backend_usable(request)) {
+            return MG_ASR_BACKEND_UNAVAILABLE;
+        }
+        auto engine       = std::make_unique<mg_asr_engine>();
+        engine->precision = precision.value_or(kUnknownPrecision).name;
+
+        transcribe_model_load_params load;
+        transcribe_model_load_params_init(&load);
+        load.backend    = request;
+        load.no_encoder = encoder != nullptr;
+        if (const auto status = transcribe_model_load_file(model_path, &load, &engine->model);
+            status != TRANSCRIBE_OK) {
+            return status == TRANSCRIBE_ERR_BACKEND ? MG_ASR_BACKEND_UNAVAILABLE : from_runtime(status);
+        }
+        if (std::strcmp(transcribe_model_arch_string(engine->model), kSupportedArch) != 0) {
+            return MG_ASR_BAD_MODEL;
+        }
+
+        transcribe_session_params session;
+        transcribe_session_params_init(&session);
+        session.n_threads = n_threads;
+        session.n_ctx     = MG_ASR_SEQUENCE_CAP;
+        if (const auto status = transcribe_session_init(engine->model, &session, &engine->session);
+            status != TRANSCRIBE_OK) {
+            return from_runtime(status);
+        }
+        if (encoder != nullptr) {
+            engine->encoder.host   = *encoder;
+            engine->encoder.device = encoder->device;
+            transcribe_set_encoder(engine->session, { encode_batch, &engine->encoder, encoder->batch, encoder->half });
+        }
+        engine->runtime = std::string("transcribe.cpp ") + transcribe_version() + " (" MG_RUNTIME_COMMIT ")";
+        *out = engine.release();
+        return MG_ASR_OK;
+    });
+}
+
 }  // namespace
 
 extern "C" {
@@ -423,6 +567,7 @@ const char * mg_asr_status_message(mg_asr_status status) {
         case MG_ASR_INFERENCE_FAILED: return "추론에 실패했습니다";
         case MG_ASR_BUSY: return "다른 전사가 돌고 있습니다";
         case MG_ASR_UNSAFE_PRECISION: return "이 가속 방식에서는 쓸 수 없는 정밀도의 모델입니다";
+        case MG_ASR_ENCODER_FAILED: return "가속기에서 전사하지 못했습니다";
     }
     return "알 수 없는 상태입니다";
 }
@@ -433,51 +578,20 @@ bool mg_asr_backend_available(mg_asr_backend backend) {
 }
 
 mg_asr_status mg_asr_open(const char * model_path, mg_asr_backend backend, int32_t n_threads, mg_asr_engine ** out) {
-    if (out == nullptr) {
+    return open_engine(model_path, backend, nullptr, n_threads, out);
+}
+
+mg_asr_status mg_asr_open_with_encoder(const char *           model_path,
+                                       const mg_asr_encoder * encoder,
+                                       int32_t                n_threads,
+                                       mg_asr_engine **       out) {
+    if (out != nullptr) {
+        *out = nullptr;
+    }
+    if (encoder == nullptr || encoder->device == nullptr || encoder->encode == nullptr || encoder->batch < 1) {
         return MG_ASR_INVALID_ARGUMENT;
     }
-    *out = nullptr;
-    transcribe_backend_request request;
-    if (model_path == nullptr || n_threads < 0 || !to_runtime(backend, request)) {
-        return MG_ASR_INVALID_ARGUMENT;
-    }
-    return guarded([&]() -> mg_asr_status {
-        install_log_once();
-        const std::optional<Precision> precision = read_precision(model_path);
-#ifndef MG_ASR_ALLOW_UNSAFE_PRECISION
-        if (backend == MG_ASR_BACKEND_VULKAN && precision && precision->quantized) {
-            return MG_ASR_UNSAFE_PRECISION;
-        }
-#endif
-        if (!backend_usable(request)) {
-            return MG_ASR_BACKEND_UNAVAILABLE;
-        }
-        auto engine       = std::make_unique<mg_asr_engine>();
-        engine->precision = precision.value_or(kUnknownPrecision).name;
-
-        transcribe_model_load_params load;
-        transcribe_model_load_params_init(&load);
-        load.backend = request;
-        if (const auto status = transcribe_model_load_file(model_path, &load, &engine->model);
-            status != TRANSCRIBE_OK) {
-            return status == TRANSCRIBE_ERR_BACKEND ? MG_ASR_BACKEND_UNAVAILABLE : from_runtime(status);
-        }
-        if (std::strcmp(transcribe_model_arch_string(engine->model), kSupportedArch) != 0) {
-            return MG_ASR_BAD_MODEL;
-        }
-
-        transcribe_session_params session;
-        transcribe_session_params_init(&session);
-        session.n_threads = n_threads;
-        session.n_ctx     = MG_ASR_SEQUENCE_CAP;
-        if (const auto status = transcribe_session_init(engine->model, &session, &engine->session);
-            status != TRANSCRIBE_OK) {
-            return from_runtime(status);
-        }
-        engine->runtime = std::string("transcribe.cpp ") + transcribe_version() + " (" MG_RUNTIME_COMMIT ")";
-        *out = engine.release();
-        return MG_ASR_OK;
-    });
+    return open_engine(model_path, MG_ASR_BACKEND_CPU, encoder, n_threads, out);
 }
 
 void mg_asr_close(mg_asr_engine * engine) {
@@ -533,8 +647,8 @@ mg_asr_status mg_asr_transcribe_file(mg_asr_engine *       engine,
         const mg_asr_status opened =
             from_pcm(source.open(wav_path, chosen.scratch_dir != nullptr ? chosen.scratch_dir : "",
                                  chosen.cancel != nullptr ? &chosen.cancel->cancelled : nullptr));
-        if (opened == MG_ASR_CANCELLED) {  // 끝난 조각이 없는 결과
-            *out = std::make_unique<mg_asr_result>().release();
+        if (opened == MG_ASR_CANCELLED) {
+            *out = empty_result(*engine);
         }
         return opened == MG_ASR_OK ? run_locked(*engine, source.data(), source.size(), chosen, out) : opened;
     });
@@ -619,6 +733,10 @@ const mg_asr_word * mg_asr_result_word(const mg_asr_result * result, int32_t ind
 
 mg_asr_stats mg_asr_result_stats(const mg_asr_result * result) {
     return result != nullptr ? result->stats : mg_asr_stats{};
+}
+
+mg_asr_encoder_report mg_asr_result_encoder(const mg_asr_result * result) {
+    return result != nullptr ? result->encoder : mg_asr_encoder_report{};
 }
 
 void mg_asr_result_free(mg_asr_result * result) {

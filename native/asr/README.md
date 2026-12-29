@@ -21,6 +21,8 @@ ADB_SERIAL=<기기> scripts/asr/device_session.sh <결과 폴더>   # 실기기 
 python3 scripts/asr/heat.py <결과 폴더> --every 60            # 뜨거워지며 느려지는 정도
 ```
 
+NPU encoder 와 함께 돌리는 것은 `native/npu/README.md` 에 있다(`mg-asr --npu <폴더> --npu-lib <폴더>`).
+
 입력은 16 kHz WAV 다. 샘플레이트 변환은 하지 않고 `MG_ASR_UNSUPPORTED_AUDIO` 로 거절한다.
 
 ## 시험
@@ -38,6 +40,8 @@ cd bench/asr && uv run pytest
   자주 쓰는 단어로 바뀐 자리를 모두 되돌리면 등록하지 않은 글이 되는지도 본다. 환경변수가 없으면 건너뛴다.
 - `redo`: 출력 한도에 걸린 조각을 나눠 다시 푸는 길. 한도를 28 토큰으로 줄여 따로 빌드한 엔진으로, 다시 풀린 토막과
   끝내 못 푼 토막이 약속대로 나오는지, 토막 안에서도 단어가 바뀌고 되돌려지는지 본다. 환경변수는 `model` 과 같다.
+- `host_encoder`: encoder 를 밖에서 받는 길. 같은 GGUF 의 CPU encoder 를 밖의 것인 척 끼워, 한 번에 넘기는 조각 수가 몇이든
+  결과가 비트까지 같은지, 다시 푸는 토막도 거치는지, 쉬기, 취소, 실패한 자리부터 CPU 로 잇기가 되는지 본다. 환경변수는 `model` 과 같다.
 - `bench/asr/tests`: 지표 계산, 공식 저장소가 준 한국어 기대 결과(verbatim, clean)와 글이 같은지, 그리고 실제로
   되풀이하는 AMI 세 구간(`test_repeat.py`). AMI 녹음은 `scripts/diar/fetch_assets.sh ami` 로 받는다. 사람 음성에서 이름이 바뀌고
   되돌려지는지는 `test_word_list.py` 가 본다(`scripts/asr/fetch_assets.py fleurs-ko-train-dev`).
@@ -90,6 +94,21 @@ cd bench/asr && uv run pytest
 - **취소**는 단어를 찾는 동안에는 듣지 않는다. 조각마다 단어 1,000개에 수십 ms, 별칭까지 모두 채우면 1초 가까이 걸린다(맥).
 - **소리가 비슷한 다른 말을 바꿀 수 있다.** 「test」 를 등록하면 「태스크」 가 바뀐 적이 있다. 화면은 바뀐 자리를 보여 주고 되돌릴 수 있게 한다.
 
+## encoder 를 밖에서 받기
+
+`mg_asr_open_with_encoder` 는 encoder 를 부르는 쪽이 준 함수로 돌린다. 쓰는 곳은 NPU(`native/npu`)다. mel, 음성 나누기, decoder, 단어 시각,
+다시 풀기는 이 엔진이 CPU 에서 그대로 하고, 파일에서 decoder 와 시각 헤드의 가중치만 올린다(Q8_0 에서 2.2 GB 가 아니라 0.24 GB).
+
+- **묶음**: 엔진이 음성 조각을 `batch` 개까지 모아 한 번에 넘긴다. decoder 가 앞 묶음을 푸는 동안 다음 묶음을 다른 스레드에서 미리 돌린다.
+  앞서 도는 것은 하나뿐이고 `encode` 를 겹쳐 부르지 않는다.
+- **쉬기**: `on_piece` 안에서 돌아가지 않으면 된다. 돌던 묶음까지만 끝나고 새 묶음은 시작하지 않는다.
+- **취소**: `encode` 에 넘어온 `should_stop` 이 참이 된다. 그것을 자주 물어야 취소가 빠르다.
+- **실패**: 다른 장치로 바꾸지 않는다. 끝난 조각까지의 결과와 함께 `MG_ASR_ENCODER_FAILED` 를 돌려준다. 이어 가려면 부르는 쪽이
+  `mg_asr_open` 으로 CPU 엔진을 열어 마지막 `end_sample` 부터 전사한다. 명령줄의 `--npu-or-cpu` 가 그 보기다.
+- **기록**: `mg_asr_result_encoder` 가 장치 이름, 묶음과 조각의 수, encoder 시간, CPU 로 넘어간 연산 수, 실패한 까닭을 준다. `mg_asr_stats` 의
+  `encode_ms` 는 여기에 CPU 에서 도는 몫(decoder 로 넘기는 투영과 시각 헤드)을 더한 것이다. 둘 다 decoder 와 겹쳐 돈 시간이라 `decode_ms` 와 더하면
+  전체보다 길다.
+
 ## 정밀도와 backend
 
 | | F16 (4.34 GB) | Q8_0 (2.35 GB) |
@@ -121,6 +140,7 @@ FP16 최댓값의 126%까지 커지므로 이 헤드는 F16 으로 바꾸면 안
 | `0004-vulkan-qualcomm-large-head-rows` | 헤드가 큰 어텐션을 한 번에 여러 행 돌리면 장치를 잃는다(#34727) |
 | `0005-redo-truncated-pieces` | 출력 한도에 걸린 조각만 더 짧게 나눠 다시 풀기. 0001 위에 얹는다 |
 | `0006-score-alternatives` | 받아 적은 글의 다른 표기를 같은 음성에서 채점해 나은 것으로 바꾸기. 0001, 0005 위에 얹는다 |
+| `0007-host-encoder` | encoder 의 결과를 밖에서 받기, encoder 를 뺀 가중치만 올리기, 묶음을 미리 돌리기. 0001, 0005, 0006 위에 얹는다 |
 
 CPU 는 `armv8.2-a+dotprod+fp16` 으로 짓는다. i8mm 은 일부러 뺐다(켜면 ggml 이 tinyBLAS 를 빼 더 느려진다, transcribe.cpp #194).
 S24 Ultra 에서 두 판의 속도를 견준 적은 없다.

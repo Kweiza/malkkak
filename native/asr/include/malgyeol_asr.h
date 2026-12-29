@@ -54,7 +54,8 @@ typedef enum mg_asr_status {
     MG_ASR_OUT_OF_MEMORY       = 16,
     MG_ASR_INFERENCE_FAILED    = 17,
     MG_ASR_BUSY                = 18,
-    MG_ASR_UNSAFE_PRECISION    = 19 /* 이 backend 에서 틀린 답이 나온다고 알려진 정밀도 */
+    MG_ASR_UNSAFE_PRECISION    = 19, /* 이 backend 에서 틀린 답이 나온다고 알려진 정밀도 */
+    MG_ASR_ENCODER_FAILED      = 20  /* 밖의 encoder 가 실패했다. 끝난 조각까지의 결과가 나온다. mg_asr_encoder 를 본다 */
 } mg_asr_status;
 
 /*
@@ -230,6 +231,71 @@ typedef struct mg_asr_stats {
     double  matmul_accelerator_ratio; /* 행렬곱 연산량 가운데 가속기 몫, 0~1 */
 } mg_asr_stats;
 
+/*
+ * 밖에서 돌리는 encoder. 이 라이브러리가 못 다루는 장치(NPU)에 encoder 만 맡긴다. 음성 나누기,
+ * mel, decoder, 단어 시각은 그대로 여기서 CPU 로 한다. mg_asr_open_with_encoder 에 넘긴다.
+ *
+ * 조각을 batch 개까지 모아 encode 를 부르고, 그 조각들을 받아 적는 동안 다음 묶음을 부른다.
+ *   - encode 는 이 라이브러리의 다른 스레드에서 불리고 겹쳐 불리지 않는다.
+ *   - 앞서 도는 것은 많아야 한 묶음이다. on_piece 에서 돌아가지 않고 쉬면 돌던 묶음까지만 끝나고
+ *     새 묶음은 시작하지 않는다.
+ *   - 한도에 걸려 다시 푸는 토막도 encode 를 거친다.
+ *
+ * 실패하면 다른 장치로 바꾸지 않는다. 그 앞 묶음의 조각까지 받아 적은 결과와 함께
+ * MG_ASR_ENCODER_FAILED 를 돌려주고 까닭은 mg_asr_encoder_report.error 에 남는다. 이어 가려면
+ * mg_asr_open 으로 CPU 엔진을 열어 마지막 조각의 end_sample 부터 전사한다(조각이 없으면 처음부터).
+ */
+typedef struct mg_asr_encoder_piece {
+    const float * mel; /* [n_mels, n_frames] 행 우선 */
+    int32_t       n_mels;
+    int32_t       n_frames;
+    int32_t       n_valid; /* 앞에서부터 음성이 든 프레임 수. 나머지는 0 이다 */
+
+    /* encode 가 채운다. 저마다 [n_rows, d_model] 이다. */
+    int32_t n_rows; /* n_frames 를 8 로 나눈 것(올림) */
+    int32_t d_model;
+    void *  encoded; /* encoder 의 마지막 출력. 마지막 정규화까지 */
+    void *  block8;  /* 블록 8(0부터 셈)의 출력. 단어 시각에 쓴다 */
+    void *  block24;
+} mg_asr_encoder_piece;
+
+/* encode 를 한 번 부른 것의 기록. 0 으로 채워져 온다. */
+typedef struct mg_asr_encoder_call {
+    int64_t nodes_cpu;         /* CPU 로 넘어간 연산 수 */
+    int64_t nodes_accelerator;
+    char    error[512];        /* 실패한 까닭. UTF-8 */
+} mg_asr_encoder_call;
+
+typedef struct mg_asr_encoder {
+    const char * device; /* 실제로 도는 장치의 이름. 결과에 그대로 적힌다. 예: "npu" */
+    int32_t      batch;  /* 한 번에 넘길 조각 수의 한도, 1 이상 */
+    bool         half;   /* 채우는 값이 IEEE FP16 이면 true, float32 면 false */
+
+    /*
+     * 실패하면 false. should_stop(stop_data) 가 true 면 전사가 끝났고 이 부름만 기다린다는
+     * 뜻이니 하던 일을 버리고 바로 false 를 돌려준다. 자주 물어본다.
+     */
+    bool (*encode)(const mg_asr_encoder_piece * pieces,
+                   int32_t                      n_pieces,
+                   bool (*should_stop)(void * stop_data),
+                   void *                stop_data,
+                   mg_asr_encoder_call * call,
+                   void *                user_data);
+    void * user_data;
+} mg_asr_encoder;
+
+/* 한 번 돌리는 동안 encoder 가 한 일. */
+typedef struct mg_asr_encoder_report {
+    const char * device;  /* encoder 가 돈 장치. 밖의 encoder 면 그 이름, 아니면 엔진의 backend */
+    bool         is_host; /* 밖의 encoder 를 썼다. 아래는 그때만 있고 아니면 0 이다 */
+    int32_t      batches; /* encode 가 성공한 횟수 */
+    int32_t      pieces;  /* 그 조각과 토막 수. 취소하거나 실패하면 받아 적은 것보다 많을 수 있다 */
+    double       encode_ms; /* encode 안에 있던 시간. 받아 적는 일과 겹쳐 돌므로 전체 시간에 더하면 안 된다 */
+    int64_t      nodes_cpu; /* encode 가 알린 수의 합. mg_asr_stats 의 nodes_* 에는 안 들어간다 */
+    int64_t      nodes_accelerator;
+    const char * error; /* MG_ASR_ENCODER_FAILED 의 까닭. 아니면 NULL */
+} mg_asr_encoder_report;
+
 typedef enum mg_asr_log_level {
     MG_ASR_LOG_DEBUG = 0,
     MG_ASR_LOG_INFO  = 1,
@@ -255,6 +321,18 @@ MG_ASR_API mg_asr_status mg_asr_open(const char *     model_path,
                                      mg_asr_backend   backend,
                                      int32_t          n_threads,
                                      mg_asr_engine ** out);
+
+/*
+ * encoder 를 밖에서 돌리는 엔진. 모델 파일에서 decoder 와 단어 시각에 쓰는 가중치만 올리므로
+ * (Q8_0 에서 235 MB) 파일에 encoder 가 없어도 된다. 구조체는 베껴 두고, user_data 가 가리키는
+ * 것은 엔진을 닫을 때까지 살아 있어야 한다. mg_asr_get_backend_info 는 decoder 의 장치(CPU)를
+ * 말한다.
+ */
+MG_ASR_API mg_asr_status mg_asr_open_with_encoder(const char *           model_path,
+                                                  const mg_asr_encoder * encoder,
+                                                  int32_t                n_threads,
+                                                  mg_asr_engine **       out);
+
 /* 전사가 도는 동안에는 닫지 않는다. 취소하고 돌아온 뒤에 닫는다. */
 MG_ASR_API void          mg_asr_close(mg_asr_engine * engine);
 
@@ -265,8 +343,8 @@ MG_ASR_API mg_asr_status mg_asr_get_backend_info(const mg_asr_engine * engine, m
 MG_ASR_API mg_asr_params mg_asr_default_params(void);
 
 /*
- * *out 은 MG_ASR_OK, MG_ASR_CANCELLED, MG_ASR_TRUNCATED 일 때 결과를 받고 그 밖에는
- * NULL 이다. params 가 NULL 이면 기본값이다.
+ * *out 은 MG_ASR_OK, MG_ASR_CANCELLED, MG_ASR_TRUNCATED, MG_ASR_ENCODER_FAILED 일 때 결과를
+ * 받고 그 밖에는 NULL 이다. params 가 NULL 이면 기본값이다.
  *
  * pcm 은 16 kHz mono float32(-1~1)다. 엔진은 복사하지 않고 지금 돌리는 조각만
  * 읽으므로 메모리 매핑한 파일을 그대로 넘겨도 된다.
@@ -320,6 +398,8 @@ MG_ASR_API const mg_asr_piece * mg_asr_result_piece(const mg_asr_result * result
 MG_ASR_API int32_t              mg_asr_result_word_count(const mg_asr_result * result);
 MG_ASR_API const mg_asr_word *  mg_asr_result_word(const mg_asr_result * result, int32_t index);
 MG_ASR_API mg_asr_stats         mg_asr_result_stats(const mg_asr_result * result);
+/* 문자열은 결과를 놓을 때까지 유효하다. */
+MG_ASR_API mg_asr_encoder_report mg_asr_result_encoder(const mg_asr_result * result);
 MG_ASR_API void                 mg_asr_result_free(mg_asr_result * result);
 
 #ifdef __cplusplus

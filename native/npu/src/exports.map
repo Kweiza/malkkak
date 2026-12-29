@@ -1,0 +1,4 @@
+{
+    global: mg_npu_*;
+    local: *;
+};

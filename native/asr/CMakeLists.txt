@@ -60,7 +60,9 @@ endif()
 
 if(MG_ASR_CLI)
     add_executable(mg-asr cli/mg_asr_cli.cpp)
-    target_link_libraries(mg-asr PRIVATE malgyeol_asr)
+    # NPU encoder 는 헤더의 모양만 쓰고 라이브러리는 --npu 를 줄 때 dlopen 한다.
+    target_include_directories(mg-asr PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../npu/include")
+    target_link_libraries(mg-asr PRIVATE malgyeol_asr ${CMAKE_DL_LIBS})
     target_compile_options(mg-asr PRIVATE -Wall -Wextra -Werror)
     if(ANDROID)
         target_link_options(mg-asr PRIVATE "-Wl,-z,max-page-size=16384")

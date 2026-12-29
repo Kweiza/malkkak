@@ -13,13 +13,16 @@
 #include <string>
 #include <vector>
 
+#include "guard.hpp"
 #include "onnxruntime_cxx_api.h"
 #include "onnxruntime_experimental_cxx_api.h"
+#include "onnxruntime_session_options_config_keys.h"
 
 namespace {
 
+using mg::guarded;
+
 constexpr const char *kProvider = "QNNExecutionProvider";
-thread_local std::string last_error;
 
 struct Tensor {
     std::string name;
@@ -84,18 +87,12 @@ OrtStatus *ORT_API_CALL read_context(void *state, const char *name, OrtAllocator
     }
 }
 
-// 예외가 C 경계를 넘지 않게 한다.
-template <typename Body>
-auto guarded(Body body, decltype(body()) failed) -> decltype(body()) {
-    try {
-        return body();
-    } catch (const std::exception &error) {
-        last_error = error.what();
-        return failed;
-    }
-}
-
 }  // namespace
+
+std::string &mg::last_error() {
+    thread_local std::string text;
+    return text;
+}
 
 struct mg_npu {
     std::string library_dir;
@@ -106,14 +103,16 @@ struct mg_npu {
 struct mg_npu_graph {
     Ort::Session session{nullptr};
     std::vector<Tensor> inputs, outputs;
+    mg_npu_placement placement{};
 };
 
-const char *mg_npu_last_error(void) { return last_error.c_str(); }
+const char *mg_npu_last_error(void) { return mg::last_error().c_str(); }
 
 mg_npu *mg_npu_open(const char *library_dir) {
     return guarded(
         [&] {
-            // ONNX Runtime 의 공식 배포본은 사용 기록을 Microsoft 로 보내는 기능이 켜져 있다. 처음 부르기 전에 끈다.
+            // 우리가 싣는 ONNX Runtime 에는 원격 측정이 없다(scripts/npu/build_onnxruntime.sh). 공식 배포본으로 바꿔 넣는
+            // 실수를 해도 사용 기록이 나가지 않게, 처음 부르기 전에 끈다.
             setenv("ORT_DISABLE_TELEMETRY", "1", 1);
             // cDSP 는 이 경로에서 Skel 을 찾는다. 첫 DSP 호출보다 앞서야 한다.
             setenv("ADSP_LIBRARY_PATH", library_dir, 1);
@@ -143,7 +142,8 @@ mg_npu_graph *mg_npu_load(mg_npu *npu, const char *path, const char *options) {
                 provider.Add(line.substr(0, equals).c_str(), line.substr(equals + 1).c_str());
             }
             Ort::SessionOptions session;
-            session.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+            session.AddConfigEntry(kOrtSessionOptionsDisableCPUEPFallback, "1");
+            session.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
             session.AppendExecutionProvider_V2(npu->env, npu->device, provider);
 
             const std::string graph_path = path;
@@ -153,6 +153,10 @@ mg_npu_graph *mg_npu_load(mg_npu *npu, const char *path, const char *options) {
 
             auto graph = std::make_unique<mg_npu_graph>();
             graph->session = Ort::Session(npu->env, path, session);
+            for (const Ort::ConstEpAssignedSubgraph &part : graph->session.GetEpGraphAssignmentInfo()) {
+                const bool on_npu = part.GetEpName() == kProvider;
+                (on_npu ? graph->placement.nodes_npu : graph->placement.nodes_cpu) += static_cast<int64_t>(part.GetNodes().size());
+            }
             Ort::AllocatorWithDefaultOptions allocator;
             for (size_t i = 0; i < graph->session.GetInputCount(); ++i) {
                 graph->inputs.push_back(
@@ -168,6 +172,8 @@ mg_npu_graph *mg_npu_load(mg_npu *npu, const char *path, const char *options) {
 }
 
 void mg_npu_unload(mg_npu_graph *graph) { delete graph; }
+
+mg_npu_placement mg_npu_get_placement(const mg_npu_graph *graph) { return graph->placement; }
 
 size_t mg_npu_input_count(const mg_npu_graph *graph) { return graph->inputs.size(); }
 size_t mg_npu_output_count(const mg_npu_graph *graph) { return graph->outputs.size(); }

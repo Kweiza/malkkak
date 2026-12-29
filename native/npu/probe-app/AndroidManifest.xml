@@ -9,6 +9,7 @@
     <!-- 전면 서비스(ProbeService)에만 쓴다. NPU 를 쓰는 데 드는 권한은 없다. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- DSP 가 파일 경로로 Skel 을 읽으므로 라이브러리를 풀어서 설치한다. -->
     <application
