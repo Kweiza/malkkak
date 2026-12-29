@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import pytest
 import soundfile
-from test_golden import BACKEND, CLI, MODELS
+from test_golden import BACKEND, CLI, MODELS, THREADS
 
 from runs import HOME
 
@@ -87,7 +87,8 @@ def test_only_the_looping_piece_is_decoded_again(loop, precision, tmp_path):
         paths.append(tmp_path / f"{number}.wav")
         soundfile.write(paths[-1], audio, rate, subtype="PCM_16")
     done = subprocess.run(
-        [str(CLI), "--model", str(model), "--backend", BACKEND, "--language", "en", "--pieces", *map(str, paths)],
+        [str(CLI), "--model", str(model), "--backend", BACKEND, "--threads", THREADS]
+        + ["--language", "en", "--pieces", *map(str, paths)],
         check=True,
         capture_output=True,
         text=True,

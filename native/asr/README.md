@@ -4,7 +4,7 @@ Cohere Transcribe 2.0(2B)을 기기 안에서 돌리는 C++17 라이브러리다
 0.6.0(commit `fcdf11ce3937`)이 하고, 이 폴더는 그 위에 작은 C ABI(`include/malgyeol_asr.h`)를 얹는다.
 PC 명령줄 도구 `mg-asr` 와 Android JNI 가 같은 라이브러리를 쓴다. JNI 는 아직 없다.
 
-정확도는 [`docs/ACCURACY_REPORT.md`](../../docs/ACCURACY_REPORT.md)에 있다. S24 Ultra 에서 돌린 결과는 아직 없다.
+정확도는 [`docs/ACCURACY_REPORT.md`](../../docs/ACCURACY_REPORT.md)에 있다. S24 Ultra 에서 잰 속도와 메모리도 거기 있다.
 
 ## 빌드와 실행
 
@@ -18,6 +18,7 @@ scripts/asr/build_android.sh vulkan          # arm64-v8a, CPU + Vulkan. 정렬�
 scripts/asr/build_android.sh cpu
 ADB_SERIAL=<기기> scripts/asr/run_on_device.py vulkan <모델.gguf> <WAV 목록> <결과 폴더>
 ADB_SERIAL=<기기> scripts/asr/device_session.sh <결과 폴더>   # 실기기 실측 전체. 끊기면 그대로 다시 돌린다
+python3 scripts/asr/heat.py <결과 폴더> --every 60            # 뜨거워지며 느려지는 정도
 ```
 
 입력은 16 kHz WAV 다. 샘플레이트 변환은 하지 않고 `MG_ASR_UNSUPPORTED_AUDIO` 로 거절한다.
@@ -30,13 +31,15 @@ ctest --test-dir native/asr/build/host --output-on-failure
 cd bench/asr && uv run pytest
 ```
 
+바쁜 컴퓨터에서 `cpu` 로 돌릴 때는 `MG_ASR_TEST_THREADS=4` 처럼 스레드를 줄인다. 코어보다 많으면 서로 기다리느라 몇 배 느려진다.
+
 - `pcm_source`, `c_abi`: 모델 없이 돈다. WAV 읽기, 잘못된 인자, 닫힌 손잡이.
 - `model`: 조각이 빈틈없이 이어지는지, 취소와 이어하기가 처음부터 돌린 것과 같은지, 겹쳐 부르면 `BUSY` 인지.
   환경변수가 없으면 건너뛴다.
 - `redo`: 출력 한도에 걸린 조각을 나눠 다시 푸는 길. 한도를 28 토큰으로 줄여 따로 빌드한 엔진으로, 다시 풀린 토막과
   끝내 못 푼 토막이 약속대로 나오는지 본다. 환경변수는 `model` 과 같다.
 - `bench/asr/tests`: 지표 계산, 공식 저장소가 준 한국어 기대 결과(verbatim, clean)와 글이 같은지, 그리고 실제로
-  되풀이하는 AMI 두 구간(`test_repeat.py`). AMI 녹음은 `scripts/diar/fetch_assets.sh ami` 로 받는다.
+  되풀이하는 AMI 세 구간(`test_repeat.py`). AMI 녹음은 `scripts/diar/fetch_assets.sh ami` 로 받는다.
 
 ## 부르는 쪽이 알아야 할 것
 
@@ -62,11 +65,18 @@ cd bench/asr && uv run pytest
 | | F16 (4.34 GB) | Q8_0 (2.35 GB) |
 |---|---|---|
 | CPU | 못 쓴다. ggml 이 F32 로 올려 약 13 GB 를 쓴다 | 쓴다 |
-| Vulkan | 받는다. 기기에서는 미검증 | 엔진이 `MG_ASR_UNSAFE_PRECISION` 으로 거절한다 |
+| Vulkan | 글은 PC 와 같다. 다만 S24 Ultra 에서 메모리가 모자라 죽은 적이 있다 | 엔진이 `MG_ASR_UNSAFE_PRECISION` 으로 거절한다 |
 | Metal (PC 검증용) | 쓴다 | 쓴다 |
 
 Vulkan 의 양자화 모델은 Adreno 750 에서 틀린 답을 낸다는 보고([llama.cpp #29165](https://github.com/ggml-org/llama.cpp/pull/29165))가
-있어 막았다. 단어 시각을 내는 CTC 헤드와 경계 헤드는 어느 파일에서나 F32 다. 공식 모델을 재 보면 CTC 헤드의 값이
+있어 막았다. S24 Ultra 에서 막은 것을 풀고(`build_android.sh vulkan-unsafe`) 재 보니 5발화의 글과 단어 시각은 PC 와 모두 같았다.
+패치 0002 가 막아 준 것으로 보이지만 확인하지는 않았다. 그래도 속도가 0.49배로 F16 GPU 의 절반도 안 되고 같은 파일을 쓰는 CPU 보다도
+느려서 계속 막아 둔다. 양자화 행렬곱의 fp16 셰이더가 몇 배 느리다는 보고(#35603)와 맞는 결과다.
+
+GPU 는 모델 전체를 비울 수 없는 메모리에 올린다. F16 은 S24 Ultra 에서 4.3 GB 를 잡아 다른 앱을 여럿 끝냈고, 두 번째 적재에서는 커널 OOM 으로
+엔진이 죽었다. CPU 의 Q8_0 은 모델 파일을 매핑해 쓰므로 모자라면 시스템이 비웠다가 다시 읽을 수 있다. 앱은 이 차이를 보고 고른다.
+
+단어 시각을 내는 CTC 헤드와 경계 헤드는 어느 파일에서나 F32 다. 공식 모델을 재 보면 CTC 헤드의 값이
 FP16 최댓값의 126%까지 커지므로 이 헤드는 F16 으로 바꾸면 안 된다.
 
 ## 패치

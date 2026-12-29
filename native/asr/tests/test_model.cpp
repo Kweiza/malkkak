@@ -50,7 +50,7 @@ int main() {
     }
     const mg_asr_backend backend = env.backend;
     mg_asr_engine *      engine  = nullptr;
-    CHECK(mg_asr_open(env.model, backend, 0, &engine) == MG_ASR_OK);
+    CHECK(mg_asr_open(env.model, backend, env.threads, &engine) == MG_ASR_OK);
 
     mg_asr_backend_info info = {};
     CHECK(mg_asr_get_backend_info(engine, &info) == MG_ASR_OK);

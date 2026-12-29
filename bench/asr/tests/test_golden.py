@@ -18,6 +18,7 @@ CLI = Path(os.environ.get("MG_ASR_CLI", REPO / "native/asr/build/host/mg-asr"))
 MODELS = HOME / "models/cohere-transcribe-2.0"
 OFFICIAL_TESTS = MODELS / "official/tests"
 BACKEND = os.environ.get("MG_ASR_TEST_BACKEND", "cpu")
+THREADS = os.environ.get("MG_ASR_TEST_THREADS", "0")  # 바쁜 컴퓨터에서 CPU 로 돌릴 때는 줄여야 빨리 끝난다
 WORD_TOLERANCE_S = 0.08  # 정렬 헤드의 한 칸
 
 
@@ -39,7 +40,7 @@ def test_matches_the_official_transcripts(precision, style):
         pytest.skip("F16 을 CPU 로 돌리면 F32 로 올려 약 13 GB 를 쓴다")
     paths = [str(OFFICIAL_TESTS / sample["audio"]) for sample in samples]
     done = subprocess.run(
-        [str(CLI), "--model", str(model), "--backend", BACKEND, "--style", style, *paths],
+        [str(CLI), "--model", str(model), "--backend", BACKEND, "--threads", THREADS, "--style", style, *paths],
         check=True,
         capture_output=True,
         text=True,

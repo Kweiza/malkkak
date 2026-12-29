@@ -100,7 +100,7 @@ int main() {
         return kTestSkipped;
     }
     mg_asr_engine * engine = nullptr;
-    CHECK(mg_asr_open(env.model, env.backend, 0, &engine) == MG_ASR_OK);
+    CHECK(mg_asr_open(env.model, env.backend, env.threads, &engine) == MG_ASR_OK);
 
     // 같은 녹음을 세 번 이어 두 조각 이상이 되게 한다. 뒤 조각의 시각까지 보려는 것이다.
     mg::PcmSource source;
