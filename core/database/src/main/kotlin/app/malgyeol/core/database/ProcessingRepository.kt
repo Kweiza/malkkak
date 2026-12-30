@@ -78,19 +78,33 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
      *
      * @param holdFor 있으면 줄에 세우지 않고 이 까닭으로 멈춰 둔다. [resume] 이 줄에 세운다.
      */
-    suspend fun enqueue(recordingId: String, options: TranscriptOptions, now: Long, holdFor: PauseReason? = null) {
+    suspend fun enqueue(recordingId: String, options: TranscriptOptions, now: Long, holdFor: PauseReason? = null) =
+        dao.replaceRuns(recordingId, runsFor(recordingId, options, now, holdFor))
+
+    /**
+     * 녹음하는 동안 미리 할 것을 [PauseReason.HEAD_START] 로 둔다. 녹음이 끝났으면 아무것도 하지 않는다.
+     *
+     * 그 까닭만 빼면 [enqueue] 가 세우는 것과 똑같다. 저장하고 잇는 길도 같다.
+     */
+    suspend fun startWhileRecording(recordingId: String, options: TranscriptOptions, now: Long) =
+        dao.replaceRunsWhileRecording(recordingId, runsFor(recordingId, options, now, PauseReason.HEAD_START))
+
+    /** 미리 한 것이 있고 녹음은 끝났는데(되살렸거나, 끝나자마자 앱이 죽었거나) 이을지 아직 정하지 않은 녹음. */
+    suspend fun undecided(): List<String> = dao.undecided()
+
+    private fun runsFor(recordingId: String, options: TranscriptOptions, now: Long, holdFor: PauseReason?): List<ProcessingRunEntity> {
         val state = if (holdFor == null) RunState.QUEUED else RunState.PAUSED
         fun run(stage: RunStage) = ProcessingRunEntity(
             recordingId = recordingId, stage = stage, state = state, pauseReason = holdFor, createdAt = now, updatedAt = now,
         )
-        dao.replaceRuns(
-            recordingId,
-            listOfNotNull(
-                run(RunStage.TRANSCRIBE).copy(language = options.language, style = options.style, usesWords = options.usesWords),
-                run(RunStage.DIARIZE).takeIf { options.hasSpeakers },
-            ),
+        return listOfNotNull(
+            run(RunStage.TRANSCRIBE).copy(language = options.language, style = options.style, usesWords = options.usesWords),
+            run(RunStage.DIARIZE).takeIf { options.hasSpeakers },
         )
     }
+
+    /** [stage] 의 줄. 세운 적이 없으면 null. */
+    suspend fun run(recordingId: String, stage: RunStage): ProcessingRunEntity? = dao.run(recordingId, stage)
 
     /** 끝나지 않은 단계를 줄에서 빼 멈춰 둔다. 저장한 자리는 남는다. */
     suspend fun hold(recordingId: String, reason: PauseReason, now: Long) = dao.hold(recordingId, reason.name, now)
@@ -224,7 +238,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     suspend fun finishTranscription(runId: Long, now: Long) = dao.finish(runId, now)
 
     /** 이 녹음의 화자도 나누기로 했는지. */
-    suspend fun hasDiarization(recordingId: String): Boolean = dao.run(recordingId, RunStage.DIARIZE) != null
+    suspend fun hasDiarization(recordingId: String): Boolean = run(recordingId, RunStage.DIARIZE) != null
 
     /** 전사 단계가 낸 단어. 순서가 [Attribution] 의 순서다. */
     suspend fun words(recordingId: String): List<RecognizedWord> =
@@ -286,7 +300,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     }
 
     private suspend fun transcription(recordingId: String): Long =
-        checkNotNull(dao.run(recordingId, RunStage.TRANSCRIBE)) { "전사 단계가 없다" }.id
+        checkNotNull(run(recordingId, RunStage.TRANSCRIBE)) { "전사 단계가 없다" }.id
 
     private companion object {
         const val MAX_IDLE_STARTS = 3

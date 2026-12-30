@@ -44,6 +44,8 @@ class CaptureRulesTest {
         val oneHour = format.bytesPerSecond * 3_600L
         assertThat(policy.remainingMillis(StoragePolicy.RESERVE_BYTES + oneHour)).isEqualTo(3_600_000)
         assertThat(policy.mustStop(StoragePolicy.RESERVE_BYTES)).isTrue()
+        assertThat(policy.isLow(policy.lowBytes - format.bytesPerSecond)).isTrue()
+        assertThat(policy.isLow(policy.lowBytes)).isFalse()
         assertThat(policy.canStart(StoragePolicy.RESERVE_BYTES + format.bytesPerSecond * 59L)).isFalse()
         assertThat(policy.canStart(StoragePolicy.RESERVE_BYTES + format.bytesPerSecond * 60L)).isTrue()
     }

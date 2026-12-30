@@ -48,6 +48,7 @@ internal class EngineService : Service() {
     private fun start(job: EngineJob, callback: IEngineCallback) {
         isWorking = true
         worker.execute {
+            if (job.yieldsToRecording) Process.setThreadPriority(YIELDING_PRIORITY)
             try {
                 val outcome = attempt(job, callback)
                 isWorking = false
@@ -68,5 +69,14 @@ internal class EngineService : Service() {
         Outcome.Failed(EngineFailure.OUT_OF_MEMORY, "java heap: ${e.message}")
     } catch (e: RuntimeException) {
         Outcome.Failed(EngineFailure.INTERNAL, e.javaClass.simpleName)
+    }
+
+    private companion object {
+        /**
+         * 계산하는 스레드들도 이 스레드가 만들어 같은 우선순위를 물려받는다. 프로세스는 일마다 새로 뜨므로 되돌리지 않는다.
+         *
+         * 배경 우선순위(10)부터는 시스템이 느린 코어로만 몰아 조각이 밀린다. 그 바로 앞에 둔다.
+         */
+        const val YIELDING_PRIORITY = Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE
     }
 }

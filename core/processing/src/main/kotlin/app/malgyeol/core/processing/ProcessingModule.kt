@@ -12,6 +12,8 @@ import dagger.hilt.components.SingletonComponent
 internal interface ProcessingModule {
     @Binds fun gate(gate: DeviceGate): ProcessingGate
 
+    @Binds fun headStartGate(gate: DeviceHeadStartGate): HeadStartGate
+
     @Binds fun power(monitor: BatteryPowerMonitor): PowerMonitor
 
     @Binds fun charger(schedule: ChargingSchedule): ChargerWait

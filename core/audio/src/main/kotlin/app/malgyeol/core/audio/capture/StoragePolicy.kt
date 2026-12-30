@@ -35,6 +35,9 @@ class StoragePolicy(private val format: PcmFormat) {
 
     fun isLow(availableBytes: Long): Boolean = remainingMillis(availableBytes) < LOW_MILLIS
 
+    /** 이보다 적게 남으면 [isLow] 다. */
+    val lowBytes: Long get() = RESERVE_BYTES + LOW_MILLIS * format.bytesPerSecond / 1000
+
     companion object {
         const val RESERVE_BYTES = 64L * 1024 * 1024
         const val MIN_START_MILLIS = 60_000L

@@ -69,6 +69,8 @@ class Benchmark @Inject constructor(
      * @throws BenchmarkException 할 수 없거나, 하는 도중에 할 수 없게 됐을 때.
      */
     suspend fun run(audio: BenchmarkAudio, onProgress: (RunStage, Float) -> Unit): BenchmarkReport {
+        // 녹음하는 동안에는 미리 하기가 엔진을 쥐고 있을 수 있다. 바쁘다고 하기 전에 녹음하는 중인 것을 말한다.
+        gate.blockedBy.first()?.let { throw BenchmarkException(it.toProblem()) }
         if (!turn.mutex.tryLock()) throw BenchmarkException(BenchmarkProblem.BUSY)
         val folder = File(context.cacheDir, "benchmark")
         try {
@@ -128,7 +130,7 @@ class Benchmark @Inject constructor(
                 context.resources.openRawResource(R.raw.benchmark_speech).use { from -> copy.outputStream().use(from::copyTo) }
             }
         }
-        maker.make(source, File(folder, "speech16k.wav"), MAX_SECONDS, currentCoroutineContext()::ensureActive)
+        maker.make(source, File(folder, "speech16k.wav"), maxSeconds = MAX_SECONDS, checkActive = currentCoroutineContext()::ensureActive)
     }
 
     private fun reference(): String =

@@ -18,12 +18,14 @@ import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.settings.CaptureSettings
 import app.malgyeol.core.audio.settings.VoiceProcessing
 import app.malgyeol.core.database.DictionaryRepository
+import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.AutoTranscription
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.SpokenLanguage
+import app.malgyeol.core.processing.Transcriber
 import app.malgyeol.core.processing.TranscriptDefaults
 import app.malgyeol.core.processing.label
 import app.malgyeol.core.ui.BottomSheet
@@ -55,9 +57,16 @@ data class AppEdition(val versionName: String, val canUseNetwork: Boolean)
 
 /**
  * @property missing 지금 고른 대로 전사하는 데 모자란 모델. 하나라도 없으면 저절로 전사하지 못한다.
+ * @property startsWhileRecording 녹음하면서 미리 전사할지. 지금 NPU 로 전사하지 않으면 고를 수 없어 null 이다.
  * @property wordCount 등록한 자주 쓰는 단어의 수.
  */
-data class TranscriptionChoices(val auto: AutoTranscription, val defaults: TranscriptDefaults, val missing: ModelRole?, val wordCount: Int)
+data class TranscriptionChoices(
+    val auto: AutoTranscription,
+    val startsWhileRecording: Boolean?,
+    val defaults: TranscriptDefaults,
+    val missing: ModelRole?,
+    val wordCount: Int,
+)
 
 /** 설정에서 여는 화면. */
 enum class SettingsPlace { MODELS, WORDS, STORAGE, LICENSES, DIAGNOSTICS }
@@ -66,6 +75,7 @@ enum class SettingsPlace { MODELS, WORDS, STORAGE, LICENSES, DIAGNOSTICS }
 class SettingsViewModel @Inject constructor(
     private val settings: CaptureSettings,
     private val processingSettings: ProcessingSettings,
+    transcriber: Transcriber,
     models: VerifiedModels,
     dictionary: DictionaryRepository,
     val lock: AppLock,
@@ -77,11 +87,14 @@ class SettingsViewModel @Inject constructor(
     /** 읽기 전이면 null. */
     val transcription: StateFlow<TranscriptionChoices?> = combine(
         processingSettings.autoTranscription,
+        combine(processingSettings.startsWhileRecording, transcriber.device) { isOn, device -> isOn.takeIf { device == ComputeDevice.NPU } },
         processingSettings.defaults,
         combine(ModelRole.entries.map { role -> models.observe(role).map { role to it } }) { it.toMap() },
         dictionary.observe(),
-    ) { auto, defaults, installed, words ->
-        TranscriptionChoices(auto, defaults, defaults.neededModels.firstOrNull { installed[it] == null }, words.size)
+    ) { auto, startsWhileRecording, defaults, installed, words ->
+        TranscriptionChoices(
+            auto, startsWhileRecording, defaults, defaults.neededModels.firstOrNull { installed[it] == null }, words.size,
+        )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -91,6 +104,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setAuto(auto: AutoTranscription) {
         viewModelScope.launch { processingSettings.setAutoTranscription(auto) }
+    }
+
+    fun setStartsWhileRecording(isOn: Boolean) {
+        viewModelScope.launch { processingSettings.setStartsWhileRecording(isOn) }
     }
 
     fun changeDefaults(change: TranscriptDefaults.() -> TranscriptDefaults) {
@@ -106,7 +123,7 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
         // 자주 바꾸는 것부터 놓는다. 읽기 전에 아래 것만 먼저 그리면 곧 밀려 내려간다.
         val shown = transcription ?: return@SettingsPage
         SectionTitle(stringResource(R.string.settings_section_transcription))
-        Transcription(shown, viewModel::setAuto, viewModel::changeDefaults, onOpen)
+        Transcription(shown, viewModel::setAuto, viewModel::setStartsWhileRecording, viewModel::changeDefaults, onOpen)
         SectionTitle(stringResource(R.string.settings_section_processing))
         Capture(processing, viewModel::changeProcessing)
         SectionTitle(stringResource(R.string.settings_section_privacy))
@@ -157,10 +174,11 @@ private fun Capture(processing: VoiceProcessing, onChange: (VoiceProcessing.() -
 private fun Transcription(
     choices: TranscriptionChoices,
     onAuto: (AutoTranscription) -> Unit,
+    onWhileRecording: (Boolean) -> Unit,
     onDefaults: (TranscriptDefaults.() -> TranscriptDefaults) -> Unit,
     onOpen: (SettingsPlace) -> Unit,
 ) {
-    val (auto, defaults, missing, wordCount) = choices
+    val (auto, startsWhileRecording, defaults, missing, wordCount) = choices
     var isPickingLanguage by rememberSaveable { mutableStateOf(false) }
     Panel {
         val installed = when (missing) {
@@ -179,6 +197,11 @@ private fun Transcription(
             }
             TitleAndDescription(stringResource(R.string.settings_auto_title), stringResource(body))
             ChoiceRow(AutoTranscription.entries, auto, { stringResource(it.label) }, onAuto)
+        }
+        if (startsWhileRecording != null) {
+            PanelDivider()
+            val body = if (auto == AutoTranscription.OFF) R.string.settings_early_no_auto else R.string.settings_early_body
+            SwitchRow(stringResource(R.string.settings_early_title), stringResource(body), startsWhileRecording, onWhileRecording)
         }
     }
     Note(stringResource(R.string.settings_auto_note))

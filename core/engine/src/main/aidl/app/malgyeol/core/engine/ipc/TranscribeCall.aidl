@@ -12,6 +12,8 @@ parcelable TranscribeCall {
     String language;
     boolean isCleanStyle;
     long startSample;
+    /** 녹음하는 중인 소리다. 녹음에 CPU 를 양보한다. */
+    boolean isGrowing;
     /** 자주 쓰는 단어. 한 줄에 하나인 UTF-8 이다. 한도까지 채우면 1MB 를 넘어 Binder 로 바로 못 보낸다. 없으면 null. */
     @nullable SharedMemory words;
 }

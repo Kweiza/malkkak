@@ -24,6 +24,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 전사를 시작할 때마다 고르는 것. */
@@ -50,6 +52,7 @@ class Processing @Inject constructor(
     private val power: PowerMonitor,
     private val charger: ChargerWait,
     private val leftBehind: LeftBehind,
+    private val headStart: HeadStart,
     private val notifications: ProcessingNotification,
     private val edits: EditRunner,
     private val maker: SpeechAudioMaker,
@@ -85,15 +88,32 @@ class Processing @Inject constructor(
         }
     }
 
-    /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 충전기를 기다린다. */
-    fun onRecorded(recordingId: String) = edits.launch {
-        submit {
-            val defaults = settings.defaults.first()
-            val plan = planFor(settings.autoTranscription.first(), hasModel(), power.power.first())
-            if (plan != AutoPlan.NOTHING) {
-                val holdFor = PauseReason.CHARGER.takeIf { plan == AutoPlan.WHEN_CHARGING }
-                repository.enqueue(recordingId, defaults.toOptions(), now(), holdFor)
-            }
+    /** 녹음이 끝난 것과 앱을 연 것이 겹쳐도 같은 녹음을 두 번 세우지 않는다. */
+    private val deciding = Mutex()
+
+    /** 녹음하는 동안 부르고, 끝나면 취소한다. 켜 두었으면 정해진 앞부분을 미리 처리한다. */
+    suspend fun whileRecording(recordingId: String) = headStart.follow(recordingId)
+
+    /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 충전기를 기다린다. 녹음하는 동안 미리 한 것이 있으면 거기서 잇는다. */
+    fun onRecorded(recordingId: String) = edits.launch { submit { deciding.withLock { decide(recordingId) } } }
+
+    /**
+     * 되살렸거나 쓰지 못해 끝난 녹음이다. 저절로 전사하지는 않지만, 녹음하는 동안 미리 하던 것이 있으면 녹음이 끝났을 때와 똑같이 정한다.
+     */
+    fun decideHeadStarts() = continueQuietly { decideLeft() }
+
+    private suspend fun decideLeft() = deciding.withLock { repository.undecided().forEach { decide(it) } }
+
+    /** 미리 하는 사이에 저절로 하지 않기로 바꿨으면 멈춰 둔다. 사용자가 이어서 하면 저장한 자리부터 간다. */
+    private suspend fun decide(recordingId: String) {
+        val options = settings.defaults.first().toOptions()
+        val plan = planFor(settings.autoTranscription.first(), hasModel(), power.power.first())
+        val holdFor = PauseReason.CHARGER.takeIf { plan == AutoPlan.WHEN_CHARGING }
+        when {
+            plan == AutoPlan.NOTHING -> repository.cancel(recordingId, now())
+            !headStart.hasStarted(recordingId, options) -> repository.enqueue(recordingId, options, now(), holdFor)
+            holdFor != null -> repository.hold(recordingId, holdFor, now())
+            else -> repository.resume(recordingId, now())
         }
     }
 
@@ -109,7 +129,14 @@ class Processing @Inject constructor(
     /** 화면이 앞에 나왔다. 앱이 죽거나 시간이 다 되어 멈춘 일이 있으면 잇는다. */
     fun onAppVisible() {
         notifications.clearSettled()
-        scope.launch { edits.quietly { submit { repository.requeueTimeLimited(now()) } } }
+        continueQuietly {
+            repository.requeueTimeLimited(now())
+            decideLeft()
+        }
+    }
+
+    private fun continueQuietly(change: suspend () -> Unit) {
+        scope.launch { edits.quietly { submit(change) } }
     }
 
     /** 화자 나누기 모델은 없어도 시작한다. 글은 남고 화자만 나누지 못한다. */

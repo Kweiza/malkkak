@@ -94,8 +94,8 @@ class RecordingProcessorTest {
     private val saved by lazy { folder.settingsFile("s") }
     private val settings by lazy { ProcessingSettings(saved, usable = TRANSCRIPTION_DEVICES.toSet()) }
     private val maker = SpeechAudioMaker { Long.MAX_VALUE }
-    private val transcriber = FakeTranscriber()
-    private val diarizer = FakeDiarizer()
+    private val transcriber = FakeTranscriber(log)
+    private val diarizer = FakeDiarizer(log)
 
     @Before
     fun setUp() {
@@ -122,7 +122,9 @@ class RecordingProcessorTest {
 
     /** 앱을 새로 켠 것과 같다. 상태는 DB 와 파일에만 있다. */
     private fun processor() = RecordingProcessor(
-        processing, dictionary, models, Transcriber(transcriber, models, settings), diarizer, FakeAttributor, maker, files,
+        processing, models,
+        StageRunner(processing, dictionary, Transcriber(transcriber, models, settings), diarizer, EngineMeter(FakeProbe { transcriber.isOpen || diarizer.isOpen }), diagnostics),
+        FakeAttributor, maker, files,
         LeftBehind(processing, files, maker, Dispatchers.IO),
         object : ProcessingGate {
             override val blockedBy: Flow<PauseReason?> = gate
@@ -132,17 +134,8 @@ class RecordingProcessorTest {
                 log += "충전 기다림"
             }
         },
-        EngineTurn(), EngineMeter(FakeProbe()), diagnostics, Dispatchers.IO,
+        EngineTurn(), Dispatchers.IO,
     )
-
-    /** 부를 때마다 시계가 10ms 간다. */
-    private inner class FakeProbe : DeviceProbe {
-        private var now = 0L
-        override fun clockMillis(): Long = synchronized(this) { now.also { now += 10 } }
-        override fun thermalStatus() = 1
-        override fun appMemoryBytes(): Long? = null
-        override fun engineMemoryBytes(): Long? = 5_000L.takeIf { transcriber.isOpen || diarizer.isOpen }
-    }
 
     private val diagnostics by lazy { EngineDiagnostics(folder.settingsFile("d")) }
 
@@ -153,6 +146,7 @@ class RecordingProcessorTest {
         val bytes = ByteArray(seconds * format.bytesPerSecond) { (it * 7).toByte() }
         WavWriter.create(files.audio(id), format).run { append(bytes, bytes.size); finish() }
         recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
+        recordings.finishOrDiscard(id, seconds * 48_000L, seconds * 1_000L, files.audio(id).length())
         processing.enqueue(id, options, now = 0)
     }
 
@@ -920,115 +914,5 @@ class RecordingProcessorTest {
         processor().drain()
         assertThat(log[2]).isEqualTo("전사 열기 32000")
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
-    }
-
-    // ---- 가짜 엔진. 1초를 한 조각으로 내고, 시킨 자리에서 멈추거나 실패한다 ----
-
-    private val NPU_MODEL = VerifiedModel(File("w8"), "npu", "r1", "w8", "ccc")
-
-    private abstract inner class FakeEngine(private val name: String) {
-        var hangAfter = Int.MAX_VALUE
-        var hung = CompletableDeferred<Unit>()
-        var failOnceWith: EngineException? = null
-        var onChunk: (Int) -> Unit = {}
-        var onClose: () -> Unit = {}
-        var made = 0
-        var settings = "설정"
-
-        /** 앞의 이만큼은 다 푼 뒤에 몰아서 넘긴다. 빠진 말을 다시 듣는 엔진이 그런다. */
-        var held = 0
-
-        /** 엔진 프로세스가 떠 있다. */
-        @Volatile var isOpen = false
-            private set
-
-        fun reset() {
-            hangAfter = Int.MAX_VALUE
-            hung = CompletableDeferred()
-        }
-
-        protected fun <T> events(from: Long, total: Long, settings: String = this.settings, onOpen: () -> Unit = {}, chunk: (second: Int) -> EngineEvent.Chunk<T>): Flow<EngineEvent<T>> = flow {
-            log += "$name 열기 $from"
-            isOpen = true
-            try {
-                onOpen()
-                emit(EngineEvent.Started(EngineReport("q8_0", "가짜", settings, "CPU")))
-                val waiting = mutableListOf<EngineEvent.Chunk<T>>()
-                for (second in (from / 16_000).toInt() until (total / 16_000).toInt()) {
-                    if (second == hangAfter) {
-                        hung.complete(Unit)
-                        awaitCancellation()
-                    }
-                    made++
-                    onChunk(second)
-                    waiting += chunk(second)
-                    if (second + 1 >= held) waiting.also { it.forEach { chunk -> emit(chunk) } }.clear()
-                    emit(EngineEvent.Step((second + 1) * 16_000L))
-                    failOnceWith?.let { failOnceWith = null; throw it }
-                }
-            } finally {
-                log += "$name 닫기"
-                isOpen = false
-                onClose()
-            }
-            emit(EngineEvent.Finished)
-        }
-    }
-
-    private inner class FakeTranscriber : FakeEngine("전사"), TranscriptionEngine {
-        val devices = mutableListOf<ComputeDevice>()
-        val words = mutableListOf<List<ListedWord>>()
-        var rules = 1
-
-        /** NPU 는 이 조각을 만들지 못하고 실패한다. 0 이면 열지 못한다. */
-        var npuFailsAt: Int? = null
-
-        override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
-            devices += request.device
-            words += request.words
-            val settings = if (request.words.isEmpty()) settings else "$settings,words=$rules/${request.words}"
-            val isOnNpu = request.device == ComputeDevice.NPU
-            fun failAt(second: Int) {
-                if (isOnNpu && npuFailsAt?.let { second >= it } == true) throw EngineException(EngineFailure.NPU_FAILED, "시험")
-            }
-            val placement = Placement(request.device, if (isOnNpu) null else if (request.device == ComputeDevice.GPU) 1.0 else 0.0)
-            return events(request.startSample, request.audio.totalSamples, settings, onOpen = { if (npuFailsAt == 0) failAt(0) }) { second ->
-                failAt(second)
-                val end = (second + 1) * 16_000L
-                val word = RecognizedWord("w$second", second * 1_000L, second * 1_000L + 500)
-                EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end), placement)
-            }
-        }
-    }
-
-    private inner class FakeDiarizer : FakeEngine("분리"), DiarizationEngine {
-        var rejectsState = false
-
-        override fun diarize(request: DiarizationRequest): Flow<EngineEvent<SpeakerActivity>> {
-            val from = request.resumeFrom
-            // 상태에는 어디까지 했는지가 들어 있다. 엉뚱한 상태를 받으면 진짜 엔진처럼 거절한다.
-            val isMatching = from.nextSample == 0L || from.engineState?.single()?.toLong() == from.nextSample / 16_000
-            if (from.nextSample > 0 && (rejectsState || !isMatching)) return flow {
-                log += "분리 열기 ${from.nextSample}"
-                throw EngineException(EngineFailure.STATE_REJECTED, "시험")
-            }
-            return events(from.nextSample, request.audio.totalSamples) { second ->
-                EngineEvent.Chunk(
-                    SpeakerActivity(second * 100L, 10_000, 8, FloatArray(800) { second + it / 800f }),
-                    ResumePoint((second + 1) * 16_000L, byteArrayOf((second + 1).toByte())),
-                    Placement(ComputeDevice.CPU, 0.0),
-                )
-            }
-        }
-    }
-
-    private object FakeAttributor : SpeakerAttributor {
-        override suspend fun attribute(words: List<RecognizedWord>, activity: Flow<SpeakerActivity>) = Attribution(
-            words.indices.map { WordSpeaker(activity.slot(it), 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null) },
-            words.mapIndexed { i, word -> SpokenUtterance(activity.slot(i), i, 1, 0, 0, word.startMillis, word.endMillis) },
-        )
-
-        /** 근거가 없으면 누구라고 하지 않는다. */
-        private suspend fun Flow<SpeakerActivity>.slot(word: Int): Int? = if (firstOrNull() == null) null else word % 2
     }
 }

@@ -59,7 +59,7 @@ class TranscriberTest {
     private fun seconds(count: Int) = count * 16_000L
 
     @Test
-    fun `남은 소리가 13초보다 길고 모델이 있을 때만 NPU 로 한다`() {
+    fun `녹음이 13초보다 길고 모델이 있을 때만 NPU 로 한다`() {
         fun device(samples: Long, from: Long = 0, mayUseNpu: Boolean = true): ComputeDevice {
             engine.requests.clear()
             run(samples, from, mayUseNpu)
@@ -68,9 +68,8 @@ class TranscriberTest {
         assertThat(device(seconds(13))).isEqualTo(ComputeDevice.CPU)
         assertThat(device(seconds(13) + 1)).isEqualTo(ComputeDevice.NPU)
         assertThat(engine.requests.single().npuEncoder).isEqualTo(npu.value)
-        // 한 시간짜리도 10초만 남았으면 NPU 를 여는 시간이 더 길다.
-        assertThat(device(seconds(3600), from = seconds(3590))).isEqualTo(ComputeDevice.CPU)
-        assertThat(device(seconds(3600), from = seconds(60))).isEqualTo(ComputeDevice.NPU)
+        // 10초만 남았어도 앞을 한 장치로 끝까지 한다. 끊겼는지에 따라 글이 달라지면 안 된다.
+        assertThat(device(seconds(3600), from = seconds(3590))).isEqualTo(ComputeDevice.NPU)
         assertThat(device(seconds(60), mayUseNpu = false)).isEqualTo(ComputeDevice.CPU)
         runBlocking { settings.setTranscriptionDevice(ComputeDevice.CPU) }
         assertThat(device(seconds(60))).isEqualTo(ComputeDevice.CPU)

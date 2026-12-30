@@ -17,3 +17,10 @@ internal fun planFor(choice: AutoTranscription, hasModel: Boolean, power: Power)
     choice == AutoTranscription.CHARGING || power.isBelow(AUTO_MIN_PERCENT) -> AutoPlan.WHEN_CHARGING
     else -> AutoPlan.NOW
 }
+
+/** 끝나면 곧바로 할 녹음이라 지금 미리 해도 되는가. 끝난 뒤에 충전기를 기다릴 것은 녹음하는 동안에도 하지 않는다. */
+internal fun maySpendWhileRecording(choice: AutoTranscription, power: Power): Boolean = when (choice) {
+    AutoTranscription.OFF -> false
+    AutoTranscription.CHARGING -> power.isPlugged
+    AutoTranscription.ALWAYS -> !power.isBelow(AUTO_MIN_PERCENT)
+}

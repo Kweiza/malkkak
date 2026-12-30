@@ -45,4 +45,15 @@ class ProcessingRulesTest {
         assertThat(plan(AutoTranscription.ALWAYS, low)).isEqualTo(AutoPlan.WHEN_CHARGING)
         assertThat(plan(AutoTranscription.ALWAYS, charging)).isEqualTo(AutoPlan.NOW)
     }
+
+    @Test
+    fun `녹음하면서 미리 하는 것은 끝나자마자 저절로 할 녹음뿐이다`() {
+        val full = Power(isPlugged = false, percent = 80)
+        val low = Power(isPlugged = false, percent = 20)
+        val charging = Power(isPlugged = true, percent = 5)
+        fun may(choice: AutoTranscription) = listOf(full, low, charging).map { maySpendWhileRecording(choice, it) }
+        assertThat(may(AutoTranscription.OFF)).containsExactly(false, false, false).inOrder()
+        assertThat(may(AutoTranscription.ALWAYS)).containsExactly(true, false, true).inOrder()
+        assertThat(may(AutoTranscription.CHARGING)).containsExactly(false, false, true).inOrder()
+    }
 }

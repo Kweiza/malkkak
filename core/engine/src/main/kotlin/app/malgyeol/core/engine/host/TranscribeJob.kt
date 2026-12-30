@@ -22,6 +22,7 @@ import java.io.File
 internal class TranscribeJob(private val call: TranscribeCall, private val libraries: File) : EngineJob {
     private var phase = Phase.OPENING_MODEL
     private val npuEncoder: String? = call.npuEncoderPath
+    override val yieldsToRecording get() = call.isGrowing
 
     override fun run(callback: IEngineCallback): Outcome = try {
         withEngine { engine ->

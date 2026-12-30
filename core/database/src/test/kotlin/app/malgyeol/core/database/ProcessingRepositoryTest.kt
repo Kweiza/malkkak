@@ -75,6 +75,7 @@ class ProcessingRepositoryTest {
 
     private suspend fun enqueue(id: String): ProcessingRunEntity {
         recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
+        recordings.finishOrDiscard(id, frames = 48_000, durationMillis = 1_000, sizeBytes = 1)
         processing.enqueue(id, TranscriptOptions(), now = 0)
         return processing.next()!!
     }
@@ -92,6 +93,28 @@ class ProcessingRepositoryTest {
     private suspend fun status(id: String) = processing.observeStatus(id).first()
 
     // ---- 대기열 ----
+
+    @Test
+    fun `녹음하면서 미리 하는 것은 이을지 정하기 전에는 차례가 오지 않고, 이으면 저장한 자리부터 나온다`() = runTest {
+        recordings.begin(NewRecording("a", "a", 0, null, 48_000, 1))
+        processing.startWhileRecording("a", TranscriptOptions(), now = 0)
+        assertThat(enqueue("b").recordingId).isEqualTo("b")
+        val early = checkNotNull(processing.run("a", RunStage.TRANSCRIBE))
+        save(early, piece(0, word("가", 0)), now = 2)
+        processing.requeueLeftBehind(now = 3) // 앱이 죽었다 켜졌다
+        assertThat(processing.next()!!.recordingId).isEqualTo("b")
+        assertThat(processing.undecided()).isEmpty() // 아직 녹음하는 중이거나 되살리지 못했다
+
+        recordings.finishOrDiscard("a", frames = 48_000, durationMillis = 1_000, sizeBytes = 1)
+        assertThat(processing.undecided()).containsExactly("a")
+        // 끝난 뒤에 온 미리 하기는 있던 것을 건드리지 않는다.
+        processing.startWhileRecording("a", TranscriptOptions(hasSpeakers = false), now = 4)
+        assertThat(processing.hasDiarization("a")).isTrue()
+        assertThat(processing.next()!!.recordingId).isEqualTo("b")
+        processing.resume("a", now = 5)
+        assertThat(processing.next()!!.run { recordingId to processedSamples }).isEqualTo("a" to 16_000L)
+        assertThat(processing.undecided()).isEmpty()
+    }
 
     @Test
     fun `앞 단계가 끝나야 다음 단계의 차례가 온다`() = runTest {

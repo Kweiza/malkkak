@@ -24,7 +24,11 @@ class RecordingFiles(private val root: File) {
         directory(recordingId).listFiles { file -> file.nameWithoutExtension == ORIGINAL_NAME }?.firstOrNull()
 
     /** 처리하는 동안만 있는 16kHz 소리. 녹음을 지우면 함께 지워진다. */
-    fun speech(recordingId: String): File = File(directory(recordingId), "speech16k.wav")
+    fun speech(recordingId: String): File = File(directory(recordingId), SPEECH_NAME)
+
+    /** [speech] 와, 그것을 만들다 만 것과 뒷부분만 만든 것. */
+    fun storedSpeech(recordingId: String): List<File> =
+        directory(recordingId).listFiles { file -> file.name.startsWith(SPEECH_NAME) }.orEmpty().toList()
 
     /** 녹음 파일이 있는 모든 id. 지우기로 한 것은 빠진다. */
     fun storedIds(): List<String> =
@@ -50,6 +54,7 @@ class RecordingFiles(private val root: File) {
 
     private companion object {
         const val AUDIO_NAME = "audio.wav"
+        const val SPEECH_NAME = "speech16k.wav"
         const val ORIGINAL_NAME = "original"
         const val DELETED = ".deleted"
     }

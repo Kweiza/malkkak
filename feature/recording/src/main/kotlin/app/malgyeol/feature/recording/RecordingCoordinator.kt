@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
@@ -84,6 +85,9 @@ class RecordingCoordinator @Inject constructor(
 
         @Volatile var source: AudioRecordSource? = null
         @Volatile var microphone: Microphone? = null
+
+        /** 녹음하면서 미리 전사하는 일. 취소하면 이 녹음에서는 다시 하지 않는다. */
+        val headStart = Job(scope.coroutineContext.job)
     }
 
     private val lifecycle = Mutex()
@@ -197,6 +201,7 @@ class RecordingCoordinator @Inject constructor(
         opened.scope.launch { opened.engine.meter.collect { _meter.value = it } }
         opened.scope.launch { microphones.microphones.collect { followMicrophones(opened, it) } }
         opened.scope.launch { repository.awaitRemoved(id); stop(StopReason.USER) } // 녹음하는 중에 지웠다.
+        opened.scope.launch(opened.headStart) { processing.whileRecording(id) }
         opened.notes.write { repository.setInput(id, microphone?.name, opened.source?.profile.toString()) }
     }
 
@@ -213,6 +218,8 @@ class RecordingCoordinator @Inject constructor(
 
     private fun listenerFor(opened: Session) = object : CaptureEngine.Listener {
         override fun onGap(gap: CaptureGap) {
+            // 녹음이 먼저다. 기기가 밀리면 무엇 때문이든 짐을 던다. 남은 것은 끝난 뒤에 한다.
+            if (gap.reason == GapReason.OVERRUN) opened.headStart.cancel()
             opened.notes.write { repository.addGap(opened.id, Gap(gap.positionMillis, gap.lostMillis, gap.reason.toKind())) }
         }
 
@@ -271,6 +278,7 @@ class RecordingCoordinator @Inject constructor(
         _state.value = RecorderState.Idle(outcome)
         // 녹음 서비스가 내려가기 전에 부른다. 앱이 뒤에 있어도 처리 서비스를 시작할 수 있는 때는 지금뿐이다.
         if (outcome is Outcome.Saved && outcome.reason != StopReason.WRITE_FAILED && hasSound) processing.onRecorded(outcome.recordingId)
+        else processing.decideHeadStarts()
     }
 
     /** 받은 표본은 디스크에 있다. 행이 「녹음 중」으로 남아 다음 실행의 복구가 마무리한다. */

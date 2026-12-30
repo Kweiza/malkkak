@@ -21,6 +21,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal class DiarizeJob(private val call: DiarizeCall) : EngineJob {
+    override val yieldsToRecording get() = call.isGrowing
+
     override fun run(callback: IEngineCallback): Outcome = try {
         val model = DiarNative.openModel(call.modelPath)
         try {
@@ -67,7 +69,8 @@ internal class DiarizeJob(private val call: DiarizeCall) : EngineJob {
                 if (!outbox.deliver()) return false
             }
         }
-        DiarNative.flush(session)
+        // 뒤가 더 올 소리면 거기서 멈춘다. 남겨 둔 끝부분은 다음에 마지막으로 보낸 상태부터 다시 넣는다.
+        if (!call.isGrowing) DiarNative.flush(session)
         return outbox.deliver()
     }
 

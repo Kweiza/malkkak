@@ -74,7 +74,7 @@ internal class StorageSurvey(
         val ids = files.storedIds() - recordings.observeRemoved().first()
         val all = ids.sumOf(files::size)
         val originals = ids.mapNotNull(files::storedOriginal).map(File::length)
-        val speech = ids.sumOf { files.speech(it).length() }
+        val speech = ids.flatMap(files::storedSpeech).sumOf(File::length)
         StorageUse(
             recordings = Amount(ids.size, all - originals.sum() - speech),
             originals = Amount(originals.size, originals.sum()),

@@ -5,7 +5,6 @@ import android.util.Log
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.withoutMessage
-import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.entity.ProcessingRunEntity
 import app.malgyeol.core.database.isDiskFull
@@ -14,24 +13,14 @@ import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.database.model.RunState
 import app.malgyeol.core.inference.Attribution
-import app.malgyeol.core.inference.DiarizationEngine
-import app.malgyeol.core.inference.DiarizationRequest
-import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
-import app.malgyeol.core.inference.EngineReport
-import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.ModelRole
 import app.malgyeol.core.inference.ResumePoint
 import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeakerAttributor
-import app.malgyeol.core.inference.SpeechAudio
-import app.malgyeol.core.inference.TranscriptStyle
-import app.malgyeol.core.inference.TranscriptionRequest
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
-import app.malgyeol.core.processing.measure.EngineDiagnostics
-import app.malgyeol.core.processing.measure.EngineMeter
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -59,7 +48,7 @@ enum class Settled {
 }
 
 /**
- * 엔진을 쓸 차례. 처리와 벤치마크가 함께 쥔다. 앞서 멈춘 것이 모델을 다 내리기 전에 다음 것이 시작하지 않게 한다.
+ * 엔진을 쓸 차례. 처리와 미리 하기와 벤치마크가 엔진을 쓰는 동안만 쥔다. 앞서 멈춘 것이 모델을 다 내리기 전에 다음 것이 시작하지 않게 한다.
  */
 @Singleton
 class EngineTurn @Inject constructor() {
@@ -75,10 +64,8 @@ class EngineTurn @Inject constructor() {
 @Singleton
 class RecordingProcessor @Inject constructor(
     private val repository: ProcessingRepository,
-    private val dictionary: DictionaryRepository,
     private val models: VerifiedModels,
-    private val transcriber: Transcriber,
-    private val diarization: DiarizationEngine,
+    private val stages: StageRunner,
     private val attributor: SpeakerAttributor,
     private val maker: SpeechAudioMaker,
     private val files: RecordingFiles,
@@ -86,10 +73,11 @@ class RecordingProcessor @Inject constructor(
     private val gate: ProcessingGate,
     private val charger: ChargerWait,
     private val turn: EngineTurn,
-    private val meter: EngineMeter,
-    private val diagnostics: EngineDiagnostics,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
+    /** 줄은 하나씩만 비운다. */
+    private val draining = Mutex()
+
     /**
      * 줄이 빌 때까지 돌린다. 녹음 하나가 끝나거나 멈출 때마다 [onSettled] 를 부른다. 사용자가 취소한 것은 뺀다.
      *
@@ -98,7 +86,7 @@ class RecordingProcessor @Inject constructor(
      */
     suspend fun drain(onSettled: (recordingId: String, Settled) -> Unit = { _, _ -> }) = withContext(io) {
         // 메인 스레드에서 돌지 않는다. 녹음이 시작되면 화면을 그리느라 바빠 엔진을 놓는 일이 늦어진다.
-        turn.mutex.withLock {
+        draining.withLock {
             var isDrained = false
             try {
                 // 돌기 시작한 뒤에 정리하면 지금 돌리는 것까지 줄 선 것으로 바뀐다. 누가 깨웠든 먼저 한다.
@@ -133,7 +121,7 @@ class RecordingProcessor @Inject constructor(
     private suspend fun process(run: ProcessingRunEntity) {
         runUntil({ awaitDropped(run.id) }) { attempt(run) }
         // 다음 단계가 같은 소리를 쓴다. 이 녹음에서 할 일이 더 없을 때만 지운다. 다시 만들 수 있다.
-        if (repository.next()?.recordingId != run.recordingId) files.speech(run.recordingId).delete()
+        if (repository.next()?.recordingId != run.recordingId) maker.discard(files.speech(run.recordingId))
     }
 
     /** 사용자가 멈추거나 녹음을 지울 때까지 기다린다. */
@@ -156,7 +144,7 @@ class RecordingProcessor @Inject constructor(
             Log.w(TAG, "${run.stage} 가 실패했다: ${e.withoutMessage()}")
             val isDiskFull = e is SQLException && e.isDiskFull
             // 다시 만들 수 있는 소리부터 지운다. 한 시간에 230MB 라, 실패했다고 적을 자리가 생긴다.
-            if (isDiskFull) files.speech(run.recordingId).delete()
+            if (isDiskFull) maker.discard(files.speech(run.recordingId))
             val failure = if (isDiskFull) EngineFailure.STORAGE_FULL else EngineFailure.INTERNAL
             repository.fail(run.id, EngineException(failure, e.javaClass.simpleName, e), now())
         }
@@ -165,7 +153,8 @@ class RecordingProcessor @Inject constructor(
     /**
      * 한 단계를 끝까지 한다. 녹음이 시작되면 하던 계산을 그 자리에서 버리고, 녹음이 끝난 뒤 저장한 자리부터 다시 한다.
      *
-     * 조각이 끝나기를 기다리지 않는다. 그동안 녹음과 CPU 를 나눠 쓰면 녹음이 소리를 놓칠 수 있다.
+     * 조각이 끝나기를 기다리지 않는다. 그동안 녹음과 CPU 를 나눠 쓰면 녹음이 소리를 놓칠 수 있다. 기다리는 동안에는
+     * 엔진의 차례를 쥐지 않는다. 지금 녹음을 미리 처리하는 데([HeadStart]) 쓸 수 있다.
      */
     private suspend fun execute(run: ProcessingRunEntity) {
         findModel(run) ?: return skipSpeakersOutsideRecording(run)
@@ -174,9 +163,13 @@ class RecordingProcessor @Inject constructor(
         var isInterrupted = false
         do {
             rest(run.id, isInterrupted)
-            // 녹음이 끼어들기 직전에 끝났거나 쉬는 사이에 멈췄으면 더 할 일이 없다.
-            val current = repository.observeRun(run.id).first()?.takeIf { it.state == RunState.RUNNING } ?: return
-            isInterrupted = !runUntilRecording { advance(current) }
+            isInterrupted = !runUntilRecording {
+                turn.mutex.withLock {
+                    // 차례를 얻은 뒤에 읽는다. 앞서 엔진을 쓰던 미리 하기가 마지막으로 저장한 것까지 보아야 거기서 잇는다.
+                    // 녹음이 끼어들기 직전에 끝났거나 쉬는 사이에 멈췄으면 더 할 일이 없다.
+                    repository.observeRun(run.id).first()?.takeIf { it.state == RunState.RUNNING }?.let { advance(it) }
+                }
+            }
         } while (isInterrupted)
     }
 
@@ -199,13 +192,11 @@ class RecordingProcessor @Inject constructor(
     /** 저장한 자리부터 끝까지 간다. 녹음을 기다리는 몇 시간 사이에 모델을 지우거나 바꿨을 수 있어 다시 찾는다. */
     private suspend fun advance(run: ProcessingRunEntity) {
         val model = findModel(run) ?: return skipSpeakers(run)
-        val context = currentCoroutineContext()
-        val audio = maker.make(files.audio(run.recordingId), files.speech(run.recordingId), checkActive = context::ensureActive)
         try {
             try {
-                runStage(run, model, audio, if (run.continuesWith(model)) repository.resumePoint(run) else startOver(run))
+                runStage(run, model, if (run.continuesWith(model)) repository.resumePoint(run) else startOver(run))
             } catch (_: StaleProgressException) {
-                runStage(run, model, audio, startOver(run))
+                runStage(run, model, startOver(run))
             }
         } catch (e: EngineException) {
             if (e.failure == EngineFailure.MODEL_UNUSABLE) models.reportUnusable(run.stage.role, model)
@@ -218,43 +209,21 @@ class RecordingProcessor @Inject constructor(
         return ResumePoint(0)
     }
 
-    private suspend fun runStage(
-        run: ProcessingRunEntity,
-        model: VerifiedModel,
-        audio: SpeechAudio,
-        from: ResumePoint,
-    ) {
+    private suspend fun runStage(run: ProcessingRunEntity, model: VerifiedModel, from: ResumePoint) {
+        val audio = maker.make(
+            files.audio(run.recordingId), files.speech(run.recordingId), from.nextSample,
+            checkActive = currentCoroutineContext()::ensureActive,
+        )
+        stages.run(run, model, audio, from) { reached ->
+            repository.reach(run.id, reached)
+            rest(run.id)
+        }
         when (run.stage) {
-            RunStage.TRANSCRIBE -> {
-                val request = TranscriptionRequest(
-                    model, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample, words(run, from),
-                )
-                // 앞부분을 다른 장치가 했어도 잇는다. decoder 와 구간을 나누는 자리가 같아 글이 겹치거나 빠지지 않는다.
-                val events = transcriber.transcribe(request, mayUseNpu = run.npuFailures < MAX_NPU_FAILURES)
-                follow(run, model, from, events) {
-                    repository.savePieces(run.id, it.output, it.resume.nextSample, it.placement, now())
-                }
+            RunStage.TRANSCRIBE ->
                 if (repository.hasDiarization(run.recordingId)) repository.finishTranscription(run.id, now())
                 else repository.finishDiarization(run, attribute(run), now())
-            }
-            RunStage.DIARIZE -> {
-                follow(run, model, from, diarization.diarize(DiarizationRequest(model, audio, from))) {
-                    repository.saveActivity(run.id, it.output, it.resume, it.placement, now())
-                }
-                repository.finishDiarization(run, attribute(run, repository.activity(run.id)), now())
-            }
+            RunStage.DIARIZE -> repository.finishDiarization(run, attribute(run, repository.activity(run.id)), now())
         }
-    }
-
-    /**
-     * 받아 적을 때 쓸 단어. 처음 시작할 때 단어장을 베껴 두고 끝까지 그것을 쓴다. 한 전사의 앞뒤가 다른 단어로 적히지 않는다.
-     *
-     * 베껴 둔 것으로 이어도 엔진이 고르는 규칙이 바뀌었으면 지문이 달라진다. 그때는 [follow] 가 처음부터 다시 하게 한다.
-     */
-    private suspend fun words(run: ProcessingRunEntity, from: ResumePoint): List<ListedWord> {
-        if (from.nextSample > 0) return repository.savedWords(run.id)
-        val words = if (run.usesWords) dictionary.listedFor(run.recordingId) else emptyList()
-        return words.also { repository.saveWords(run.id, it) }
     }
 
     private suspend fun skipSpeakers(run: ProcessingRunEntity) = repository.skipDiarization(run, attribute(run), now())
@@ -262,43 +231,6 @@ class RecordingProcessor @Inject constructor(
     /** 단어마다 화자를 붙인다. [activity] 가 비었으면 모두 「모름」이 된다. */
     private suspend fun attribute(run: ProcessingRunEntity, activity: Flow<SpeakerActivity> = emptyFlow()): Attribution =
         attributor.attribute(repository.words(run.recordingId), activity)
-
-    /** 엔진이 내는 것을 차례로 저장한다. 저장하고 쉬는 동안에는 엔진도 기다린다. */
-    private suspend fun <T> follow(
-        run: ProcessingRunEntity,
-        model: VerifiedModel,
-        from: ResumePoint,
-        events: Flow<EngineEvent<T>>,
-        save: suspend (EngineEvent.Chunk<T>) -> Unit,
-    ) {
-        var isFinished = false
-        val measured = meter.measure(events, model, from.nextSample) { diagnostics.save(run.stage, it) }
-        try {
-            measured.collect { event ->
-                when (event) {
-                    is EngineEvent.Started -> {
-                        if (from.nextSample > 0 && !run.isMadeBy(event.report)) throw StaleProgressException()
-                        repository.setEngine(run.id, model, event, now())
-                    }
-                    is EngineEvent.Chunk -> save(event)
-                    is EngineEvent.Step -> {
-                        repository.reach(run.id, event.reachedSample)
-                        rest(run.id)
-                    }
-                    is EngineEvent.NpuFailed -> {
-                        val failure = event.cause.failure
-                        Log.w(TAG, "NPU 가 실패해 CPU 로 잇는다: $failure")
-                        repository.addNpuFailure(run.id, now())
-                    }
-                    EngineEvent.Finished -> isFinished = true
-                }
-            }
-        } catch (e: EngineException) {
-            if (e.failure == EngineFailure.STATE_REJECTED && from.nextSample > 0) throw StaleProgressException()
-            throw e
-        }
-        check(isFinished) { "엔진이 끝을 알리지 않았다" }
-    }
 
     /**
      * 뜨겁거나 녹음하는 동안 여기서 기다린다. 배터리가 모자라면 기다리지 않고 물러난다.
@@ -322,20 +254,14 @@ class RecordingProcessor @Inject constructor(
 
     private companion object {
         const val TAG = "Processing"
-
-        /** 이만큼 이어서 실패하면 그 녹음은 끝까지 CPU 로 한다. */
-        const val MAX_NPU_FAILURES = 2
     }
 }
 
 /** 배터리가 모자란다. 충전기를 꽂을 때까지 미룬다. */
 private class NeedsChargerException : Exception()
 
-/** 저장된 앞부분을 지금 엔진이 이어 갈 수 없다. 섞어 붙이지 않고 처음부터 다시 한다. */
-private class StaleProgressException : Exception()
-
 /** [signal] 이 먼저 돌아오면 [work] 를 그 자리에서 버린다. [work] 를 끝까지 했으면 true. */
-private suspend fun runUntil(signal: suspend () -> Unit, work: suspend () -> Unit): Boolean = coroutineScope {
+internal suspend fun runUntil(signal: suspend () -> Unit, work: suspend () -> Unit): Boolean = coroutineScope {
     val working = launch { work() }
     val watching = launch {
         signal()
@@ -345,16 +271,3 @@ private suspend fun runUntil(signal: suspend () -> Unit, work: suspend () -> Uni
     watching.cancel()
     !working.isCancelled
 }
-
-private val RunStage.role: ModelRole
-    get() = when (this) {
-        RunStage.TRANSCRIBE -> ModelRole.TRANSCRIPTION
-        RunStage.DIARIZE -> ModelRole.DIARIZATION
-    }
-
-/** 앞부분을 만든 모델과 같아 저장한 자리부터 이어도 된다. */
-private fun ProcessingRunEntity.continuesWith(model: VerifiedModel): Boolean =
-    processedSamples > 0 && engine?.modelSha256 == model.sha256
-
-private fun ProcessingRunEntity.isMadeBy(report: EngineReport): Boolean =
-    engine?.run { precision == report.precision && runtime == report.runtime && settings == report.settings } == true

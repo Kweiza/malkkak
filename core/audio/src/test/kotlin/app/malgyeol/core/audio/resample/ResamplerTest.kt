@@ -78,6 +78,33 @@ class ResamplerTest {
         }
     }
 
+    @Test
+    fun `정해졌다고 한 개수는 끝맺지 않고 나오는 것과 정확히 같다`() {
+        val random = Random(3)
+        for (rate in listOf(48_000, 44_100, 32_000, 16_000, 8_000)) for (frames in listOf(0, 1, 50, 333, 5_000, 20_011)) {
+            var made = 0L
+            val resampler = Resampler(rate, 16_000)
+            resampler.process(FloatArray(frames) { random.nextFloat() }, frames) { _, count -> made += count }
+            assertWithMessage("$rate Hz, $frames 개").that(resampler.settledFrames(frames.toLong())).isEqualTo(made)
+        }
+    }
+
+    @Test
+    fun `가운데서 시작해도 처음부터 한 것과 표본 하나 다르지 않다`() {
+        val random = Random(5)
+        val input = FloatArray(60_000) { random.nextFloat() - 0.5f }
+        for (rate in listOf(48_000, 44_100, 32_000, 16_000, 8_000)) {
+            val whole = resample(input, rate)
+            for (output in listOf(0, 1, 77, 5_000, whole.size / 2 + 1, whole.size - 1)) {
+                val start = Resampler(rate, 16_000).startFor(output.toLong())
+                val tail = resample(input.copyOfRange(start.inputFrame.toInt(), input.size), rate)
+                assertWithMessage("$rate Hz, $output 번부터").that(tail.drop(start.skippedOutputs.toInt()))
+                    .isEqualTo(whole.drop(output))
+                assertThat(start.skippedOutputs).isLessThan(1_000) // 앞을 헛되이 다시 하지 않는다
+            }
+        }
+    }
+
     private fun resample(input: FloatArray, rate: Int, nextSize: () -> Int = { 4_096 }): FloatArray {
         val resampler = Resampler(rate, 16_000)
         val out = ArrayList<Float>()

@@ -76,6 +76,9 @@ class ProcessingSettings internal constructor(
     /** 전사는 배터리를 많이 쓴다. 그래서 고르기 전에는 저절로 하지 않는다. */
     val autoTranscription: Flow<AutoTranscription> = file.data.map { it.choice(AUTO, AutoTranscription.OFF) }
 
+    /** 녹음하는 동안 미리 전사할지. 저절로 전사하기로 한 녹음에만 쓴다. 폰에서 재기 전이라 고르기 전에는 하지 않는다. */
+    val startsWhileRecording: Flow<Boolean> = file.data.map { it[WHILE_RECORDING] ?: false }
+
     val defaults: Flow<TranscriptDefaults> = file.data.map { it.toDefaults() }
 
     suspend fun setTranscriptionDevice(device: ComputeDevice) {
@@ -84,6 +87,10 @@ class ProcessingSettings internal constructor(
 
     suspend fun setAutoTranscription(choice: AutoTranscription) {
         file.change { it[AUTO] = choice.name }
+    }
+
+    suspend fun setStartsWhileRecording(isOn: Boolean) {
+        file.change { it[WHILE_RECORDING] = isOn }
     }
 
     /** 저장된 값에서 바꾼다. 앞서 바꾼 것이 화면에 오기 전에 또 바꿔도 되돌리지 않는다. */
@@ -103,6 +110,7 @@ class ProcessingSettings internal constructor(
         /** 앞서 쓰던 `transcription_device` 는 CPU 하나만 누를 수 있던 때의 것이라 고른 것으로 치지 않는다. */
         val DEVICE = stringPreferencesKey("transcribe_on")
         val AUTO = stringPreferencesKey("auto_transcription")
+        val WHILE_RECORDING = booleanPreferencesKey("while_recording")
         val LANGUAGE = stringPreferencesKey("language")
         val STYLE = stringPreferencesKey("style")
         val SPEAKERS = booleanPreferencesKey("has_speakers")

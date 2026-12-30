@@ -58,7 +58,8 @@ class StorageSurveyTest {
     fun `녹음과 원본과 잠깐 만든 소리를 갈라 센다`() = runBlocking<Unit> {
         recording("a", isSaved = true)
         files.waveform("a").fill(5)
-        files.speech("a").fill(40)
+        files.speech("a").fill(30)
+        File(files.speech("a").path + ".tail").fill(10)
         files.audio("b").fill(200)
         val use = survey.measure()
         assertThat(use.recordings).isEqualTo(Amount(2, 305))

@@ -58,8 +58,11 @@ class RecordingRecoveryTest {
     private val dead by lazy { repository("죽은 실행") }
     private val alive by lazy { repository("지금 실행") }
     private val recovery by lazy {
-        RecordingRecovery(RuntimeEnvironment.getApplication(), alive, files, Dispatchers.IO)
+        RecordingRecovery(RuntimeEnvironment.getApplication(), alive, files, { calls++ }, Dispatchers.IO)
     }
+
+    /** 되살린 뒤 하던 전사를 이으라고 한 횟수. */
+    private var calls = 0
 
     private suspend fun beginRow(repository: RecordingRepository, id: String) =
         repository.begin(NewRecording(id, "제목 $id", createdAt = 1_000, folderId = null, 48_000, 1))
@@ -112,6 +115,7 @@ class RecordingRecoveryTest {
         assertThat(recovered.sizeBytes).isEqualTo(files.audio("a").length())
         assertThat(WavReader(files.audio("a")).use { it.frames }).isEqualTo(format.millisToFrames(12_340))
         assertThat(recovery.report.value).isEqualTo(RecoveryReport(1, 12_340))
+        assertThat(calls).isEqualTo(1)
     }
 
     @Test
@@ -137,6 +141,7 @@ class RecordingRecoveryTest {
         recovery.run()
 
         assertThat(all()).isEmpty()
+        assertThat(calls).isEqualTo(0)
         assertThat(files.storedIds()).isEmpty()
         assertThat(recovery.report.value).isNull()
     }

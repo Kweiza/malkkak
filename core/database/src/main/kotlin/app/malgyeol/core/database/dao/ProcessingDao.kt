@@ -72,8 +72,17 @@ internal interface ProcessingDao {
         runs.forEach { insertRun(it) }
     }
 
+    /** 녹음하는 동안에만 [replaceRuns] 를 한다. 끝난 뒤에 줄을 세우는 것과 엇갈려도 그것을 덮지 않는다. */
+    @Transaction
+    suspend fun replaceRunsWhileRecording(recordingId: String, runs: List<ProcessingRunEntity>) {
+        if (isRecording(recordingId)) replaceRuns(recordingId, runs)
+    }
+
     @Query("SELECT EXISTS (SELECT 1 FROM recordings WHERE id = :recordingId AND trashed_at IS NULL)")
     suspend fun isKept(recordingId: String): Boolean
+
+    @Query("SELECT EXISTS (SELECT 1 FROM recordings WHERE id = :recordingId AND state = 'RECORDING')")
+    suspend fun isRecording(recordingId: String): Boolean
 
     @Query("DELETE FROM processing_runs WHERE recording_id = :recordingId")
     suspend fun deleteRuns(recordingId: String)
@@ -114,14 +123,14 @@ internal interface ProcessingDao {
     )
     suspend fun requeueDiarization(recordingId: String, now: Long)
 
-    /** 헛돈 횟수가 [maxIdleStarts] 에 이른 것은 줄을 세우지 않고 멈춰 둔다. */
+    /** 헛돈 횟수가 [maxIdleStarts] 에 이른 것은 줄을 세우지 않고 멈춰 둔다. 충전기나 녹음의 끝을 기다리는 것은 돌리다 만 것이 아니다. */
     @Query(
         """
         UPDATE processing_runs SET
             state = CASE WHEN idle_starts < :maxIdleStarts THEN 'QUEUED' ELSE 'PAUSED' END,
             pause_reason = CASE WHEN idle_starts < :maxIdleStarts THEN NULL ELSE 'INTERRUPTED' END,
             updated_at = :now
-        WHERE state IN ('RUNNING', 'PAUSED') AND pause_reason IS NOT 'CHARGER'
+        WHERE state IN ('RUNNING', 'PAUSED') AND pause_reason IS NOT 'CHARGER' AND pause_reason IS NOT 'HEAD_START'
         """,
     )
     suspend fun requeueLeftBehind(maxIdleStarts: Int, now: Long)
@@ -142,6 +151,14 @@ internal interface ProcessingDao {
         """,
     )
     suspend fun hold(recordingId: String, reason: String, now: Long)
+
+    @Query(
+        """
+        SELECT DISTINCT recording_id FROM processing_runs WHERE state = 'PAUSED' AND pause_reason = 'HEAD_START'
+            AND EXISTS (SELECT 1 FROM recordings WHERE recordings.id = recording_id AND state != 'RECORDING')
+        """,
+    )
+    suspend fun undecided(): List<String>
 
     @Query("SELECT recording_id FROM processing_runs WHERE state = 'PAUSED' AND pause_reason = :reason ORDER BY id LIMIT 1")
     suspend fun nextHeld(reason: String): String?

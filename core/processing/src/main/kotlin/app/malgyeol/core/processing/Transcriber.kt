@@ -41,21 +41,34 @@ class Transcriber @Inject constructor(
         if (chosen in choices) chosen else ComputeDevice.CPU
     }
 
+    /** 지금 NPU 로 할 때 쓸 모델. CPU 로 하기로 했거나 모델이 없으면 null. */
+    suspend fun encoder(): VerifiedModel? =
+        if (settings.transcriptionDevice.first() == ComputeDevice.NPU) models.find(ModelRole.NPU_ENCODER) else null
+
     /**
      * [request] 의 자리부터 끝까지 받아 적는다. 장치는 여기서 정하므로 비워 둔다.
      *
-     * NPU 가 실패하면 [EngineEvent.NpuFailed] 를 내고 이번에는 끝까지 CPU 로 한다.
+     * NPU 가 실패하면 [EngineEvent.NpuFailed] 를 내고 이번에는 끝까지 CPU 로 한다. 녹음하는 중인 소리는 NPU 로만 하고, 할 수 없으면
+     * 예외로 끝난다. CPU 로는 소리의 길이만큼 걸려 녹음하는 내내 뜨겁고 배터리를 쓴다. 끝난 뒤에 하는 편이 낫다.
      *
      * @param mayUseNpu 이 녹음에서 NPU 가 이어서 실패했으면 false.
      */
     fun transcribe(request: TranscriptionRequest, mayUseNpu: Boolean = true): Flow<EngineEvent<List<TranscriptPiece>>> = flow {
         val chosen = settings.transcriptionDevice.first()
+        val encoder = if (mayUseNpu && request.isWorthNpu) encoder() else null
+        if (request.audio.isGrowing) {
+            if (encoder == null) throw EngineException(EngineFailure.NPU_FAILED, "녹음하는 동안 쓸 NPU 가 없다")
+            return@flow emitAll(openOnNpu(request, encoder))
+        }
         if (chosen != ComputeDevice.NPU) return@flow emitAll(engine.transcribe(request.copy(device = chosen)))
-
-        val encoder = if (mayUseNpu && request.isWorthNpu) models.find(ModelRole.NPU_ENCODER) else null
         val onCpu = if (encoder == null) request else onNpu(request, encoder) { emit(it) } ?: return@flow
         emitAll(engine.transcribe(onCpu))
     }
+
+    /** NPU 로 연 것에는 거기에 올린 모델을 붙여 알린다. */
+    private fun openOnNpu(request: TranscriptionRequest, encoder: VerifiedModel): Flow<EngineEvent<List<TranscriptPiece>>> =
+        engine.transcribe(request.copy(device = ComputeDevice.NPU, npuEncoder = encoder))
+            .map { if (it is EngineEvent.Started) it.copy(npuEncoder = encoder) else it }
 
     /** @return 끝까지 갔으면 null, NPU 가 실패했으면 CPU 로 이어서 할 것. */
     private suspend fun onNpu(
@@ -65,14 +78,14 @@ class Transcriber @Inject constructor(
     ): TranscriptionRequest? {
         var next = request.startSample
         var failure: EngineException? = null
-        engine.transcribe(request.copy(device = ComputeDevice.NPU, npuEncoder = encoder))
+        openOnNpu(request, encoder)
             .onEach { if (it is EngineEvent.Chunk) next = it.resume.nextSample }
             .catch { cause ->
                 // 받는 쪽이 낸 예외는 여기 오지 않는다. 모델이나 소리의 문제는 CPU 로 해도 같다.
                 if (cause !is EngineException || cause.failure in SAME_ON_CPU) throw cause
                 failure = cause
             }
-            .collect { emit(if (it is EngineEvent.Started) it.copy(npuEncoder = encoder) else it) }
+            .collect(emit)
         val cause = failure ?: return null
         // 파일이 상해서일 수도 있다. 다시 확인해 상했으면 다음부터는 쓰지 않는다.
         if (cause.failure == EngineFailure.NPU_FAILED) models.reportUnusable(ModelRole.NPU_ENCODER, encoder)
@@ -80,11 +93,12 @@ class Transcriber @Inject constructor(
         return request.copy(startSample = next)
     }
 
-    private val TranscriptionRequest.isWorthNpu get() = audio.totalSamples - startSample > SHORTEST_ON_NPU_SECONDS * SpeechAudio.SAMPLE_RATE_HZ
+    private val TranscriptionRequest.isWorthNpu get() = audio.totalSamples > SHORTEST_ON_NPU_SECONDS * SpeechAudio.SAMPLE_RATE_HZ
 
     private companion object {
         /**
-         * 이보다 짧으면 NPU 를 여는 데 드는 시간이 더 길어 CPU 가 먼저 끝난다. 이어서 할 때는 남은 길이로 본다.
+         * 이보다 짧은 녹음은 NPU 를 여는 데 드는 시간이 더 길어 CPU 가 먼저 끝난다. 이어서 할 때도 남은 길이가 아니라 녹음의 길이로
+         * 본다. encoder 의 정밀도가 달라 글이 조금 다를 수 있으므로, 끊겼는지에 따라 끝부분의 글이 달라지지 않게 한다.
          * 잰 값은 docs/HARDWARE_ACCELERATION.md 의 「전사 전체」.
          */
         const val SHORTEST_ON_NPU_SECONDS = 13

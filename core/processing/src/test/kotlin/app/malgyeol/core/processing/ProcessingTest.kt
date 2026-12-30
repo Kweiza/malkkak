@@ -20,6 +20,7 @@ import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.common.SpareSpace
+import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.ProcessingRepository
@@ -27,12 +28,21 @@ import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TranscriptOptions
+import app.malgyeol.core.inference.ComputeDevice
+import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.EngineReport
+import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.ModelRole
+import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
+import app.malgyeol.core.processing.measure.EngineDiagnostics
+import app.malgyeol.core.processing.measure.EngineMeter
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -40,6 +50,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -79,15 +90,32 @@ class ProcessingTest {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, e -> crashes += e })
     private val edits by lazy { EditRunner(SpareSpace(folder.root.resolve("spare")) { 0 }, scope) }
 
+    private val models = object : VerifiedModels {
+        override fun observe(role: ModelRole): Flow<VerifiedModel?> =
+            MutableStateFlow(VerifiedModel(File("m"), role.name, "r1", "q8_0", "aaa").takeIf { role in installed })
+        override suspend fun find(role: ModelRole) = observe(role).first()
+        override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
+    }
+    private val dictionary by lazy { DictionaryRepository(database, recordings, { it.length > 1 }) }
+    private val leftBehind by lazy { LeftBehind(repository, files, maker, Dispatchers.IO) }
+
+    /** 여기서는 돌리지 않는다. 미리 해 둔 것은 DB 에 바로 적는다. */
+    private val headStart by lazy {
+        val picker = Transcriber(FakeTranscriber(mutableListOf()), models, settings)
+        val stages = StageRunner(
+            repository, dictionary, picker, FakeDiarizer(mutableListOf()),
+            EngineMeter(FakeProbe { false }), EngineDiagnostics(folder.settingsFile("d")),
+        )
+        val shut = object : HeadStartGate {
+            override val isOpen: Flow<Boolean> = MutableStateFlow(false)
+            override suspend fun awaitOpen() = awaitCancellation()
+        }
+        HeadStart(repository, dictionary, models, settings, picker, stages, maker, files, leftBehind, shut, EngineTurn(), Dispatchers.IO)
+    }
+
     private val processing by lazy {
         Processing(
-            app, repository, settings,
-            object : VerifiedModels {
-                override fun observe(role: ModelRole): Flow<VerifiedModel?> =
-                    MutableStateFlow(VerifiedModel(File("m"), role.name, "r1", "q8_0", "aaa").takeIf { role in installed })
-                override suspend fun find(role: ModelRole) = observe(role).first()
-                override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
-            },
+            app, repository, settings, models,
             object : PowerMonitor {
                 override val power: Flow<Power> = this@ProcessingTest.power
             },
@@ -96,7 +124,7 @@ class ProcessingTest {
                     chargerWaits++
                 }
             },
-            LeftBehind(repository, files, maker, Dispatchers.IO),
+            leftBehind, headStart,
             ProcessingNotification(app), edits, maker, files, Dispatchers.IO, scope,
         )
     }
@@ -111,11 +139,18 @@ class ProcessingTest {
     fun tearDown() = database.close()
 
     /** 녹음 하나를 끝냈다. 돌려주는 것은 그 녹음의 상태와, 처리 서비스를 시작했는지. */
-    private suspend fun record(id: String): Pair<ProcessingStatus, Boolean> {
-        recordings.begin(NewRecording(id, "제목", 0, null, 48_000, 1))
+    private suspend fun record(id: String, whileRecording: suspend () -> Unit = {}): Pair<ProcessingStatus, Boolean> {
+        save(id, whileRecording)
         processing.onRecorded(id)
         settle()
         return status(id) to isServiceStarted()
+    }
+
+    /** 끝맺은 녹음의 행. */
+    private suspend fun save(id: String, whileRecording: suspend () -> Unit = {}) {
+        recordings.begin(NewRecording(id, "제목", 0, null, 48_000, 1))
+        whileRecording()
+        recordings.finishOrDiscard(id, frames = 1, durationMillis = 1, sizeBytes = 1)
     }
 
     /** 시킨 일이 끝날 때까지 기다린다. */
@@ -170,10 +205,120 @@ class ProcessingTest {
         assertThat(repository.hasDiarization("b")).isTrue()
     }
 
+    /** 녹음하는 동안 10초를 미리 전사했다. */
+    private suspend fun startEarly(id: String, words: List<ListedWord> = emptyList()) {
+        repository.startWhileRecording(id, settings.defaults.first().toOptions(), now = 0)
+        val run = checkNotNull(repository.run(id, RunStage.TRANSCRIBE))
+        repository.saveWords(run.id, words)
+        repository.savePieces(run.id, emptyList(), nextSample = 160_000, Placement(ComputeDevice.NPU, null), now = 0)
+    }
+
+    private suspend fun statusOf(id: String) = repository.observeStatus(id).first()
+
+    private suspend fun transcribed(id: String) = repository.run(id, RunStage.TRANSCRIBE)?.processedSamples
+
+    @Test
+    fun `녹음하면서 미리 한 것이 있으면 거기서 잇고, 고른 것이나 단어장이 그새 바뀌었으면 처음부터 한다`() = runBlocking<Unit> {
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        val (status, isStarted) = record("그대로") { startEarly("그대로") }
+        assertThat(status).isInstanceOf(ProcessingStatus.Queued::class.java)
+        assertThat(isStarted).isTrue()
+        assertThat(transcribed("그대로")).isEqualTo(160_000)
+
+        record("화자") { startEarly("화자"); settings.changeDefaults { copy(hasSpeakers = false) } }
+        assertThat(transcribed("화자")).isEqualTo(0)
+        assertThat(repository.hasDiarization("화자")).isFalse()
+
+        record("단어") { startEarly("단어"); dictionary.save(Term(0, "Figma", emptyList(), null)) }
+        assertThat(transcribed("단어")).isEqualTo(0)
+        record("같은 단어") { startEarly("같은 단어", dictionary.listedFor("같은 단어")) }
+        assertThat(transcribed("같은 단어")).isEqualTo(160_000)
+    }
+
+    @Test
+    fun `미리 한 뒤에 배터리가 줄었으면 충전기를 기다렸다 잇고, 저절로 하지 않기로 했으면 멈춰 둔다`() = runBlocking<Unit> {
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        val (held, isStarted) = record("a") { startEarly("a"); power.value = Power(isPlugged = false, percent = 15) }
+        assertThat(waitsForCharger(held)).isTrue()
+        assertThat(isStarted).isFalse()
+        assertThat(chargerWaits).isEqualTo(1)
+        assertThat(transcribed("a")).isEqualTo(160_000)
+
+        val (stopped, _) = record("b") { startEarly("b"); settings.setAutoTranscription(AutoTranscription.OFF) }
+        assertThat(stopped).isInstanceOf(ProcessingStatus.Cancelled::class.java)
+        assertThat(isServiceStarted()).isFalse()
+        processing.resume("b")
+        settle()
+        assertThat(transcribed("b")).isEqualTo(160_000)
+        assertThat(isServiceStarted()).isTrue()
+    }
+
+    @Test
+    fun `녹음하다 앱이 죽었으면 되살린 뒤에야 하던 것을 잇는다`() = runBlocking<Unit> {
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
+        startEarly("a")
+        processing.onAppVisible()
+        settle()
+        assertThat(isServiceStarted()).isFalse()
+
+        recordings.finishOrDiscard("a", frames = 1, durationMillis = 1, sizeBytes = 1, isRecovered = true)
+        processing.decideHeadStarts()
+        settle()
+        assertThat(isServiceStarted()).isTrue()
+        assertThat(checkNotNull(repository.next()).processedSamples).isEqualTo(160_000)
+    }
+
+    @Test
+    fun `되살린 녹음도 끝난 녹음과 똑같이 지금 고른 것과 배터리를 보고 정한다`() = runBlocking<Unit> {
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        save("그대로") { startEarly("그대로") }
+        assertThat(repository.next()).isNull() // 끝났어도 정하기 전에는 줄에 서지 않는다
+        processing.onAppVisible() // 끝나자마자 앱이 죽어 정하지 못했으면 앱을 열 때 정한다
+        settle()
+        assertThat(statusOf("그대로")).isInstanceOf(ProcessingStatus.Queued::class.java)
+
+        suspend fun recover(id: String, change: suspend () -> Unit) {
+            recordings.begin(NewRecording(id, "제목", 0, null, 48_000, 1))
+            startEarly(id)
+            change()
+            recordings.finishOrDiscard(id, frames = 1, durationMillis = 1, sizeBytes = 1, isRecovered = true)
+            processing.decideHeadStarts()
+            settle()
+        }
+        recover("영어") { settings.changeDefaults { copy(language = SpokenLanguage.ENGLISH) } }
+        assertThat(transcribed("영어")).isEqualTo(0)
+        assertThat(repository.run("영어", RunStage.TRANSCRIBE)!!.language).isEqualTo("en")
+        recover("충전기") { settings.setAutoTranscription(AutoTranscription.CHARGING) }
+        assertThat(waitsForCharger(statusOf("충전기"))).isTrue()
+        recover("안 함") { settings.setAutoTranscription(AutoTranscription.OFF) }
+        assertThat(statusOf("안 함")).isInstanceOf(ProcessingStatus.Cancelled::class.java)
+    }
+
+    @Test
+    fun `미리 한 뒤에 장치를 바꿨으면 앞뒤가 섞이지 않게 처음부터 한다`() = runBlocking<Unit> {
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        installed += ModelRole.NPU_ENCODER
+        val npu = checkNotNull(models.find(ModelRole.NPU_ENCODER))
+        suspend fun early(id: String, change: suspend () -> Unit): Long? {
+            record(id) {
+                startEarly(id)
+                val opened = EngineEvent.Started(EngineReport("q8_0", "ggml", "설정", "CPU"), npu)
+                repository.setEngine(repository.run(id, RunStage.TRANSCRIBE)!!.id, npu, opened, now = 0)
+                change()
+            }
+            return transcribed(id)
+        }
+        assertThat(early("그대로") {}).isEqualTo(160_000)
+        assertThat(early("CPU") { settings.setTranscriptionDevice(ComputeDevice.CPU) }).isEqualTo(0)
+        settings.setTranscriptionDevice(ComputeDevice.NPU)
+        assertThat(early("지움") { installed -= ModelRole.NPU_ENCODER }).isEqualTo(0)
+    }
+
     @Test
     fun `직접 시작할 때도 설정의 언어와 화자 나누기를 쓴다`() = runBlocking<Unit> {
         settings.changeDefaults { TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false) }
-        recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
+        save("a")
         usableBytes = 0 // 잃을 것이 없는 첫 전사는 줄을 세운다. 모자라면 처리기가 까닭과 함께 실패로 남긴다.
         processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false), refusals::add)
         settle()
@@ -231,7 +376,7 @@ class ProcessingTest {
 
     /** 1초짜리 소리가 있는 녹음. */
     private suspend fun addSound(id: String) {
-        recordings.begin(NewRecording(id, "제목", 0, null, 48_000, 1))
+        save(id)
         files.directory(id).mkdirs()
         val format = PcmFormat(48_000)
         WavWriter.create(files.audio(id), format).run { append(ByteArray(format.bytesPerSecond), format.bytesPerSecond); finish() }
@@ -272,7 +417,7 @@ class ProcessingTest {
 
     @Test
     fun `앱이 죽어 멈춘 전사를 잇지 못하면 말없이 두었다가 다음에 앱을 볼 때 잇는다`() = runBlocking<Unit> {
-        recordings.begin(NewRecording("a", "제목", 0, null, 48_000, 1))
+        save("a")
         repository.enqueue("a", TranscriptOptions(), now = 0)
         run("UPDATE processing_runs SET state = 'RUNNING' WHERE stage = 'TRANSCRIBE'")
         fillDisk()

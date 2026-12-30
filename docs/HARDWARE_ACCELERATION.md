@@ -406,7 +406,7 @@ QNN 의 컴파일러는 x86-64 Linux 용만 있다. Apple Silicon 맥의 Docker(
 
 1. **부르기**: `native/jni/npu_jni.cpp` 가 `mg_npu_encoder_open` -> `mg_npu_encoder_for_asr` 로 encoder 를 만들고 `mg_asr_open_with_encoder` 에 넘긴다. 그 뒤는 CPU 엔진과 같은 코드다.
    닫을 때는 엔진, encoder 차례다. NPU 라이브러리는 NPU 로 전사할 때만 `:engine` 프로세스에 올라온다.
-2. **고르기**: 모델은 `Build.SOC_MODEL` 이 `SM8650` 인 기기에만 보이고 그 기기에서만 받으라고 권한다. 남은 소리가 13초보다 길 때만 NPU 로 한다(위의 「짧은 녹음」).
+2. **고르기**: 모델은 `Build.SOC_MODEL` 이 `SM8650` 인 기기에만 보이고 그 기기에서만 받으라고 권한다. 녹음이 13초보다 길 때만 NPU 로 한다(위의 「짧은 녹음」). 이어서 할 때도 남은 길이로 보지 않는다. 끊겼는지에 따라 끝부분의 글이 달라지면 안 된다.
 3. **쉬기**: Thermal Status 3 을 기다리지 않고 `getThermalHeadroom(0)` 이 0.93(표면 43도쯤)을 넘으면 쉬고 0.90(42도쯤) 아래로 내려오면 잇는다. CPU 전사와 화자 분리도 같은 규칙이다.
    쉬는 자리는 조각 하나를 풀 때마다 불리는 `on_step` 이다. 거기서 돌아가지 않으면 돌던 묶음까지만 끝나고 새 묶음은 시작하지 않는다. `on_piece` 는 빠진 말 다시 듣기를 켜면 구간이 돌아온 뒤에 몰려 오므로 쉴 자리로 쓰지 않는다. 진행률도 `on_step` 이 알린 수로 낸다.
    headroom 은 1.0 이 Status 3 의 문턱이고 30도에 1.0 이 오르내린다. 이 폰의 문턱(45도)에서 셈한 값이라 다른 기기에서는 온도가 다를 수 있다. headroom 을 주지 않는 기기는 Status 3 에서 쉰다.

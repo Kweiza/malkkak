@@ -6,7 +6,10 @@ import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.Placement
 
 /** 엔진 프로세스가 맡은 일 하나. */
-internal fun interface EngineJob {
+internal interface EngineJob {
+    /** 녹음하는 동안 도는 일이다. 녹음 스레드가 늘 먼저 CPU 를 얻게 한다. */
+    val yieldsToRecording: Boolean
+
     /** 모델을 열고 끝까지 돌린 뒤 닫는다. 받는 쪽이 더 받지 않겠다고 하면 거기서 그만둔다. */
     fun run(callback: IEngineCallback): Outcome
 }

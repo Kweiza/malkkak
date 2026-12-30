@@ -21,7 +21,7 @@ fun ProcessingStatus.Unfinished.title(): Int = when (this) {
         PauseReason.CHARGER -> R.string.processing_waits_for_charger
         // 저절로 이어지지 않는다. 쉬는 중이라고 하면 끝없이 기다리게 된다.
         PauseReason.INTERRUPTED -> R.string.processing_cancelled
-        PauseReason.HEAT, PauseReason.RECORDING, PauseReason.TIME_LIMIT -> R.string.processing_paused
+        PauseReason.HEAT, PauseReason.RECORDING, PauseReason.HEAD_START, PauseReason.TIME_LIMIT -> R.string.processing_paused
     }
     is ProcessingStatus.Cancelled -> R.string.processing_cancelled
     is ProcessingStatus.Failed -> when (stage) {
@@ -34,7 +34,7 @@ fun ProcessingStatus.Unfinished.title(): Int = when (this) {
 @StringRes
 fun PauseReason.message(): Int = when (this) {
     PauseReason.HEAT -> R.string.processing_paused_heat
-    PauseReason.RECORDING -> R.string.processing_paused_recording
+    PauseReason.RECORDING, PauseReason.HEAD_START -> R.string.processing_paused_recording
     PauseReason.TIME_LIMIT -> R.string.processing_paused_time_limit
     PauseReason.INTERRUPTED -> R.string.processing_paused_interrupted
     PauseReason.CHARGER -> R.string.processing_paused_charger

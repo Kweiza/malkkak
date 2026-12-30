@@ -51,12 +51,15 @@ internal class RemoteTranscriptionEngine @Inject constructor(
             it.language = request.language ?: "auto"
             it.isCleanStyle = request.style == TranscriptStyle.CLEAN
             it.startSample = request.startSample
+            it.isGrowing = request.audio.isGrowing
             it.words = words
         }
         words.use {
             engine.transcribe(call, object : EngineCallback<List<TranscriptPiece>>(handoff) {
+                // 뒤가 더 오면 달라질 조각은 버린다. 다음에 그 자리부터 다시 푼다.
                 override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage) =
-                    handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample), placement.toPlacement()))
+                    !request.audio.settles(nextSample) ||
+                        handoff.deliver(EngineEvent.Chunk(pieces.map(PieceMessage::toPiece), ResumePoint(nextSample), placement.toPlacement()))
 
                 override fun onStep(decoded: Int, count: Int) =
                     handoff.deliver(EngineEvent.Step(sampleAt(decoded, count, request.startSample, request.audio.totalSamples)))
@@ -75,6 +78,7 @@ internal class RemoteDiarizationEngine @Inject constructor(
             it.audioPath = request.audio.file.path
             it.totalSamples = request.audio.totalSamples
             it.startSample = request.resumeFrom.nextSample
+            it.isGrowing = request.audio.isGrowing
             it.state = state
         }
         state.use {

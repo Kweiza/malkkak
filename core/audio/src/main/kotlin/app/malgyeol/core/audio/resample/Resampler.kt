@@ -45,6 +45,27 @@ class Resampler(inputRate: Int, outputRate: Int) {
     /** 입력 [frames] 개에서 나오는 출력의 개수. */
     fun outputFrames(frames: Long): Long = (frames * up + down - 1) / down
 
+    /**
+     * 입력이 [frames] 개까지 왔을 때 이미 정해진 출력의 개수. [finish] 없이 [process] 만으로 나오는 것이고, 뒤에 무엇이 이어지든 그대로다.
+     *
+     * 출력 하나는 그 뒤의 입력을 필터 반쪽만큼 본다.
+     */
+    fun settledFrames(frames: Long): Long = outputFrames((frames - filter.taps / 2).coerceAtLeast(0))
+
+    /**
+     * 출력 [output] 번부터 처음부터 한 것과 비트까지 같게 내려면 새로 만든 것에 입력을 어디서부터 넣어야 하는가.
+     *
+     * 위상이 0 인 자리에서 시작하고, 필터가 앞의 무음을 보지 않을 만큼 앞서 넣는다.
+     */
+    fun startFor(output: Long): Start {
+        val firstNeeded = output * down / up - (filter.taps / 2 - 1)
+        val rounds = firstNeeded.coerceAtLeast(0) / down
+        return Start(inputFrame = rounds * down, skippedOutputs = output - rounds * up)
+    }
+
+    /** @property skippedOutputs 앞에서 버릴 출력의 개수. */
+    data class Start(val inputFrame: Long, val skippedOutputs: Long)
+
     /** [input] 앞의 [count] 개를 넣고, 나온 것을 [sink] 에 준다. 배열은 다음 호출 때 다시 쓴다. */
     fun process(input: FloatArray, count: Int, sink: (samples: FloatArray, count: Int) -> Unit) {
         append(input, count)

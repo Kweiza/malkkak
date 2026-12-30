@@ -28,6 +28,11 @@ import kotlinx.coroutines.withContext
 /** 되살린 녹음. 화면이 한 번 알려 주고 [RecordingRecovery.acknowledge] 로 지운다. */
 data class RecoveryReport(val count: Int, val totalMillis: Long)
 
+/** 되살린 녹음이 생길 때마다 불린다. */
+fun interface AfterRecovery {
+    fun onRecovered()
+}
+
 /**
  * 앱이 죽으면서 끝맺지 못한 녹음을 되살린다. 프로세스가 뜰 때 [run] 을 한 번 부르고, 그 뒤로는 [watch] 가 지켜본다.
  *
@@ -39,6 +44,7 @@ class RecordingRecovery @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val repository: RecordingRepository,
     private val files: RecordingFiles,
+    private val afterRecovery: AfterRecovery,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
     private val _report = MutableStateFlow<RecoveryReport?>(null)
@@ -80,6 +86,7 @@ class RecordingRecovery @Inject constructor(
     private fun report(recovered: List<Long>) {
         if (recovered.isEmpty()) return
         _report.update { RecoveryReport((it?.count ?: 0) + recovered.size, (it?.totalMillis ?: 0) + recovered.sum()) }
+        afterRecovery.onRecovered()
     }
 
     /**

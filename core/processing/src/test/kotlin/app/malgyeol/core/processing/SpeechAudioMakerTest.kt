@@ -5,6 +5,8 @@ import app.malgyeol.core.audio.capture.StoragePolicy
 import app.malgyeol.core.audio.wav.WavWriter
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
+import app.malgyeol.core.inference.SpeechAudio
+import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.ByteBuffer
@@ -12,6 +14,7 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.random.Random
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -120,5 +123,101 @@ class SpeechAudioMakerTest {
         var calls = 0
         assertThrows(IllegalStateException::class.java) { maker.make(source, target) { check(++calls < 3) } }
         assertThat(folder.root.list()).asList().containsExactly(source.name)
+    }
+
+    /** 되풀이되지 않는 소리. 자리가 한 표본만 어긋나도 드러난다. */
+    private fun noise(format: PcmFormat, frames: Int) = Random(frames).nextBytes(frames * format.frameBytes)
+
+    private val rates = listOf(PcmFormat(48_000), PcmFormat(44_100), PcmFormat(16_000), PcmFormat(8_000), PcmFormat(48_000, 2))
+
+    @Test
+    fun `어디서부터 만들든 온전한 것의 같은 자리와 비트까지 같다`() {
+        for (format in rates) {
+            val source = File(folder.root, "$format.wav")
+            val sound = noise(format, format.sampleRateHz * 5 + 7)
+            WavWriter.create(source, format).run { append(sound, sound.size); finish() }
+            val whole = maker.make(source, target).let { samples(it.file) }
+            maker.discard(target)
+            for (from in listOf(1, 80, 16_000, 33_333, whole.size - 1)) {
+                val tail = maker.make(source, target, from = from.toLong())
+                assertThat(tail.totalSamples).isEqualTo(whole.size)
+                assertThat(target.exists()).isFalse() // 온전한 것으로 잘못 알지 않게 이름이 다르다
+                val made = samples(tail.file)
+                assertThat(made.size).isEqualTo(whole.size)
+                assertThat(made.drop(from)).isEqualTo(whole.drop(from))
+            }
+            maker.discard(target)
+            assertThat(folder.root.list()!!.filter { it.startsWith("speech") }).isEmpty()
+        }
+    }
+
+    @Test
+    fun `쓰는 중인 녹음에서 정해졌다고 한 데까지는 끝난 뒤에 만든 것과 비트까지 같다`() {
+        for (format in rates) {
+            val source = File(folder.root, "$format.wav")
+            val sound = noise(format, format.sampleRateHz * 5 + 7)
+            val writer = WavWriter.create(source, format)
+            val early = ArrayList<Triple<Int, Int, FloatArray>>()
+            var written = 0
+            for (frames in listOf(3, 1_000, format.sampleRateHz, 12_345, format.sampleRateHz)) {
+                writer.append(sound.copyOfRange(written, written + frames * format.frameBytes), frames * format.frameBytes)
+                written += frames * format.frameBytes
+                val settled = maker.settledSamples(source).toInt()
+                // 아직 정해지지 않은 것은 필터가 뒤를 보는 만큼, 0.01초가 안 된다.
+                val heard = written / format.frameBytes * 16_000L / format.sampleRateHz
+                assertThat(settled.toLong()).isIn(Range.closed((heard - 160).coerceAtLeast(0), heard + 1))
+                if (settled == 0) continue
+                val from = settled / 3
+                val audio = maker.makeSoFar(source, target, from.toLong(), settled.toLong())
+                assertThat(audio.isGrowing).isTrue()
+                assertThat(audio.totalSamples).isEqualTo(settled)
+                early += Triple(from, settled, samples(audio.file))
+                assertThrows(IllegalStateException::class.java) { maker.makeSoFar(source, target, 0, settled + 1L) }
+            }
+            assertThat(early.size).isAtLeast(4)
+            writer.append(sound.copyOfRange(written, sound.size), sound.size - written)
+            writer.finish()
+            maker.discard(target)
+            val whole = samples(maker.make(source, target).file)
+            for ((from, until, made) in early) {
+                assertThat(made.size).isEqualTo(until)
+                assertThat(made.toList().subList(from, until)).isEqualTo(whole.toList().subList(from, until))
+            }
+            maker.discard(target)
+        }
+    }
+
+    @Test
+    fun `뒷부분만 만들 때는 그만큼의 공간만 있으면 되고, 도중에 멈추면 남기지 않는다`() {
+        val source = record(48_000, 1, 48_000 * 2)
+        val needed = 44 + 1_000 * 4 + StoragePolicy.RESERVE_BYTES
+        SpeechAudioMaker { needed }.make(source, target, from = 31_000)
+        maker.discard(target)
+        val full = assertThrows(EngineException::class.java) { SpeechAudioMaker { needed - 1 }.make(source, target, from = 31_000) }
+        assertThat(full.failure).isEqualTo(EngineFailure.STORAGE_FULL)
+        assertThrows(IllegalStateException::class.java) { maker.make(source, target, from = 1_000) { error("취소") } }
+        assertThrows(IllegalStateException::class.java) { maker.makeSoFar(source, target, 1_000, 20_000) { error("취소") } }
+        assertThat(folder.root.list()!!.filter { it.startsWith("speech") }).isEmpty()
+    }
+
+    @Test
+    fun `녹음하는 동안에는 녹음이 10분을 더 쓸 자리를 남긴다`() {
+        val source = record(48_000, 1, 48_000 * 2)
+        val needed = 44 + 19_000 * 4L + StoragePolicy(PcmFormat(48_000)).lowBytes
+        val made = SpeechAudioMaker { needed }.makeSoFar(source, target, 1_000, 20_000)
+        assertThat(made.totalSamples).isEqualTo(20_000)
+        val full = assertThrows(EngineException::class.java) { SpeechAudioMaker { needed - 1 }.makeSoFar(source, target, 1_000, 20_000) }
+        assertThat(full.failure).isEqualTo(EngineFailure.STORAGE_FULL)
+        maker.discard(target)
+        SpeechAudioMaker { needed - 1 }.make(source, target, from = 1_000) // 끝난 뒤에는 남길 까닭이 없다
+    }
+
+    @Test
+    fun `자라는 소리에서는 뒤에 1초가 남은 조각만 쓴다`() {
+        val growing = SpeechAudio(target, totalSamples = 160_000, isGrowing = true)
+        assertThat(growing.settles(144_000)).isTrue()
+        assertThat(growing.settles(144_001)).isFalse()
+        assertThat(growing.settles(160_000)).isFalse()
+        assertThat(growing.copy(isGrowing = false).settles(160_000)).isTrue()
     }
 }
