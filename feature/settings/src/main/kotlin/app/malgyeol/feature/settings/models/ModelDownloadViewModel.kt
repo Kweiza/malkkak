@@ -72,7 +72,7 @@ private val ModelStatus.isRetrying: Boolean get() = (activity as? InstallActivit
 private val ModelStatus.isFromFile: Boolean get() = request is InstallRequest.LocalFile
 
 /** 내려받을 것이 남았다. */
-private val ModelStatus.isLeft: Boolean get() = spec.id.isUsable && (installed == null || hasUpdate) && !isFromFile
+private val ModelStatus.isLeft: Boolean get() = spec.isUsable && (installed == null || hasUpdate) && !isFromFile
 
 /** 없어도 되는 모델인데 지금 받을 수 있다. 이 휴대폰에서 돌지 않는 모델은 목록에 없으니 여기에도 없다. */
 private val ModelStatus.isExtra: Boolean get() = spec.id.isOptional && installed == null && isLeft && !isInProgress

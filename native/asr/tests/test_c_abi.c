@@ -124,6 +124,7 @@ int main(void) {
     CHECK(mg_asr_open("/nonexistent/x.gguf", MG_ASR_BACKEND_CPU, 0, &engine) == MG_ASR_FILE_NOT_FOUND);
     CHECK(mg_asr_open(__FILE__, MG_ASR_BACKEND_CPU, 0, &engine) == MG_ASR_BAD_MODEL);
 
+    CHECK(mg_asr_cpu_supported());
     CHECK(mg_asr_backend_available(MG_ASR_BACKEND_CPU));
     CHECK(!mg_asr_backend_available((mg_asr_backend) 99));
     /* 양자화 모델은 Vulkan 에서 열리지 않는다. 기기에 Vulkan 이 있든 없든 같다. */

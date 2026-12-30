@@ -30,6 +30,7 @@ class ProcessingService : LifecycleService() {
     @Inject lateinit var processor: RecordingProcessor
     @Inject lateinit var repository: ProcessingRepository
     @Inject lateinit var notifications: ProcessingNotification
+    @Inject lateinit var handover: QueueHandover
     @Inject lateinit var edits: EditRunner
     @Inject @ApplicationScope lateinit var applicationScope: CoroutineScope
 
@@ -42,8 +43,15 @@ class ProcessingService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         starts.onReceived(startId)
-        ForegroundWork.start(this, ProcessingNotification.ID, notifications.build(null))
-        if (worker == null) work()
+        val isForeground = ForegroundWork.start(this, ProcessingNotification.ID, notifications.build(null))
+        if (worker != null) return START_NOT_STICKY
+        if (isForeground) {
+            work()
+        } else {
+            // 앱이 뒤에 있어 서비스를 시작조차 못 할 때와 같다. 줄은 그대로 있으니 시스템의 작업이 비운다.
+            handover.schedule()
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 

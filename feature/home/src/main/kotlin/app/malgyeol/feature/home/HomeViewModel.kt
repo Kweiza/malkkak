@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.common.SettingsFile
+import app.malgyeol.core.common.startOver
 import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.RecordingEditor
@@ -44,7 +45,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private val Context.homeStore: DataStore<Preferences> by preferencesDataStore("home")
+private val Context.homeStore: DataStore<Preferences> by preferencesDataStore("home", startOver())
 private val OLDEST_FIRST = booleanPreferencesKey("oldest_first")
 
 sealed interface HomeFilter {

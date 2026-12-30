@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.malgyeol.core.common.Edits
 import app.malgyeol.core.common.SettingsFile
+import app.malgyeol.core.common.startOver
 import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.ModelRole
@@ -64,7 +65,7 @@ data class TranscriptDefaults(
     fun toOptions() = TranscriptOptions(language.code, style, hasSpeakers, rehearsMissed = rehearsMissed)
 }
 
-private val Context.processingStore: DataStore<Preferences> by preferencesDataStore("processing")
+private val Context.processingStore: DataStore<Preferences> by preferencesDataStore("processing", startOver())
 
 @Singleton
 class ProcessingSettings internal constructor(

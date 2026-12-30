@@ -100,6 +100,8 @@ class ModelManager internal constructor(
     private val checks = ConcurrentHashMap<ModelId, Deferred<InstallResult>>()
 
     private val loading = scope.launch(io) {
+        // 앞 판이 맡긴 것일 수 있다. 쓰지도 못할 것을 몇 GB 받게 두지 않는다.
+        catalog.models.filterNot(ModelSpec::isUsable).forEach { jobs.cancel(it.id) }
         state.value = catalog.models.map(::read)
         // 확인을 마치기 전에 앱이 죽은 것. 증서가 있어도 온전한지 아직 모르고, 다 모인 것은 연결이나 작업을 기다릴 까닭이 없다.
         catalog.models.filter { store.isInDoubt(it) || store.isCollected(it) }.forEach(::check)
@@ -119,8 +121,8 @@ class ModelManager internal constructor(
     // ---- 엔진이 보는 것 ----
 
     override fun available(task: ModelTask): Flow<List<InstalledModel>> = state.filterNotNull().map { all ->
-        all.mapNotNull(ModelStatus::installed)
-            .filter { it.id.task == task && it.id.isUsable }
+        all.filter { it.spec.id.task == task && it.spec.isUsable }
+            .mapNotNull(ModelStatus::installed)
             .sortedBy { it.id != DEFAULT_TRANSCRIPTION_MODEL }
     }.distinctUntilChanged()
 
@@ -154,7 +156,7 @@ class ModelManager internal constructor(
             } catch (_: IOException) {
                 return@mapNotNull uri.substringAfterLast('/')
             }
-            val spec = picked.size?.let(catalog::matching)?.takeIf { it.id.isUsable } ?: return@mapNotNull picked.name
+            val spec = picked.size?.let(catalog::matching)?.takeIf(ModelSpec::isUsable) ?: return@mapNotNull picked.name
             files.hold(uri)
             inOrder { place(InstallRequest.LocalFile(spec.id, uri)) }
             null

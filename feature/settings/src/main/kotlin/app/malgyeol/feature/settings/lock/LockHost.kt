@@ -45,11 +45,13 @@ private fun LockScreen(onUnlock: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val title = stringResource(R.string.lock_ask)
+    val askScreenLock = rememberScreenLockAsk(title, onUnlock)
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(attempt) {
         lifecycle.withResumed {}
-        // 휴대폰의 화면 잠금을 없앴으면 물을 길이 없다. 없애는 데 이미 본인 확인을 거쳤으므로 열어 준다.
-        if (!context.canCheckOwner() || context.checkOwner(title)) onUnlock()
+        val answer = context.askOwner(title)
+        if (answer.unlocks) onUnlock()
+        if (answer == OwnerAnswer.UNAVAILABLE) lifecycle.withResumed(askScreenLock)
     }
     AskPage(stringResource(R.string.lock_title), null, stringResource(R.string.lock_unlock), { attempt++ }, Modifier.systemBarsPadding())
 }

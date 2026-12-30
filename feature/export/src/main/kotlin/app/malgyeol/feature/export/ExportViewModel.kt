@@ -3,7 +3,9 @@ package app.malgyeol.feature.export
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.common.IoDispatcher
@@ -40,6 +42,7 @@ fun interface TranscriptsForExport {
 @HiltViewModel(assistedFactory = ExportViewModel.Factory::class)
 internal class ExportViewModel @AssistedInject constructor(
     @Assisted private val recordingId: String,
+    private val savedState: SavedStateHandle,
     @param:ApplicationContext private val context: Context,
     repository: RecordingRepository,
     transcripts: TranscriptsForExport,
@@ -63,19 +66,24 @@ internal class ExportViewModel @AssistedInject constructor(
         ExportState(ExportSource(recording.title, hasSound, audio, versions), picks)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val isPreparingShare = MutableStateFlow(false)
+    private val isPreparing = MutableStateFlow(false)
 
     /** 쓰거나 공유할 것을 만드는 중. */
-    val isWorking: StateFlow<Boolean> = combine(isPreparingShare, saver.state) { isSharing, save -> isSharing || save == SaveState.Working }
+    val isWorking: StateFlow<Boolean> = combine(isPreparing, saver.state) { isPreparing, save -> isPreparing || save == SaveState.Working }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    private val _hasShareFailed = MutableStateFlow(false)
-    val hasShareFailed: StateFlow<Boolean> = _hasShareFailed.asStateFlow()
+    private val _hasPrepareFailed = MutableStateFlow(false)
+    val hasPrepareFailed: StateFlow<Boolean> = _hasPrepareFailed.asStateFlow()
+
+    private val _toSave = MutableStateFlow<ExportPayload.Stored?>(null)
+
+    /** 저장할 것을 굳혔다. 화면이 이것을 보면 저장할 자리를 고르러 간다. */
+    val toSave: StateFlow<ExportPayload.Stored?> = _toSave.asStateFlow()
 
     fun pick(change: (ExportPicks) -> ExportPicks) = picks.update(change)
 
-    fun acknowledgeShareFailure() {
-        _hasShareFailed.value = false
+    fun acknowledgePrepareFailure() {
+        _hasPrepareFailed.value = false
     }
 
     /** 고른 것의 이름과 내용. 내보낼 수 없으면 null. */
@@ -94,19 +102,37 @@ internal class ExportViewModel @AssistedInject constructor(
         }
     }
 
-    /** @param payload 자리를 고르는 사이에 앱이 다시 떠서 무엇을 쓰려 했는지 잊었으면 null. */
-    fun save(payload: ExportPayload?, target: Uri) = saver.save(payload, target)
+    /**
+     * 저장을 눌렀다. 자리를 고르는 사이에 전사가 끝나거나 화면을 돌리거나 앱이 꺼졌다 떠도 누른 때의 것을 쓰게, 먼저 굳힌다.
+     * 돌아와서 다시 만들면 메모만 담는다고 보고 고른 파일에 전사한 글까지 들어갈 수 있다.
+     */
+    fun save() = prepare { _toSave.value = writer.store(it) }
 
-    fun share(payload: ExportPayload, open: (Intent) -> Unit) {
-        if (!isPreparingShare.compareAndSet(expect = false, update = true)) return
+    /** [payload] 를 저장할 자리를 고르러 간다. */
+    fun onAsk(payload: ExportPayload.Stored) {
+        savedState[ASKED] = AskedExport(payload, at = System.currentTimeMillis()).toBundle()
+        _toSave.value = null
+    }
+
+    /** @param target 고르지 않고 돌아왔으면 null. */
+    fun saveTo(target: Uri?) {
+        val asked = savedState.get<Bundle>(ASKED)?.let(AskedExport::from) ?: return
+        if (target == null) viewModelScope.launch { writer.forget(asked.payload) } else saver.save(asked, target)
+    }
+
+    fun share(open: (Intent) -> Unit) = prepare { open(writer.share(it)) }
+
+    private fun prepare(then: suspend (ExportPayload) -> Unit) {
+        val payload = payload() ?: return
+        if (!isPreparing.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
-                open(writer.share(payload))
+                then(payload)
             } catch (e: IOException) {
-                Log.w("Export", "공유할 것을 만들지 못했다: ${e.withoutMessage()}")
-                _hasShareFailed.value = true
+                Log.w("Export", "내보낼 것을 만들지 못했다: ${e.withoutMessage()}")
+                _hasPrepareFailed.value = true
             } finally {
-                isPreparingShare.value = false
+                isPreparing.value = false
             }
         }
     }
@@ -114,5 +140,9 @@ internal class ExportViewModel @AssistedInject constructor(
     @AssistedFactory
     interface Factory {
         fun create(recordingId: String): ExportViewModel
+    }
+
+    private companion object {
+        const val ASKED = "asked"
     }
 }

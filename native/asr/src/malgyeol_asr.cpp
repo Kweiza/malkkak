@@ -616,6 +616,10 @@ const char * mg_asr_status_message(mg_asr_status status) {
     return "알 수 없는 상태입니다";
 }
 
+bool mg_asr_cpu_supported(void) {
+    return cpu_supported();
+}
+
 bool mg_asr_backend_available(mg_asr_backend backend) {
     transcribe_backend_request request;
     return to_runtime(backend, request) && backend_usable(request);

@@ -12,7 +12,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.Process
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
@@ -635,11 +634,7 @@ class ProcessingTest {
     @Test
     fun `충전기를 기다리던 녹음이 끝나면 끝난 것만 알리고, 앱을 열면 거둔다`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val screen = ComponentName(app, "Main")
-        shadowOf(app.packageManager).run {
-            addActivityIfNotPresent(screen)
-            addIntentFilterForActivity(screen, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
-        }
+        app.addLaunchScreen()
         // 앱의 화면이 뒤로 갔다.
         val background = RunningAppProcessInfo(app.packageName, Process.myPid(), null).apply { importance = IMPORTANCE_SERVICE }
         shadowOf(app.getSystemService(ActivityManager::class.java)).setProcesses(listOf(background))

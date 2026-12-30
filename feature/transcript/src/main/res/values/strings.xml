@@ -41,7 +41,6 @@
 
     <string name="transcript_failure_model_missing">이 일에 쓰는 모델이 기기에 없어요. 모델을 설치한 뒤 이어서 할 수 있어요.</string>
     <string name="transcript_failure_model_unusable">모델 파일을 열지 못했어요. 손상됐을 수 있으니 설치한 모델의 상태를 확인해 주세요.</string>
-    <string name="transcript_failure_device">고른 연산 장치를 이 기기에서 쓸 수 없어요. 설정의 ‘고급 설정과 진단’에서 장치를 바꿔 주세요.</string>
     <string name="transcript_failure_precision">이 모델은 지금 고른 연산 장치에서 틀린 글을 낼 수 있어 시작하지 않았어요. 설정의 ‘고급 설정과 진단’에서 장치를 바꿔 주세요.</string>
     <string name="transcript_failure_audio">녹음 파일을 읽지 못했어요. 파일이 없거나 손상됐을 수 있어요.</string>
     <string name="transcript_failure_storage">저장공간이 모자라요. 공간을 비운 뒤 이어서 할 수 있어요.</string>

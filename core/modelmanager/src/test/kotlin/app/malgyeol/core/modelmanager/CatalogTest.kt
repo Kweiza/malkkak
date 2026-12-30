@@ -20,7 +20,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class CatalogTest {
-    private val catalog = ModelCatalog.bundled("SM8650")
+    private val catalog = ModelCatalog.bundled("SM8650", canTranscribe = true)
 
     private fun lock(path: String): JsonObject = Json.parseToJsonElement(File("../../scripts/$path").readText()).jsonObject
 
@@ -72,8 +72,17 @@ class CatalogTest {
 
     @Test
     fun `이 칩에서 돌지 않는 모델은 목록에 없다`() {
-        assertThat(ModelCatalog.bundled("SM8750").models.map(ModelSpec::id))
+        assertThat(ModelCatalog.bundled("SM8750", canTranscribe = true).models.map(ModelSpec::id))
             .containsExactlyElementsIn(ModelId.entries - ModelId.NPU_ENCODER)
+    }
+
+    @Test
+    fun `전사를 못 하는 휴대폰에서는 쓸 수 있는 모델이 없다`() {
+        assertThat(catalog.models.filter(ModelSpec::isUsable).map(ModelSpec::id)).containsExactlyElementsIn(ModelId.entries - ModelId.ASR_F16)
+        val none = ModelCatalog.bundled("SM8650", canTranscribe = false)
+        assertThat(none.models.filter(ModelSpec::isUsable)).isEmpty()
+        // 전에 설치한 것을 지울 수 있게 목록에는 남긴다.
+        assertThat(none.models.map(ModelSpec::id)).containsExactlyElementsIn(ModelId.entries)
     }
 
     @Test

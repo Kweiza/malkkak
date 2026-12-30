@@ -23,10 +23,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -50,8 +48,8 @@ import app.malgyeol.core.ui.SwitchRow
 import app.malgyeol.core.ui.sizeText
 
 /** 저장할 자리를 고르는 시스템 화면. 종류가 그때그때 달라 기본 제공 계약을 쓰지 못한다. */
-private object PickSaveTarget : ActivityResultContract<ExportPayload, Uri?>() {
-    override fun createIntent(context: Context, input: ExportPayload): Intent =
+private object PickSaveTarget : ActivityResultContract<ExportPayload.Stored, Uri?>() {
+    override fun createIntent(context: Context, input: ExportPayload.Stored): Intent =
         Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(input.mimeType).putExtra(Intent.EXTRA_TITLE, input.name)
 
@@ -63,12 +61,15 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
     val viewModel = hiltViewModel<ExportViewModel, ExportViewModel.Factory>(key = recordingId) { it.create(recordingId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isWorking by viewModel.isWorking.collectAsStateWithLifecycle()
-    val hasShareFailed by viewModel.hasShareFailed.collectAsStateWithLifecycle()
+    val hasPrepareFailed by viewModel.hasPrepareFailed.collectAsStateWithLifecycle()
+    val toSave by viewModel.toSave.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var pending by remember { mutableStateOf<ExportPayload?>(null) }
-    val picker = rememberLauncherForActivityResult(PickSaveTarget) { target ->
-        if (target != null) viewModel.save(pending, target)
-        pending = null
+    val picker = rememberLauncherForActivityResult(PickSaveTarget, viewModel::saveTo)
+    LaunchedEffect(toSave) {
+        toSave?.let {
+            viewModel.onAsk(it)
+            picker.launch(it)
+        }
     }
 
     val scroll = rememberScrollState()
@@ -78,8 +79,8 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
             ExportBar(
                 isEnabled = state?.canExport == true && !isWorking,
                 isWorking = isWorking,
-                onSave = { viewModel.payload()?.let { pending = it; picker.launch(it) } },
-                onShare = { viewModel.payload()?.let { viewModel.share(it, context::startActivity) } },
+                onSave = viewModel::save,
+                onShare = { viewModel.share(context::startActivity) },
             )
         },
     ) { insets ->
@@ -98,10 +99,10 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
         }
     }
 
-    if (hasShareFailed) {
+    if (hasPrepareFailed) {
         NoticeDialog(
-            stringResource(R.string.export_failed_title), stringResource(R.string.export_share_failed_body),
-            viewModel::acknowledgeShareFailure,
+            stringResource(R.string.export_failed_title), stringResource(R.string.export_prepare_failed_body),
+            viewModel::acknowledgePrepareFailure,
         )
     }
 }

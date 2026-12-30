@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.malgyeol.core.common.Edits
 import app.malgyeol.core.common.SettingsFile
+import app.malgyeol.core.common.startOver
 import app.malgyeol.core.database.model.RunStage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -16,7 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
-private val Context.diagnosticsStore: DataStore<Preferences> by preferencesDataStore("diagnostics")
+private val Context.diagnosticsStore: DataStore<Preferences> by preferencesDataStore("diagnostics", startOver())
 
 /** 단계마다 마지막으로 끝까지 간 것을 잰 값 하나씩. */
 @Singleton

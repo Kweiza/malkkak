@@ -86,6 +86,16 @@ class ModelDownloadViewModelTest {
     }
 
     @Test
+    fun `전사를 못 하는 휴대폰에는 켤 때도 전사하려 할 때도 홈에서도 받기를 권하지 않는다`() = runTest {
+        val stopped = status(InstallActivity.Stopped(1, 2, null), speakers)
+        val viewModel = open(FakeDownloads(absent(asr).onRecordOnlyPhone(), absent(npu).onRecordOnlyPhone(), stopped.onRecordOnlyPhone()))
+        viewModel.onLaunch { false }
+        assertThat(viewModel.offer.value).isNull()
+        assertThat(viewModel.askMissing()).isFalse()
+        assertThat(viewModel.unfinished.value).isEmpty()
+    }
+
+    @Test
     fun `NPU 를 쓸 수 있는 휴대폰에서는 빠른 전사도 함께 권하고, 빼면 크기와 공간에서도 빠진다`() = runTest {
         val downloads = FakeDownloads(absent(asr), absent(npu), absent(speakers)).apply { sizes += mapOf(asr to 5, npu to 7) }
         val viewModel = open(downloads)

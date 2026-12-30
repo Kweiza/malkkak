@@ -1,6 +1,7 @@
 package app.malgyeol.core.modelmanager
 
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
+import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelTask
 import com.google.common.truth.Truth.assertThat
@@ -52,6 +53,27 @@ class LocalInstallTest {
             f16.awaitInstalled()
             assertThat(f16.manager.available(ModelTask.TRANSCRIPTION).first()).isEmpty()
         }
+    }
+
+    @Test
+    fun `이 휴대폰에서 쓸 수 없게 된 모델은 받던 것을 거두고, 설치한 것은 엔진에 내주지 않지만 지울 수 있다`() = runBlocking<Unit> {
+        val uri = picked("a.gguf", bytes)
+        app.manager.installFiles(listOf(uri))
+        app.awaitInstalled()
+        app.awaitResult()
+        assertThat(app.manager.available(ModelTask.TRANSCRIPTION).first()).hasSize(1)
+
+        app.jobs.scheduled[ModelId.ASR_Q8] = InstallRequest.Download(ModelId.ASR_Q8, wifiOnly = true)
+        app.catalog = ModelCatalog(listOf(spec(bytes).copy(isUsable = false)))
+        app.restart()
+        val status = app.await { true }
+        assertThat(status.request).isNull()
+        assertThat(app.jobs.scheduled).isEmpty()
+        assertThat(status.isMissing).isFalse()
+        assertThat(app.manager.available(ModelTask.TRANSCRIPTION).first()).isEmpty()
+        assertThat(app.manager.installFiles(listOf(uri))).containsExactly("a.gguf")
+        app.manager.remove(ModelId.ASR_Q8)
+        assertThat(app.await { it.installed == null }.isMissing).isFalse()
     }
 
     @Test

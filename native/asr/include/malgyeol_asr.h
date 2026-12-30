@@ -364,6 +364,12 @@ MG_ASR_API void mg_asr_set_log_callback(mg_asr_log_callback callback, void * use
 
 MG_ASR_API const char * mg_asr_status_message(mg_asr_status status);
 
+/*
+ * 이 기기의 CPU 가 이 빌드가 쓰는 명령을 아는지. 거짓이면 GPU 를 골라도 전사하지 못한다. 일부 연산은 늘 CPU 가 한다.
+ * 런타임을 부르지 않아, 엔진을 올리지 않은 프로세스에서도 물을 수 있다.
+ */
+MG_ASR_API bool mg_asr_cpu_supported(void);
+
 /* 이 빌드와 기기에서 실제로 고를 수 있는지. 모델을 열지 않는다. */
 MG_ASR_API bool mg_asr_backend_available(mg_asr_backend backend);
 

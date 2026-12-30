@@ -44,19 +44,14 @@ internal class ExportSaver internal constructor(
     private val _state = MutableStateFlow(unfinished.getString(NAME, null)?.let(SaveState::Interrupted) ?: SaveState.Idle)
     val state: StateFlow<SaveState> = _state.asStateFlow()
 
-    /** @param payload 자리를 고르는 사이에 앱이 다시 떠서 무엇을 쓰려 했는지 잊었으면 null. 어림해서 쓰지 않는다. */
-    fun save(payload: ExportPayload?, target: Uri) {
-        if (payload == null) {
-            _state.value = SaveState.Failed
-            return
-        }
+    fun save(asked: AskedExport, target: Uri) {
         if (_state.value == SaveState.Working) return
         _state.value = SaveState.Working
         // 쓰기 시작한 뒤에 적으면 그 사이에 꺼진 것을 모른다.
-        unfinished.edit(commit = true) { putString(NAME, payload.name) }
+        unfinished.edit(commit = true) { putString(NAME, asked.payload.name) }
         scope.launch {
             val result = try {
-                writer.save(payload, target)
+                writer.save(asked, target)
                 SaveState.Saved
             } catch (e: IOException) {
                 Log.w("Export", "내보내지 못했다: ${e.withoutMessage()}")

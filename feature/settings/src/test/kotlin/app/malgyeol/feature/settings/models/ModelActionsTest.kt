@@ -91,6 +91,16 @@ class ModelActionsTest {
     }
 
     @Test
+    fun `전사를 못 하는 휴대폰에서는 어느 모델도 설치를 권하지 않고 남은 것을 지울 길만 준다`() {
+        for (canDownload in listOf(true, false)) {
+            assertThat(absent().onRecordOnlyPhone().actions(canDownload)).isEmpty()
+            assertThat(stopped(null).onRecordOnlyPhone().actions(canDownload)).containsExactly(ModelAction.DISCARD)
+            assertThat(installed(ModelId.ASR_Q8, sha256 = "옛 판").onRecordOnlyPhone().actions(canDownload)).containsExactly(ModelAction.DELETE)
+            assertThat(installed(ModelId.ASR_Q8).onRecordOnlyPhone().actions(canDownload)).containsExactly(ModelAction.DELETE)
+        }
+    }
+
+    @Test
     fun `쓰지 않는 모델은 설치를 권하지 않고 남은 것을 지울 길만 준다`() {
         assertThat(status(null, ModelId.ASR_F16).actions(true)).isEmpty()
         assertThat(status(InstallActivity.Stopped(1, 2, null), ModelId.ASR_F16).actions(true)).containsExactly(ModelAction.DISCARD)

@@ -38,6 +38,7 @@ import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.ProgressLine
+import app.malgyeol.core.ui.RecordOnlyPanel
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.SwitchRow
 import app.malgyeol.core.ui.TitleAndDescription
@@ -48,12 +49,14 @@ import app.malgyeol.core.ui.tabular
 /**
  * 전사를 시키는 데 필요한 것.
  *
+ * @property canTranscribe 거짓이면 이 휴대폰은 녹음만 된다. 모델을 설치해도 전사하지 못한다.
  * @property wantsSpeakers 새로 전사하면 화자도 나누기로 해 두었다.
  * @property defaultStyle 새로 전사할 때 먼저 골라 두는 방식.
  * @property wordCount 이 녹음을 전사할 때 쓸 자주 쓰는 단어의 수.
  */
 internal data class ProcessingSetup(
     val status: ProcessingStatus,
+    val canTranscribe: Boolean,
     val hasModel: Boolean,
     val hasSpeakerModel: Boolean,
     val wantsSpeakers: Boolean,
@@ -65,7 +68,7 @@ internal data class ProcessingSetup(
     /** 글이 다 있어도 화자를 나누는 동안에는 고치지 못한다. 다 나누면 지워질 것을 새로 적게 된다. */
     val isWorking: Boolean get() = status is ProcessingStatus.Unfinished && !status.waitsForUser
 
-    val canRestart: Boolean get() = status != ProcessingStatus.None && !isWorking
+    val canRestart: Boolean get() = canTranscribe && status != ProcessingStatus.None && !isWorking
 }
 
 /** 전사를 시키고, 어디쯤인지 보여 주고, 멈추고, 잇는 자리. 빠짐없이 끝난 뒤에는 없다. */
@@ -81,6 +84,7 @@ internal fun ProcessingPanel(
 ) {
     val status = setup.status
     if (status is ProcessingStatus.Done && !status.isMissingSpeakers) return
+    if (!setup.canTranscribe) return RecordOnlyPanel()
     Panel {
         Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
@@ -233,11 +237,12 @@ private fun ProcessingStatus.Unfinished.body(): Int? = when (this) {
 private fun EngineFailure.message(): Int = when (this) {
     EngineFailure.MODEL_MISSING -> R.string.transcript_failure_model_missing
     EngineFailure.MODEL_UNUSABLE -> R.string.transcript_failure_model_unusable
-    EngineFailure.DEVICE_UNAVAILABLE -> R.string.transcript_failure_device
     EngineFailure.PRECISION_UNSAFE -> R.string.transcript_failure_precision
     EngineFailure.AUDIO_UNREADABLE -> R.string.transcript_failure_audio
     EngineFailure.STORAGE_FULL -> R.string.transcript_failure_storage
     EngineFailure.OUT_OF_MEMORY -> R.string.transcript_failure_memory
+    // 전사를 못 하는 휴대폰은 여기까지 오지 않는다. 여기서는 엔진이 모델을 올리다 한 번 실패한 것이고, 바꿀 장치는 없다.
+    EngineFailure.DEVICE_UNAVAILABLE,
     EngineFailure.STATE_REJECTED, EngineFailure.INFERENCE_FAILED, EngineFailure.NPU_FAILED, EngineFailure.ENGINE_DIED,
     EngineFailure.ATTRIBUTION_FAILED, EngineFailure.INTERNAL,
     -> R.string.transcript_failure_other

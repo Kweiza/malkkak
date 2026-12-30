@@ -18,6 +18,9 @@
     <string name="ui_folder_none">폴더 없음</string>
     <string name="ui_folder_new">새 폴더</string>
 
+    <string name="ui_record_only_title">이 휴대폰은 녹음만 돼요</string>
+    <string name="ui_record_only_body">말을 글로 옮기는 데 필요한 기능이 이 휴대폰의 칩에 없어요. 녹음하고, 듣고, 내보내는 것은 그대로 할 수 있어요.</string>
+
     <string name="ui_hours_minutes">%1$d시간 %2$d분</string>
     <string name="ui_hours">%1$d시간</string>
     <string name="ui_minutes_seconds">%1$d분 %2$d초</string>

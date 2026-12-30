@@ -24,8 +24,10 @@ internal enum class ModelAction(@param:StringRes val label: Int) {
 /** 지금 할 수 있는 것을 권하는 차례로. 인터넷 권한이 없는 판에서는 내려받는 대신 파일로 설치한다. */
 internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
     fun receive(download: ModelAction, vararg others: ModelAction) = listOfNotNull(
-        (if (canDownload) download else ModelAction.PICK_FILE).takeIf { spec.id.isUsable }, *others,
+        (if (canDownload) download else ModelAction.PICK_FILE).takeIf { spec.isUsable }, *others,
     )
+    // 쓰지 않을 파일은 온전한지 읽어 볼 까닭이 없다.
+    fun check(other: ModelAction) = listOfNotNull(ModelAction.CHECK.takeIf { spec.isUsable }, other)
     return when (val now = activity) {
         is InstallActivity.Waiting, is InstallActivity.Receiving ->
             listOfNotNull(ModelAction.CHANGE_NETWORK.takeIf { request is InstallRequest.Download }, ModelAction.PAUSE)
@@ -38,7 +40,7 @@ internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
         }
         is InstallActivity.Stopped -> if (now.doneBytes == now.totalBytes) {
             // 다 모았으니 어느 연결로 받을지 물을 것이 없다.
-            listOf(ModelAction.CHECK, ModelAction.DISCARD)
+            check(ModelAction.DISCARD)
         } else receive(
             when (now.problem?.kind) {
                 null -> ModelAction.RESUME
@@ -50,7 +52,7 @@ internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
         null -> when {
             installed == null -> receive(ModelAction.DOWNLOAD)
             hasUpdate -> receive(ModelAction.UPDATE, ModelAction.DELETE)
-            else -> listOf(ModelAction.CHECK, ModelAction.DELETE)
+            else -> check(ModelAction.DELETE)
         }
     }
 }

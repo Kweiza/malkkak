@@ -23,6 +23,7 @@ import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelDivider
+import app.malgyeol.core.ui.RecordOnlyPanel
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.sizeText
 import app.malgyeol.feature.settings.R
@@ -68,16 +69,19 @@ fun ModelsRoute(onClose: () -> Unit, onDownload: (Set<ModelId>) -> Unit, viewMod
         title, onClose,
         actions = {
             // 내려받는 판에서 파일로 설치할 일은 드물다. 파일로만 설치하는 판에서는 모델마다 단추가 있다.
-            if (viewModel.canDownload) {
+            if (viewModel.canDownload && viewModel.canTranscribe) {
                 MoreMenu(title, listOf(MenuAction(UiR.drawable.ic_folder, stringResource(R.string.models_pick_file), pickFiles)))
             }
         },
     ) {
         val all = models ?: return@SettingsPage
+        if (!viewModel.canTranscribe) RecordOnlyPanel()
         ModelTask.entries.forEach { ModelSection(it, all, reach, viewModel.canDownload, onAction) }
-        SectionTitle(stringResource(R.string.models_section_install))
-        Note(stringResource(if (viewModel.canDownload) R.string.models_note_online else R.string.models_note_offline))
-        freeBytes?.let { Note(stringResource(R.string.models_free, LocalResources.current.sizeText(it))) }
+        if (viewModel.canTranscribe) {
+            SectionTitle(stringResource(R.string.models_section_install))
+            Note(stringResource(if (viewModel.canDownload) R.string.models_note_online else R.string.models_note_offline))
+            freeBytes?.let { Note(stringResource(R.string.models_free, LocalResources.current.sizeText(it))) }
+        }
         SectionTitle(stringResource(R.string.models_section_license))
         ModelLicenses(all.map(ModelStatus::spec))
     }
@@ -113,9 +117,9 @@ private fun ModelSection(
     canDownload: Boolean,
     onAction: (ModelId, ModelAction) -> Unit,
 ) {
-    // 이 앱에서 쓰지 않는 모델은 전에 설치한 것이 남아 있어 지울 일이 있을 때만 보인다.
-    val rows = models.filter { it.spec.id.task == task && (it.spec.id.isUsable || it.installed != null || it.activity != null) }
-        .sortedByDescending { it.spec.id.isUsable }
+    // 쓰지 않는 모델은 전에 설치한 것이 남아 있어 지울 일이 있을 때만 보인다.
+    val rows = models.filter { it.spec.id.task == task && (it.spec.isUsable || it.installed != null || it.activity != null) }
+        .sortedByDescending { it.spec.isUsable }
     // 이 휴대폰에서 돌지 않는 모델은 목록에 없다.
     if (rows.isEmpty()) return
     SectionTitle(stringResource(task.title))

@@ -2,6 +2,7 @@ package app.malgyeol.feature.settings.models
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.malgyeol.core.common.EngineSupport
 import app.malgyeol.core.modelmanager.ModelManager
 import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelId
@@ -21,8 +22,12 @@ class ModelsViewModel @Inject constructor(
     private val manager: ModelManager,
     connection: DownloadConnection,
     edition: AppEdition,
+    engines: EngineSupport,
 ) : ViewModel() {
     val canDownload: Boolean = edition.canUseNetwork
+
+    /** 거짓이면 전에 설치한 것을 지우는 일만 남는다. */
+    val canTranscribe: Boolean = engines.canTranscribe()
     val models: StateFlow<List<ModelStatus>?> = manager.statuses
 
     /** 읽기 전이면 null. */

@@ -117,6 +117,33 @@ class ExportFlowTest {
     }
 
     @Test
+    fun 저장할_자리를_고르는_동안_화면을_돌려도_저장한다() {
+        putTranscript()
+        openExport()
+        app.tapText("글 (TXT)")
+        app.tapText("저장")
+        app.see(saveButton)
+        app.rotated {
+            app.tap(saveButton)
+            app.seeText("저장했어요")
+            app.tapText("확인")
+        }
+        assertThat(app.shell("cat $SAVED.txt")).contains("시험으로 넣은 문장입니다")
+    }
+
+    @Test
+    fun 내보낼_것을_읽지_못하면_빈_파일을_남기지_않는다() {
+        openExport()
+        app.tapText("저장")
+        app.see(saveButton)
+        val original = app.appFiles("files/recordings -name original.m4a").trim()
+        app.shell("run-as ${app.packageName} rm $original")
+        app.tap(saveButton)
+        app.seeText("내보내지 못했어요")
+        assertThat(app.shell("ls /sdcard/Download")).doesNotContain(TITLE)
+    }
+
+    @Test
     fun 글을_공유하면_공유_창이_열리고_임시_파일은_하나만_남는다() {
         putTranscript()
         openExport()

@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "app.malgyeol.core.modelmanager"
+    testOptions.unitTests.isIncludeAndroidResources = true // Robolectric
 }
 
 dependencies {
@@ -16,4 +17,5 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
 }

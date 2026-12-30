@@ -5,9 +5,12 @@ plugins {
 
 android {
     namespace = "app.malgyeol.core.ui"
+    testOptions.unitTests.isIncludeAndroidResources = true // Robolectric
 }
 
 dependencies {
     implementation(project(":core:common"))
     implementation(libs.androidx.core)
+
+    testImplementation(libs.robolectric)
 }

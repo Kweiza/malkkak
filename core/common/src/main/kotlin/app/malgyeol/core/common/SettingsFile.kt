@@ -1,9 +1,11 @@
 package app.malgyeol.core.common
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -22,3 +24,10 @@ class SettingsFile(private val store: DataStore<Preferences>, private val edits:
         edits.quietly { store.edit { change(it) } }
     }
 }
+
+/**
+ * 설정 파일이 깨져 읽을 수 없을 때 하는 일: 비우고 처음 켠 것처럼 기본값으로 이어 간다. 설정 파일을 여는 자리마다 준다.
+ *
+ * 주지 않으면 그 설정을 읽는 화면과 녹음이 튕기고, 앱을 다시 켜도 같다. 앱을 지웠다 깔아야 돌아오는데 그러면 녹음도 사라진다.
+ */
+fun startOver(): ReplaceFileCorruptionHandler<Preferences> = ReplaceFileCorruptionHandler { emptyPreferences() }

@@ -40,8 +40,9 @@ internal fun ModelRow(status: ModelStatus, reach: Reach?, actions: List<ModelAct
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TitleAndDescription(stringResource(status.spec.id.title), status.summary())
-        if (!status.spec.id.isUsable) {
-            Text(stringResource(R.string.models_unusable), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        if (!status.spec.isUsable) {
+            val why = if (status.spec.id.isRetired) R.string.models_unusable else R.string.models_unusable_here
+            Text(stringResource(why), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
         ModelProgress(status, reach)
         // 아직 쓸 수 없는 모델은 첫 단추가 다음에 할 일이다. 설치된 모델에는 권할 일이 없다.

@@ -173,6 +173,7 @@
 
     <string name="models_section_transcription">말을 글로 옮기는 모델</string>
     <string name="models_unusable">이 앱에서는 쓰지 않아요. 휴대폰의 GPU로 돌리면 메모리를 4.3 GB나 잡아 다른 앱이 꺼져요.</string>
+    <string name="models_unusable_here">이 휴대폰에서는 쓸 수 없어요. 지우면 그만큼 공간이 비어요.</string>
     <string name="models_section_npu_encoder">전사를 빠르게 하는 모델</string>
     <string name="models_note_npu_encoder">이 휴대폰의 NPU로 전사해 훨씬 빨리 끝나요. 설치하면 다음 전사부터 저절로 써요. ‘고급 설정과 진단’에서 CPU를 골라 두었으면 그대로 CPU로 해요. 없어도 전사할 수 있고, 설치해도 위의 전사 모델은 있어야 해요.</string>
     <string name="models_section_diarization">누가 말했는지 가르는 모델</string>

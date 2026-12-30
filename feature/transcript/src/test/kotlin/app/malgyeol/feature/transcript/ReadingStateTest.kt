@@ -49,8 +49,8 @@ class ReadingStateTest {
         }
     }
 
-    private fun setup(status: ProcessingStatus, hasSpeakerModel: Boolean = true, wantsSpeakers: Boolean = true) =
-        ProcessingSetup(status, hasModel = true, hasSpeakerModel, wantsSpeakers, TranscriptStyle.VERBATIM, wordCount = 0)
+    private fun setup(status: ProcessingStatus, hasSpeakerModel: Boolean = true, wantsSpeakers: Boolean = true, canTranscribe: Boolean = true) =
+        ProcessingSetup(status, canTranscribe, hasModel = true, hasSpeakerModel, wantsSpeakers, TranscriptStyle.VERBATIM, wordCount = 0)
 
     @Test
     fun `돌고 있거나 저절로 이어질 동안에는 고치지도 다시 하지도 못한다`() {
@@ -67,6 +67,12 @@ class ReadingStateTest {
         assertThat(stopped.filter { setup(it).isWorking }).isEmpty()
         assertThat(stopped.filterNot { setup(it).canRestart }).isEmpty()
         assertThat(setup(ProcessingStatus.None).run { isWorking || canRestart }).isFalse()
+    }
+
+    @Test
+    fun `전사를 못 하는 휴대폰에서는 다시 전사하게 하지 않는다`() {
+        assertThat(setup(ProcessingStatus.Done(), canTranscribe = false).canRestart).isFalse()
+        assertThat(setup(ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0.5f), canTranscribe = false).canRestart).isFalse()
     }
 
     @Test

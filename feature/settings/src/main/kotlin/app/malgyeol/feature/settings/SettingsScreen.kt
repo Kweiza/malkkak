@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.settings.CaptureSettings
 import app.malgyeol.core.audio.settings.VoiceProcessing
+import app.malgyeol.core.common.EngineSupport
 import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.ModelRole
@@ -36,6 +37,7 @@ import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelDivider
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.core.ui.RadioRow
+import app.malgyeol.core.ui.RecordOnlyPanel
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.SheetPadding
 import app.malgyeol.core.ui.SwitchRow
@@ -80,7 +82,10 @@ class SettingsViewModel @Inject constructor(
     dictionary: DictionaryRepository,
     val lock: AppLock,
     val edition: AppEdition,
+    engines: EngineSupport,
 ) : ViewModel() {
+    val canTranscribe: Boolean = engines.canTranscribe()
+
     val processing: StateFlow<VoiceProcessing> = settings.preferences.map { it.processing }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VoiceProcessing())
 
@@ -123,7 +128,11 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
         // 자주 바꾸는 것부터 놓는다. 읽기 전에 아래 것만 먼저 그리면 곧 밀려 내려간다.
         val shown = transcription ?: return@SettingsPage
         SectionTitle(stringResource(R.string.settings_section_transcription))
-        Transcription(shown, viewModel::setAuto, viewModel::setStartsWhileRecording, viewModel::changeDefaults, onOpen)
+        if (viewModel.canTranscribe) {
+            Transcription(shown, viewModel::setAuto, viewModel::setStartsWhileRecording, viewModel::changeDefaults, onOpen)
+        } else {
+            RecordOnlyPanel()
+        }
         SectionTitle(stringResource(R.string.settings_section_processing))
         Capture(processing, viewModel::changeProcessing)
         SectionTitle(stringResource(R.string.settings_section_privacy))

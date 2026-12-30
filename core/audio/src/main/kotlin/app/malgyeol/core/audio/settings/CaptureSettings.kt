@@ -10,6 +10,7 @@ import app.malgyeol.core.audio.device.MicrophoneChoice
 import app.malgyeol.core.audio.device.MicrophoneKind
 import app.malgyeol.core.common.Edits
 import app.malgyeol.core.common.SettingsFile
+import app.malgyeol.core.common.startOver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,7 +31,7 @@ data class CapturePreferences(
     val microphone: MicrophoneChoice = MicrophoneChoice.BUILT_IN,
 )
 
-private val Context.captureStore: DataStore<Preferences> by preferencesDataStore("capture")
+private val Context.captureStore: DataStore<Preferences> by preferencesDataStore("capture", startOver())
 
 @Singleton
 class CaptureSettings internal constructor(private val file: SettingsFile) {

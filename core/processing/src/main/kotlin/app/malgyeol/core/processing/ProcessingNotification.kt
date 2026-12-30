@@ -38,9 +38,15 @@ class ProcessingNotification @Inject constructor(@param:ApplicationContext priva
         )
     }
 
-    /** 진행 알림을 [id] 자리에 이어서 고친다. */
-    suspend fun follow(statuses: Flow<Map<String, ProcessingStatus>>, id: Int) = statuses.conflate().collect { all ->
-        manager.notify(id, build(all.values.firstOrNull { it.isAtWork() }))
+    /**
+     * 진행 알림을 [id] 자리에 이어서 고친다. 취소되면 거둔다.
+     *
+     * 처리가 끝나면 시스템이 알림을 거두지만, 바로 그때 고친 것은 새 알림으로 다시 올라와 아무도 거두지 않는다.
+     */
+    suspend fun follow(statuses: Flow<Map<String, ProcessingStatus>>, id: Int) = try {
+        statuses.conflate().collect { all -> manager.notify(id, build(all.values.firstOrNull { it.isAtWork() })) }
+    } finally {
+        manager.cancel(id)
     }
 
     /** [status] 가 null 이면 준비하는 중이다. */

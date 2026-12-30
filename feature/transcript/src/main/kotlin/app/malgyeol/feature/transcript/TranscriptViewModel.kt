@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.audio.waveform.WaveformStore
+import app.malgyeol.core.common.EngineSupport
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.EditRunner
@@ -89,6 +90,7 @@ class TranscriptViewModel @AssistedInject constructor(
     waveforms: WaveformStore,
     recorder: Recorder,
     models: VerifiedModels,
+    engines: EngineSupport,
     statuses: ProcessingRepository,
     private val transcripts: TranscriptRepository,
     private val transcriptEditor: TranscriptEditor,
@@ -123,7 +125,7 @@ class TranscriptViewModel @AssistedInject constructor(
         processingSettings.defaults,
         wordCount,
     ) { status, model, speakerModel, defaults, wordCount ->
-        ProcessingSetup(status, model != null, speakerModel != null, defaults.hasSpeakers, defaults.style, wordCount)
+        ProcessingSetup(status, engines.canTranscribe(), model != null, speakerModel != null, defaults.hasSpeakers, defaults.style, wordCount)
     }.whileVisible(null)
 
     /** 무엇으로 전사했는지. 저장한 결과가 없으면 비어 있다. */

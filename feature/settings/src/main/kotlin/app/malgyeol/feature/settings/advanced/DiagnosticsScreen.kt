@@ -13,6 +13,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.malgyeol.core.common.EngineSupport
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.inference.ComputeDevice
@@ -29,6 +30,7 @@ import app.malgyeol.core.ui.ChoiceRow
 import app.malgyeol.core.ui.LinkRow
 import app.malgyeol.core.ui.Note
 import app.malgyeol.core.ui.Panel
+import app.malgyeol.core.ui.RecordOnlyPanel
 import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.TitleAndDescription
 import app.malgyeol.core.ui.sizeText
@@ -63,7 +65,10 @@ internal class DiagnosticsViewModel @Inject constructor(
     private val models: VerifiedModels,
     probe: DeviceProbe,
     @IoDispatcher io: CoroutineDispatcher,
+    engines: EngineSupport,
 ) : ViewModel() {
+    val canTranscribe: Boolean = engines.canTranscribe()
+
     /** 전사를 돌릴 곳과 고를 수 있는 곳. 읽기 전이면 null. */
     val devices: StateFlow<Pair<ComputeDevice, Set<ComputeDevice>>?> = combine(transcriber.device, transcriber.choices, ::Pair).shown()
 
@@ -100,17 +105,21 @@ fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
     val transcription by viewModel.transcription.collectAsStateWithLifecycle()
     val diarization by viewModel.diarization.collectAsStateWithLifecycle()
     SettingsPage(stringResource(R.string.diag_title), onClose) {
-        SectionTitle(stringResource(R.string.settings_device_title))
-        Panel {
-            WideRow {
-                TitleAndDescription(stringResource(R.string.diag_device_choice), stringResource(R.string.settings_device_body))
-                devices?.let { (chosen, choices) ->
-                    ChoiceRow(TRANSCRIPTION_DEVICES, chosen, { it.name }, viewModel::transcribeOn, isEnabled = choices::contains)
+        if (viewModel.canTranscribe) {
+            SectionTitle(stringResource(R.string.settings_device_title))
+            Panel {
+                WideRow {
+                    TitleAndDescription(stringResource(R.string.diag_device_choice), stringResource(R.string.settings_device_body))
+                    devices?.let { (chosen, choices) ->
+                        ChoiceRow(TRANSCRIPTION_DEVICES, chosen, { it.name }, viewModel::transcribeOn, isEnabled = choices::contains)
+                    }
                 }
             }
+            SectionTitle(stringResource(R.string.diag_section_benchmark))
+            Panel { LinkRow(stringResource(R.string.bench_title), stringResource(R.string.bench_body), onBenchmark) }
+        } else {
+            RecordOnlyPanel()
         }
-        SectionTitle(stringResource(R.string.diag_section_benchmark))
-        Panel { LinkRow(stringResource(R.string.bench_title), stringResource(R.string.bench_body), onBenchmark) }
         SelectionContainer {
             Column {
                 live?.let { Live(it) }

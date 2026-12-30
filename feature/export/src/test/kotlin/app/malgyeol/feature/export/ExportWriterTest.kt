@@ -1,13 +1,8 @@
 package app.malgyeol.feature.export
 
-import android.content.ContentProvider
-import android.content.ContentValues
 import android.content.Intent
-import android.database.Cursor
 import android.media.MediaFormat
 import android.net.Uri
-import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import app.malgyeol.core.common.RecordingFiles
@@ -21,7 +16,6 @@ import app.malgyeol.core.export.TextVersion
 import app.malgyeol.core.export.render
 import com.google.common.truth.Truth.assertThat
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
@@ -32,7 +26,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -88,50 +81,66 @@ class ExportWriterTest {
         assertThat(temporary.listFiles()!!.map(File::readText)).containsExactly("방금", "지금")
     }
 
+    private suspend fun asked(payload: ExportPayload) = AskedExport(writer.store(payload), ASKED_AT)
+
+    @Test
+    fun `저장하고 나면 임시 파일만 치우고 녹음의 소리는 둔다`() = runTest {
+        val audio = folder.newFile("audio.wav")
+        for (payload in listOf(text(), ExportPayload.Stored("회의.wav", "audio/x-wav", audio))) {
+            writer.save(asked(payload), Uri.fromFile(folder.newFile()))
+            writer.forget(asked(payload).payload)
+        }
+        assertThat(temporary.listFiles()!!).isEmpty()
+        assertThat(audio.exists()).isTrue()
+    }
+
     @Test
     fun `고른 자리에 그대로 쓰고 못 쓰면 실패라고 말한다`() = runTest {
         val target = folder.newFile("회의.srt").apply { writeText("전에 있던 훨씬 긴 내용이 남으면 안 된다") }
-        writer.save(text("가나다"), Uri.fromFile(target))
+        writer.save(asked(text("가나다")), Uri.fromFile(target))
         assertThat(target.readText()).isEqualTo("가나다")
 
-        val failure = runCatching { writer.save(text(), Uri.fromFile(folder.newFolder("폴더"))) }.exceptionOrNull()
+        val failure = runCatching { writer.save(asked(text()), Uri.fromFile(folder.newFolder("폴더"))) }.exceptionOrNull()
         assertThat(failure).isInstanceOf(IOException::class.java)
     }
 
-    /** 고른 자리를 내주는 파일 앱. 지우라는 말을 들었는지 적어 둔다. */
-    class Files : ContentProvider() {
-        var isOpenable = true
-        val deleted = mutableListOf<String>()
+    private val files by lazy(::installFilesApp)
+    private val lost by lazy { ExportPayload.Stored("회의.wav", "audio/x-wav", File(folder.root, "없는 소리.wav")) }
 
-        override fun onCreate() = true
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-            if (isOpenable) ParcelFileDescriptor.open(File("/dev/null"), ParcelFileDescriptor.MODE_WRITE_ONLY)
-            else throw FileNotFoundException()
-
-        override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-            if (method == "android:deleteDocument") deleted += method
-            return Bundle()
-        }
-
-        override fun getType(uri: Uri): String? = null
-        override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, sort: String?): Cursor? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, where: String?, values: Array<String>?) = 0
-        override fun update(uri: Uri, values: ContentValues?, where: String?, arguments: Array<String>?) = 0
+    /** 크기가 [size] 이고 [modifiedAt] 에 고친 문서에 [payload] 를 쓰다 실패한 뒤, 파일 앱에 시킨 일. */
+    private suspend fun askedAfterFailing(payload: ExportPayload, size: Long?, modifiedAt: Long?, isOpenable: Boolean = true): List<String> {
+        files.asked.clear()
+        files.size = size
+        files.modifiedAt = modifiedAt
+        files.isOpenable = isOpenable
+        val result = runCatching { writer.save(asked(payload), FilesApp.DOCUMENT) }
+        assertThat(result.exceptionOrNull()).isInstanceOf(IOException::class.java)
+        return files.asked.toList()
     }
 
     @Test
-    fun `쓰다 만 파일은 지우지만 열지도 못한 파일은 건드리지 않는다`() = runTest {
-        val files = Robolectric.buildContentProvider(Files::class.java).create("files").get()
-        val target = Uri.parse("content://files/document/1")
-        val broken = ExportPayload.Written("회의.txt", "text/plain") { throw IOException("전사를 읽지 못했다") }
+    fun `내보내지 못하면 이번에 만든 빈 문서를 지운다`() = runTest {
+        assertThat(askedAfterFailing(lost, size = 0, modifiedAt = ASKED_AT + 3_000)).contains("지우기")
+        assertThat(askedAfterFailing(text(), size = 0, modifiedAt = ASKED_AT + 3_000, isOpenable = false)).contains("지우기")
+        // 고친 때를 초나 2초 단위로만 적는 저장소에서는 고르러 간 때보다 조금 앞서 보인다.
+        assertThat(askedAfterFailing(lost, size = 0, modifiedAt = ASKED_AT / 2_000 * 2_000)).contains("지우기")
+    }
 
-        assertThat(runCatching { writer.save(broken, target) }.exceptionOrNull()).isInstanceOf(IOException::class.java)
-        assertThat(files.deleted).hasSize(1)
+    @Test
+    fun `원래 있던 문서는 내보내지 못해도 지우지 않는다`() = runTest {
+        assertThat(askedAfterFailing(lost, size = 30, modifiedAt = ASKED_AT - 60_000)).doesNotContain("지우기")
+        assertThat(askedAfterFailing(text(), size = 30, modifiedAt = ASKED_AT - 60_000, isOpenable = false)).doesNotContain("지우기")
+        // 전부터 비어 있던 문서도 사용자의 것이고, 고르는 사이에 다른 앱이 채운 문서도 그렇다.
+        assertThat(askedAfterFailing(lost, size = 0, modifiedAt = ASKED_AT - 60_000)).doesNotContain("지우기")
+        assertThat(askedAfterFailing(lost, size = 30, modifiedAt = ASKED_AT + 3_000)).doesNotContain("지우기")
+        // 파일 앱이 말해 주지 않으면 새것이라고 어림하지 않는다.
+        assertThat(askedAfterFailing(lost, size = null, modifiedAt = ASKED_AT + 3_000)).doesNotContain("지우기")
+        assertThat(askedAfterFailing(lost, size = 0, modifiedAt = null)).doesNotContain("지우기")
+    }
 
-        files.isOpenable = false
-        assertThat(runCatching { writer.save(text(), target) }.exceptionOrNull()).isInstanceOf(IOException::class.java)
-        assertThat(files.deleted).hasSize(1)
+    @Test
+    fun `내보낼 것을 읽지 못하면 고른 문서를 비우지 않는다`() = runTest {
+        assertThat(askedAfterFailing(lost, size = 30, modifiedAt = ASKED_AT - 60_000)).isEmpty()
     }
 
     @Test
@@ -182,5 +191,9 @@ class ExportWriterTest {
         )
         val text = document.render(ExportFormat.TXT, ExportOptions(), context.resources.exportLabels())
         assertThat(text).isEqualTo("회의\n2026년 12월 29일 화요일 오후 3:04 · 1시간 2분\n\n[00:00:00] 화자 2 (추정): 네\n")
+    }
+
+    private companion object {
+        const val ASKED_AT = 1_798_600_001_500L
     }
 }

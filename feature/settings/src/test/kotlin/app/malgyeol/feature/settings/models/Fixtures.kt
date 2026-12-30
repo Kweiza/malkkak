@@ -10,7 +10,7 @@ import app.malgyeol.core.modelmanager.catalog.ModelId
 import java.io.File
 import kotlinx.coroutines.runBlocking
 
-private val catalog = ModelCatalog.bundled("SM8650")
+private val catalog = ModelCatalog.bundled("SM8650", canTranscribe = true)
 
 internal fun status(activity: InstallActivity?, id: ModelId = ModelId.ASR_Q8, request: InstallRequest? = null) =
     ModelStatus(catalog.find(id), installed = null, activity, request)
@@ -19,6 +19,9 @@ internal fun absent(id: ModelId = ModelId.ASR_Q8) = status(null, id)
 
 internal fun installed(id: ModelId, sha256: String = catalog.find(id).file.sha256) =
     ModelStatus(catalog.find(id), verified(id, sha256), activity = null)
+
+/** 전사를 못 하는 휴대폰에서 본 것. */
+internal fun ModelStatus.onRecordOnlyPhone() = copy(spec = ModelCatalog.bundled("SM8650", canTranscribe = false).find(spec.id))
 
 /** 확인을 거치지 않고는 만들 수 없게 닫아 둔 것이라 시험에서만 억지로 연다. */
 private fun verified(id: ModelId, sha256: String): InstalledModel {

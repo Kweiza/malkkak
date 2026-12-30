@@ -1,9 +1,12 @@
 package app.malgyeol.core.ui
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.Service
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
+import app.malgyeol.core.common.withoutMessage
 
 /**
  * 소리를 풀거나 받아 적는 것처럼 오래 걸리는 일을 하는 서비스가 함께 쓰는 값.
@@ -15,12 +18,21 @@ object ForegroundWork {
     /**
      * `startForeground` 를 직접 부른다. ServiceCompat 은 Android 14 에 있던 종류만 넘기고 `mediaProcessing` 은
      * 지워 버려, 시스템이 앱을 죽인다.
+     *
+     * @return 시스템이 막았으면 false. 하루 몫을 다 쓴 뒤 앱이 뒤에 있을 때다. 서비스는 시스템이 언제든 멈출 수 있는 보통 서비스로 남는다.
      */
-    fun start(service: Service, notificationId: Int, notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+    fun start(service: Service, notificationId: Int, notification: Notification): Boolean {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
         } else {
-            service.startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
+        return try {
+            service.startForeground(notificationId, notification, type)
+            true
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            Log.i("ForegroundWork", "포그라운드에 오르지 못했다: ${e.withoutMessage()}")
+            false
         }
     }
 
