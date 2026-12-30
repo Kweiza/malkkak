@@ -31,20 +31,28 @@ class NpuLibrariesConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
         val home = providers.environmentVariable("MALGYEOL_HOME").orElse("${System.getProperty("user.home")}/Developments/malgyeol").get()
         val source = File(home, "third_party/qnn")
+        val pinned = rootProject.layout.projectDirectory.file("scripts/npu/libraries.lock.json")
+        // 링크할 ONNX Runtime 도 같은 목록에서 고른다. 인자로 주어야 바뀐 것을 Android 빌드가 알고 새로 싣는다.
+        val onnxRuntime = pinnedLibraries(providers.fileContents(pinned).asText.get()).keys.singleOrNull { it.endsWith("/lib/libonnxruntime.so") }
+            ?: throw GradleException("$pinned 에 ONNX Runtime 의 자리(<폴더>/lib/libonnxruntime.so)가 하나 있어야 합니다")
         val collect = tasks.register<CollectNpuLibraries>("collectNpuLibraries") {
-            lock.set(rootProject.file("scripts/npu/libraries.lock.json"))
+            lock.set(pinned)
             folder.set(source)
         }
         extensions.configure<LibraryAndroidComponentsExtension> {
             onVariants { it.sources.jniLibs?.addGeneratedSourceDirectory(collect, CollectNpuLibraries::output) }
         }
         extensions.configure<LibraryExtension> {
-            defaultConfig.externalNativeBuild.cmake.arguments += "-DMG_NPU_ORT=$source/ort"
+            defaultConfig.externalNativeBuild.cmake.arguments += "-DMG_NPU_ORT=${File(source, onnxRuntime).parentFile.parent}"
         }
         // CMake 는 없는 파일을 「만들 규칙이 없다」고만 말한다. 먼저 본다.
         tasks.configureEach { if (name.startsWith("configureCMake")) dependsOn(collect) }
     }
 }
+
+/** 자리 -> SHA-256 */
+@Suppress("UNCHECKED_CAST")
+private fun pinnedLibraries(lock: String) = JsonSlurper().parseText(lock) as Map<String, String>
 
 @CacheableTask
 abstract class CollectNpuLibraries : DefaultTask() {
@@ -52,10 +60,7 @@ abstract class CollectNpuLibraries : DefaultTask() {
     @get:Internal abstract val folder: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
 
-    /** 자리 -> SHA-256 */
-    @get:Internal val pinned: Map<String, String>
-        @Suppress("UNCHECKED_CAST")
-        get() = JsonSlurper().parse(lock.get().asFile) as Map<String, String>
+    @get:Internal val pinned: Map<String, String> get() = pinnedLibraries(lock.get().asFile.readText())
 
     /** 없는 파일은 여기서 걸리지 않고 [collect] 가 까닭을 말한다. */
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -78,8 +83,8 @@ abstract class CollectNpuLibraries : DefaultTask() {
                 |${problems.joinToString("\n|") { "  $it" }}
                 |QNN 라이브러리와 실행 제공자는 python3 scripts/npu/fetch_assets.py 로 받고,
                 |원격 측정을 뺀 ONNX Runtime 은 scripts/npu/build_onnxruntime.sh 로 만듭니다.
-                |새로 만든 ONNX Runtime 의 SHA-256 이 다르면 scripts/npu/check_onnxruntime.sh 로 확인한 뒤
-                |scripts/npu/libraries.lock.json 을 고칩니다.
+                |ONNX Runtime 을 바꿀 때는 그 스크립트의 revision 을 올려 새 폴더에 만들고,
+                |scripts/npu/libraries.lock.json 의 자리와 SHA-256 을 함께 고칩니다.
                 """.trimMargin(),
             )
         }

@@ -1,5 +1,5 @@
 {
-  "ort/lib/libonnxruntime.so": "6dbf42b180040fc32135e1eac83cdb7c3f67c6437fa1cd59e155f894069b6797",
+  "ort-1.30.0-2/lib/libonnxruntime.so": "21d4023b6412f523d3cdc18f97db370d46449c29842ed9a987f37239680ec14e",
   "aar/ep/jni/arm64-v8a/libonnxruntime_providers_qnn.so": "d233b3c0953f5dd9a47749a215ebbe9718166d450144463c200158c10d379ed6",
   "aar/runtime/jni/arm64-v8a/libQnnHtp.so": "327c4d8d0fde344f179e01a45d5f1a87ceb8b2781dc832ee40a16b00ad6354a3",
   "aar/runtime/jni/arm64-v8a/libQnnSystem.so": "edb7a38e50fb1351aa45a21150bf7b21f04ee9ff1276d4e420c23d5462141de3",

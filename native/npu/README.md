@@ -26,11 +26,13 @@ scripts/npu/build_android.sh                 # 라이브러리, mg-npu, mg-asr, 
 ```
 
 앱 빌드에는 늘 들어간다. `build-logic` 의 `malgyeol.npu.libraries` 가 `scripts/npu/libraries.lock.json` 의 SHA-256 을 확인하고 `-DMG_NPU_ORT` 를 준다.
-라이브러리를 새로 만들어 해시가 달라졌으면 그 파일을, 문맥 바이너리가 달라졌으면 `context.lock.json` 을 고치고 `scripts/models/make_catalog.py` 로 앱의 목록을 다시 만든다.
+ONNX Runtime 은 빌드마다 다른 폴더(`third_party/qnn/ort-<판>-<빌드>`)에 두고, 링크하고 실을 것은 같은 목록에서 고른다. 그래서 새로 만들어도 다른 작업 가지의 빌드가 멈추지 않는다.
+ONNX Runtime 을 바꿀 때는 `build_onnxruntime.sh` 의 `revision` 을 올리고, 목록의 자리와 SHA-256 을 함께 고친다.
+다른 라이브러리의 해시가 달라졌으면 그 목록을, 문맥 바이너리가 달라졌으면 `context.lock.json` 을 고치고 `scripts/models/make_catalog.py` 로 앱의 목록을 다시 만든다.
 
 ```sh
 python3 scripts/npu/pack_context.py                # 앱에 파일로 설치할 「빠른 전사」 모델
-python3 scripts/npu/check_apk.py <APK>             # 다 만든 앱에 든 라이브러리가 고정한 것과 같은지
+python3 scripts/npu/check_apk.py <APK>             # 다 만든 앱에 든 라이브러리가 고정한 것과 같은지, NDK 의 보호가 빠지지 않았는지
 ```
 
 ## 시험과 실측

@@ -12,7 +12,8 @@ home=${MALGYEOL_HOME:-$HOME/Developments/malgyeol}
 sdk=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 ndk=${ANDROID_NDK_HOME:-$sdk/ndk/27.1.12297006}
 aar=$home/third_party/qnn/aar
-ort=$home/third_party/qnn/ort
+# 앱과 같은 ONNX Runtime 을 쓴다
+ort=$home/third_party/qnn/$(sed -n 's#.*"\(.*\)/lib/libonnxruntime\.so".*#\1#p' "$root/scripts/npu/libraries.lock.json")
 probe=$home/models/npu/probe
 source=$root/native/npu
 build=$source/build/android
