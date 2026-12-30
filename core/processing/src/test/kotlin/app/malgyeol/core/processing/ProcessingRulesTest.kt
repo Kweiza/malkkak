@@ -37,7 +37,10 @@ class ProcessingRulesTest {
         fun plan(choice: AutoTranscription, power: Power, hasModel: Boolean = true) = planFor(choice, hasModel, power)
         for (power in listOf(full, low, charging)) {
             assertThat(plan(AutoTranscription.OFF, power)).isEqualTo(AutoPlan.NOTHING)
-            assertThat(plan(AutoTranscription.ALWAYS, power, hasModel = false)).isEqualTo(AutoPlan.NOTHING)
+            assertThat(plan(AutoTranscription.OFF, power, hasModel = false)).isEqualTo(AutoPlan.NOTHING)
+            // 배터리는 모델이 준비된 뒤에 본다.
+            assertThat(plan(AutoTranscription.ALWAYS, power, hasModel = false)).isEqualTo(AutoPlan.WHEN_MODEL_IS_READY)
+            assertThat(plan(AutoTranscription.CHARGING, power, hasModel = false)).isEqualTo(AutoPlan.WHEN_MODEL_IS_READY)
             // 꽂혀 있어도 작업에 맡긴다. 그래야 충전기를 빼면 멈춘다.
             assertThat(plan(AutoTranscription.CHARGING, power)).isEqualTo(AutoPlan.WHEN_CHARGING)
         }

@@ -85,7 +85,7 @@ internal fun ProcessingPanel(
         Column(Modifier.padding(PanelPadding), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (status) {
                 ProcessingStatus.None -> if (setup.hasModel) StartForm(setup.defaultStyle, setup.wordCount, onStart) else MissingModel(onInstallModels)
-                is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onManageModels)
+                is ProcessingStatus.Unfinished -> Progress(status, onStop, onResume, onInstallModels, onManageModels)
                 is ProcessingStatus.Done -> MissingSpeakers(setup.hasSpeakerModel, onSeparateSpeakers, onInstallModels)
             }
         }
@@ -95,11 +95,14 @@ internal fun ProcessingPanel(
 private val WideButton = Modifier.fillMaxWidth().heightIn(min = 48.dp)
 
 @Composable
+private fun InstallModel(onClick: () -> Unit) = Button(onClick, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
+
+@Composable
 private fun MissingModel(onInstallModels: () -> Unit) {
     TitleAndDescription(
         stringResource(R.string.transcript_model_missing_title), stringResource(R.string.transcript_model_missing_body),
     )
-    Button(onInstallModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
+    InstallModel(onInstallModels)
 }
 
 /** 글은 다 옮겼지만 화자를 나누지 못했다. */
@@ -110,7 +113,7 @@ private fun MissingSpeakers(hasModel: Boolean, onSeparate: () -> Unit, onInstall
         stringResource(if (hasModel) R.string.transcript_speakers_ready_body else R.string.transcript_speakers_missing_body),
     )
     if (hasModel) Button(onSeparate, WideButton) { Text(stringResource(R.string.transcript_separate)) }
-    else Button(onInstallModels, WideButton) { Text(stringResource(R.string.transcript_install_model)) }
+    else InstallModel(onInstallModels)
 }
 
 @Composable
@@ -138,6 +141,7 @@ private fun Progress(
     status: ProcessingStatus.Unfinished,
     onStop: () -> Unit,
     onResume: () -> Unit,
+    onInstallModels: () -> Unit,
     onManageModels: () -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -157,9 +161,11 @@ private fun Progress(
     if (status.waitsForUser) {
         Button(onResume, WideButton) { Text(stringResource(R.string.transcript_resume)) }
     } else {
-        // 충전기를 기다리는 중이다. 연결하면 저절로 이어지지만 기다리지 않아도 된다.
-        if (status is ProcessingStatus.Paused && status.reason == PauseReason.CHARGER) {
-            Button(onResume, WideButton) { Text(stringResource(R.string.transcript_start_now)) }
+        // 기다리던 것이 되면 저절로 이어진다. 충전기는 기다리지 않아도 되고, 모델은 설치해야 온다.
+        when ((status as? ProcessingStatus.Paused)?.reason) {
+            PauseReason.CHARGER -> Button(onResume, WideButton) { Text(stringResource(R.string.transcript_start_now)) }
+            PauseReason.MODEL -> InstallModel(onInstallModels)
+            else -> Unit
         }
         TextButton(onStop, WideButton) { Text(stringResource(R.string.transcript_stop)) }
     }

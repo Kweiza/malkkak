@@ -89,7 +89,11 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     suspend fun startWhileRecording(recordingId: String, options: TranscriptOptions, now: Long) =
         dao.replaceRunsWhileRecording(recordingId, runsFor(recordingId, options, now, PauseReason.HEAD_START))
 
-    /** 미리 한 것이 있고 녹음은 끝났는데(되살렸거나, 끝나자마자 앱이 죽었거나) 이을지 아직 정하지 않은 녹음. */
+    /**
+     * 녹음은 끝났는데 어떻게 할지 아직 정하지 못한 녹음. 먼저 한 것이 앞에 온다.
+     *
+     * 미리 하던 것을 이을지 정하기 전에 앱이 죽었거나([PauseReason.HEAD_START]), 전사 모델을 기다린다([PauseReason.MODEL]).
+     */
     suspend fun undecided(): List<String> = dao.undecided()
 
     private fun runsFor(recordingId: String, options: TranscriptOptions, now: Long, holdFor: PauseReason?): List<ProcessingRunEntity> {
@@ -119,7 +123,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
     /** [reason] 으로 멈춰 둔 녹음 가운데 가장 먼저 청한 것. */
     suspend fun nextHeld(reason: PauseReason): String? = dao.nextHeld(reason.name)
 
-    /** 저장한 자리는 남는다. 화자만 나누던 것이면 글만 있는 상태로 돌아간다. */
+    /** 저장한 자리는 남는다. 화자만 나누던 것이면 글만 있는 상태로, 모델을 기다리기만 했으면 청하지 않은 때로 돌아간다. */
     suspend fun cancel(recordingId: String, now: Long) = dao.cancel(recordingId, now)
 
     /** 멈췄거나 실패했거나 취소한 것을 저장한 자리부터 잇는다. */
@@ -138,6 +142,9 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
      * 처리하다 앱이 죽기를 되풀이하는 녹음은 [MAX_IDLE_STARTS] 번까지만 저절로 잇는다.
      */
     suspend fun requeueLeftBehind(now: Long) = dao.requeueLeftBehind(MAX_IDLE_STARTS, now)
+
+    /** 이 프로세스가 돌리다 멈춘 것을 다시 줄 세운다. 앱이 죽은 것이 아니라 몇 번이든 잇는다. 아무것도 돌리지 않을 때만 부른다. */
+    suspend fun requeueStopped(now: Long) = dao.requeueStopped(now)
 
     /** 돌던 것을 모두 멈춰 둔다. 줄 선 것은 그대로다. */
     suspend fun pauseAll(reason: PauseReason, now: Long) = dao.pauseAll(reason.name, now)

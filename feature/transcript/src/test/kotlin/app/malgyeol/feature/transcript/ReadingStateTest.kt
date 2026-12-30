@@ -57,6 +57,7 @@ class ReadingStateTest {
         val stage = RunStage.DIARIZE
         val working = listOf(
             ProcessingStatus.Queued(stage, 0f), ProcessingStatus.Running(stage, 0.5f), ProcessingStatus.Paused(stage, 0.5f, PauseReason.CHARGER),
+            ProcessingStatus.Paused(stage, 0f, PauseReason.MODEL),
         )
         val stopped = listOf(
             ProcessingStatus.Paused(stage, 0.5f, PauseReason.TIME_LIMIT), ProcessingStatus.Cancelled(stage, 0.5f), ProcessingStatus.Done(),

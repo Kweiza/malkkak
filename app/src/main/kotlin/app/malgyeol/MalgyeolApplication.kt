@@ -5,6 +5,7 @@ import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.SpareSpace
 import app.malgyeol.core.database.Trash
 import app.malgyeol.core.importer.ImportQueue
+import app.malgyeol.core.processing.Processing
 import app.malgyeol.feature.export.TemporaryExports
 import app.malgyeol.feature.recording.RecordingRecovery
 import dagger.Lazy
@@ -18,6 +19,7 @@ class MalgyeolApplication : Application() {
     @Inject lateinit var recovery: Lazy<RecordingRecovery>
     @Inject lateinit var trash: Lazy<Trash>
     @Inject lateinit var spare: Lazy<SpareSpace>
+    @Inject lateinit var processing: Lazy<Processing>
     @Inject lateinit var imports: Lazy<ImportQueue>
     @Inject lateinit var exports: Lazy<TemporaryExports>
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
@@ -33,6 +35,7 @@ class MalgyeolApplication : Application() {
             spare.get().take()
             recovery.get().watch()
         }
+        scope.launch { processing.get().decideWhenModelIsReady() }
         scope.launch { imports.get().clearLeftovers() }
         scope.launch { exports.get().clearOld() }
     }

@@ -117,6 +117,28 @@ class ProcessingRepositoryTest {
     }
 
     @Test
+    fun `모델을 기다리는 것은 앱이 죽어도 차례가 오지 않고, 그만두면 청하지 않은 때로 돌아간다`() = runTest {
+        for (id in listOf("나", "가")) {
+            recordings.begin(NewRecording(id, id, 0, null, 48_000, 1))
+            recordings.finishOrDiscard(id, frames = 48_000, durationMillis = 1_000, sizeBytes = 1)
+            processing.enqueue(id, TranscriptOptions(), now = 1, holdFor = PauseReason.MODEL)
+        }
+        processing.requeueLeftBehind(now = 2)
+        processing.requeueTimeLimited(now = 2)
+        assertThat(processing.next()).isNull()
+        assertThat(processing.undecided()).containsExactly("나", "가").inOrder()
+
+        processing.cancel("나", now = 3)
+        assertThat(processing.observeStatus("나").first()).isEqualTo(ProcessingStatus.None)
+        assertThat(processing.run("나", RunStage.DIARIZE)).isNull()
+        processing.resume("가", now = 4)
+        assertThat(processing.undecided()).isEmpty()
+        assertThat(checkNotNull(processing.next()).recordingId).isEqualTo("가")
+        processing.cancel("가", now = 5) // 줄에 섰던 것은 멈춘 것으로 남는다
+        assertThat(processing.observeStatus("가").first()).isEqualTo(ProcessingStatus.Cancelled(RunStage.TRANSCRIBE, 0f))
+    }
+
+    @Test
     fun `앞 단계가 끝나야 다음 단계의 차례가 온다`() = runTest {
         val transcribe = enqueue("a")
         assertThat(transcribe.stage).isEqualTo(RunStage.TRANSCRIBE)
@@ -167,6 +189,24 @@ class ProcessingRepositoryTest {
         begin(processing.next()!!)
         save(run, piece(0, word("하나", 0)), now = 4)
         assertThat(processing.observeRun(run.id).first()!!.idleStarts).isEqualTo(0)
+    }
+
+    @Test
+    fun `멈추라고 해서 멈춘 것은 앱이 죽은 횟수로 세지 않는다`() = runTest {
+        val run = enqueue("a")
+        repeat(5) {
+            assertThat(begin(processing.next()!!)).isTrue()
+            if (it % 2 == 0) processing.pause(run.id, PauseReason.RECORDING, now = 1) // 녹음을 기다리다 멈췄다
+            processing.requeueStopped(now = 1)
+            assertThat(status("a")).isEqualTo(ProcessingStatus.Queued(RunStage.TRANSCRIBE, 0f))
+        }
+        begin(processing.next()!!)
+        processing.requeueLeftBehind(now = 2) // 이번에는 앱이 죽었다. 처음이다
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Queued(RunStage.TRANSCRIBE, 0f))
+
+        processing.enqueue("a", TranscriptOptions(), now = 3, holdFor = PauseReason.CHARGER)
+        processing.requeueStopped(now = 4)
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0f, PauseReason.CHARGER))
     }
 
     @Test

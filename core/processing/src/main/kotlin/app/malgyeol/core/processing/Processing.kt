@@ -1,12 +1,9 @@
 package app.malgyeol.core.processing
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
-import android.util.Log
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
-import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
@@ -22,6 +19,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,7 +39,7 @@ data class StartChoice(val style: TranscriptStyle, val usesWords: Boolean = true
 data class StartRefusal(val failure: EngineFailure, val shortBytes: Long = 0)
 
 /**
- * 화면과 녹음기가 처리를 시키는 자리. 줄을 세우고 서비스를 깨울 뿐, 돌리는 것은 [ProcessingService] 와 [ChargingJob] 이다.
+ * 화면과 녹음기가 처리를 시키는 자리. 줄을 세우고 서비스를 깨울 뿐, 돌리는 것은 [ProcessingService] 와 [ProcessingJob] 이다.
  *
  * 저장공간이 꽉 차 줄을 세우지 못하면 [EditRunner] 가 알린다. 앱을 볼 때마다 하는 일만은 말없이 다음으로 미룬다.
  */
@@ -51,6 +51,7 @@ class Processing @Inject constructor(
     private val models: VerifiedModels,
     private val power: PowerMonitor,
     private val charger: ChargerWait,
+    private val handover: QueueHandover,
     private val leftBehind: LeftBehind,
     private val headStart: HeadStart,
     private val notifications: ProcessingNotification,
@@ -94,7 +95,7 @@ class Processing @Inject constructor(
     /** 녹음하는 동안 부르고, 끝나면 취소한다. 켜 두었으면 정해진 앞부분을 미리 처리한다. */
     suspend fun whileRecording(recordingId: String) = headStart.follow(recordingId)
 
-    /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 충전기를 기다린다. 녹음하는 동안 미리 한 것이 있으면 거기서 잇는다. */
+    /** 녹음이 끝났다. 저절로 전사하기로 했으면 시작하거나 모델이나 충전기를 기다린다. 녹음하는 동안 미리 한 것이 있으면 거기서 잇는다. */
     fun onRecorded(recordingId: String) = edits.launch { submit { deciding.withLock { decide(recordingId) } } }
 
     /**
@@ -102,17 +103,29 @@ class Processing @Inject constructor(
      */
     fun decideHeadStarts() = continueQuietly { decideLeft() }
 
+    /**
+     * 전사 모델을 기다리던 녹음을, 더 기다릴 까닭이 없어질 때마다 다시 정한다. 모델이 준비됐거나, 저절로 전사하기를 껐을 때다.
+     *
+     * 앱이 떠 있는 내내 부르고 끝나지 않는다. 모델은 화면이 없을 때도 준비된다. 시스템이 받기를 이으려고 앱을 띄우기도 한다.
+     */
+    suspend fun decideWhenModelIsReady() =
+        combine(models.observe(ModelRole.TRANSCRIPTION), settings.autoTranscription) { model, choice ->
+            model != null || choice == AutoTranscription.OFF
+        }.distinctUntilChanged().filter { it }.collect {
+            // 모델이 없는 것을 보고 적는 사이에 준비됐을 수 있다. 다 적은 뒤에 본다.
+            if (deciding.withLock { repository.undecided() }.isNotEmpty()) decideHeadStarts()
+        }
+
     private suspend fun decideLeft() = deciding.withLock { repository.undecided().forEach { decide(it) } }
 
-    /** 미리 하는 사이에 저절로 하지 않기로 바꿨으면 멈춰 둔다. 사용자가 이어서 하면 저장한 자리부터 간다. */
+    /** 그 사이에 저절로 하지 않기로 바꿨으면 멈춰 둔다. 미리 한 것이 있으면 사용자가 이어서 할 때 저장한 자리부터 간다. */
     private suspend fun decide(recordingId: String) {
         val options = settings.defaults.first().toOptions()
         val plan = planFor(settings.autoTranscription.first(), hasModel(), power.power.first())
-        val holdFor = PauseReason.CHARGER.takeIf { plan == AutoPlan.WHEN_CHARGING }
         when {
             plan == AutoPlan.NOTHING -> repository.cancel(recordingId, now())
-            !headStart.hasStarted(recordingId, options) -> repository.enqueue(recordingId, options, now(), holdFor)
-            holdFor != null -> repository.hold(recordingId, holdFor, now())
+            !headStart.hasStarted(recordingId, options) -> repository.enqueue(recordingId, options, now(), plan.waitsFor)
+            plan.waitsFor != null -> repository.hold(recordingId, plan.waitsFor, now())
             else -> repository.resume(recordingId, now())
         }
     }
@@ -123,8 +136,8 @@ class Processing @Inject constructor(
     /** 글만 있는 녹음의 화자를 나눈다. 다 나누면 그 글에 고친 것이 지워진다. */
     fun separateSpeakers(recordingId: String) = edits.launch { submit { repository.requeueDiarization(recordingId, now()) } }
 
-    /** 저장한 자리는 남는다. */
-    fun cancel(recordingId: String) = edits.launch { repository.cancel(recordingId, now()) }
+    /** 저장한 자리는 남는다. 저절로 할지 정하는 도중이면 다 정한 뒤에 멈춘다. 그러지 않으면 멈춘 것을 다시 줄에 세울 수 있다. */
+    fun cancel(recordingId: String) = edits.launch { deciding.withLock { repository.cancel(recordingId, now()) } }
 
     /** 화면이 앞에 나왔다. 앱이 죽거나 시간이 다 되어 멈춘 일이 있으면 잇는다. */
     fun onAppVisible() {
@@ -147,16 +160,8 @@ class Processing @Inject constructor(
         change()
         // 시스템이 맡아 둔 작업은 앱을 강제 종료하면 사라진다. 기다리는 것이 있는데 없어졌으면 다시 맡긴다.
         if (repository.nextHeld(PauseReason.CHARGER) != null) charger.schedule()
-        if (repository.next() != null) wake()
-    }
-
-    private fun wake() {
-        try {
-            context.startForegroundService(ProcessingService.intent(context))
-        } catch (e: ForegroundServiceStartNotAllowedException) {
-            // 그 사이 앱이 뒤로 갔다. 줄은 DB 에 있으니 다음에 앱을 열 때 잇는다.
-            Log.i("Processing", "지금은 서비스를 시작할 수 없다: ${e.withoutMessage()}")
-        }
+        // 화면을 끈 사이에 모델이 준비됐거나 그새 다른 앱으로 갔으면 서비스를 시작할 수 없다.
+        if (repository.next() != null && !ProcessingService.start(context)) handover.schedule()
     }
 
     private fun now() = System.currentTimeMillis()

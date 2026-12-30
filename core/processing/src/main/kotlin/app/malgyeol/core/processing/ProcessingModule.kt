@@ -17,6 +17,7 @@ internal interface ProcessingModule {
     @Binds fun power(monitor: BatteryPowerMonitor): PowerMonitor
 
     @Binds fun charger(schedule: ChargingSchedule): ChargerWait
+    @Binds fun handover(schedule: QueueSchedule): QueueHandover
 
     @Binds fun probe(probe: AndroidDeviceProbe): DeviceProbe
 }

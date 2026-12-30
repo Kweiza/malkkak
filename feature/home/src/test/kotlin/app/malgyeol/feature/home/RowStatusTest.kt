@@ -35,6 +35,9 @@ class RowStatusTest {
         val interrupted = paused.copy(reason = PauseReason.INTERRUPTED)
         assertThat(status(interrupted)).isEqualTo(RowStatus(interrupted.title(), StatusTone.FAILED))
         assertThat(interrupted.title()).isNotEqualTo(paused.title())
+        // 저절로 할 것이다. 모델이 없다고만 하면 직접 시켜야 하는 줄 안다.
+        val waiting = paused.copy(reason = PauseReason.MODEL)
+        assertThat(status(waiting, hasModel = false)).isEqualTo(RowStatus(waiting.title()))
     }
 
     @Test

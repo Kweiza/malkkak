@@ -26,6 +26,9 @@ internal data class PieceRows(val piece: TranscriptPieceEntity, val words: List<
 
 internal data class DeviceSamples(val device: ComputeDevice?, val samples: Long)
 
+/** 처리기가 쥐고 있다. 돌고 있거나, 뜨겁거나 녹음 중이라 쉰다. */
+private const val AT_WORK = "state = 'RUNNING' OR (state = 'PAUSED' AND pause_reason IN ('HEAT', 'RECORDING'))"
+
 /**
  * 처리 대기열과, 처리하면서 쌓는 결과.
  *
@@ -90,6 +93,23 @@ internal interface ProcessingDao {
     @Insert
     suspend fun insertRun(run: ProcessingRunEntity): Long
 
+    @Transaction
+    suspend fun cancel(recordingId: String, now: Long) {
+        deleteWaitingForModel(recordingId)
+        stop(recordingId, now)
+    }
+
+    /** 모델을 기다리기만 한 것은 멈출 것도 이을 것도 없다. 청하지 않은 때로 돌린다. */
+    @Query(
+        """
+        DELETE FROM processing_runs WHERE recording_id = :recordingId AND NOT EXISTS (
+            SELECT 1 FROM processing_runs AS run
+            WHERE run.recording_id = :recordingId AND (run.pause_reason IS NOT 'MODEL' OR run.processed_samples > 0)
+        )
+        """,
+    )
+    suspend fun deleteWaitingForModel(recordingId: String)
+
     /** 화자 없이 다 만든 글이 있는데 화자만 나누던 것이면, 그 글이 끝난 것으로 남도록 하기 전으로 돌린다. */
     @Query(
         """
@@ -100,7 +120,7 @@ internal interface ProcessingDao {
         WHERE recording_id = :recordingId AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
         """,
     )
-    suspend fun cancel(recordingId: String, now: Long)
+    suspend fun stop(recordingId: String, now: Long)
 
     @Query(
         """
@@ -123,14 +143,14 @@ internal interface ProcessingDao {
     )
     suspend fun requeueDiarization(recordingId: String, now: Long)
 
-    /** 헛돈 횟수가 [maxIdleStarts] 에 이른 것은 줄을 세우지 않고 멈춰 둔다. 충전기나 녹음의 끝을 기다리는 것은 돌리다 만 것이 아니다. */
+    /** 헛돈 횟수가 [maxIdleStarts] 에 이른 것은 줄을 세우지 않고 멈춰 둔다. 충전기나 모델이나 녹음의 끝을 기다리는 것은 돌리다 만 것이 아니다. */
     @Query(
         """
         UPDATE processing_runs SET
             state = CASE WHEN idle_starts < :maxIdleStarts THEN 'QUEUED' ELSE 'PAUSED' END,
             pause_reason = CASE WHEN idle_starts < :maxIdleStarts THEN NULL ELSE 'INTERRUPTED' END,
             updated_at = :now
-        WHERE state IN ('RUNNING', 'PAUSED') AND pause_reason IS NOT 'CHARGER' AND pause_reason IS NOT 'HEAD_START'
+        WHERE state IN ('RUNNING', 'PAUSED') AND (pause_reason IS NULL OR pause_reason NOT IN ('CHARGER', 'MODEL', 'HEAD_START'))
         """,
     )
     suspend fun requeueLeftBehind(maxIdleStarts: Int, now: Long)
@@ -139,10 +159,19 @@ internal interface ProcessingDao {
     @Query(
         """
         UPDATE processing_runs SET state = 'PAUSED', pause_reason = :reason, updated_at = :now
-        WHERE state = 'RUNNING' OR (state = 'PAUSED' AND pause_reason IN ('HEAT', 'RECORDING'))
+        WHERE $AT_WORK
         """,
     )
     suspend fun pauseAll(reason: String, now: Long)
+
+    /** 멈추라고 해서 멈춘 것이라 [begin] 이 세어 둔 헛돈 횟수를 무른다. */
+    @Query(
+        """
+        UPDATE processing_runs SET state = 'QUEUED', pause_reason = NULL, idle_starts = MAX(idle_starts - 1, 0), updated_at = :now
+        WHERE $AT_WORK
+        """,
+    )
+    suspend fun requeueStopped(now: Long)
 
     @Query(
         """
@@ -154,8 +183,9 @@ internal interface ProcessingDao {
 
     @Query(
         """
-        SELECT DISTINCT recording_id FROM processing_runs WHERE state = 'PAUSED' AND pause_reason = 'HEAD_START'
+        SELECT recording_id FROM processing_runs WHERE state = 'PAUSED' AND pause_reason IN ('HEAD_START', 'MODEL')
             AND EXISTS (SELECT 1 FROM recordings WHERE recordings.id = recording_id AND state != 'RECORDING')
+        GROUP BY recording_id ORDER BY MIN(id)
         """,
     )
     suspend fun undecided(): List<String>

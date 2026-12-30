@@ -5,9 +5,12 @@ import android.app.ActivityManager
 import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
 import android.app.Application
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Process
@@ -51,11 +54,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -79,8 +89,9 @@ class ProcessingTest {
     private val repository by lazy { ProcessingRepository(database) }
     private val settings by lazy { ProcessingSettings(folder.settingsFile("s")) }
     private val power = MutableStateFlow(Power(isPlugged = false, percent = 80))
-    private var installed = setOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION)
+    private val installed = MutableStateFlow(setOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION))
     private var chargerWaits = 0
+    private var handovers = 0
     private var usableBytes = Long.MAX_VALUE
     private val maker = SpeechAudioMaker { usableBytes }
     private val refusals = CopyOnWriteArrayList<StartRefusal>()
@@ -88,16 +99,19 @@ class ProcessingTest {
     /** 앱에서는 이것이 앱을 죽인다. */
     private val crashes = CopyOnWriteArrayList<Throwable>()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, e -> crashes += e })
+    private val watcher = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, e -> crashes += e })
     private val edits by lazy { EditRunner(SpareSpace(folder.root.resolve("spare")) { 0 }, scope) }
 
     private val models = object : VerifiedModels {
         override fun observe(role: ModelRole): Flow<VerifiedModel?> =
-            MutableStateFlow(VerifiedModel(File("m"), role.name, "r1", "q8_0", "aaa").takeIf { role in installed })
+            installed.map { roles -> VerifiedModel(File("m"), role.name, "r1", "q8_0", "aaa").takeIf { role in roles } }
         override suspend fun find(role: ModelRole) = observe(role).first()
         override fun reportUnusable(role: ModelRole, model: VerifiedModel) = Unit
     }
     private val dictionary by lazy { DictionaryRepository(database, recordings, { it.length > 1 }) }
-    private val leftBehind by lazy { LeftBehind(repository, files, maker, Dispatchers.IO) }
+    private val leftBehind by lazy { newLeftBehind() }
+
+    private fun newLeftBehind() = LeftBehind(repository, files, maker, Dispatchers.IO)
 
     /** 여기서는 돌리지 않는다. 미리 해 둔 것은 DB 에 바로 적는다. */
     private val headStart by lazy {
@@ -113,21 +127,34 @@ class ProcessingTest {
         HeadStart(repository, dictionary, models, settings, picker, stages, maker, files, leftBehind, shut, EngineTurn(), Dispatchers.IO)
     }
 
-    private val processing by lazy {
+    /** 배터리를 볼 때마다 부른다. 저절로 전사할지 정하는 도중에 무엇이 바뀌었을 때를 만든다. */
+    private var onPowerRead: suspend () -> Unit = {}
+
+    private val processing by lazy { newProcessing(leftBehind) }
+
+    /** 앱을 다시 켜면 [LeftBehind] 부터 새로 생긴다. */
+    private fun newProcessing(leftBehind: LeftBehind, context: Context = app) =
         Processing(
-            app, repository, settings, models,
+            context, repository, settings, models,
             object : PowerMonitor {
-                override val power: Flow<Power> = this@ProcessingTest.power
+                override val power: Flow<Power> = flow {
+                    onPowerRead()
+                    emit(this@ProcessingTest.power.value)
+                }
             },
             object : ChargerWait {
                 override fun schedule() {
                     chargerWaits++
                 }
             },
+            object : QueueHandover {
+                override fun schedule() {
+                    handovers++
+                }
+            },
             leftBehind, headStart,
             ProcessingNotification(app), edits, maker, files, Dispatchers.IO, scope,
         )
-    }
 
     @Before
     fun setUp() {
@@ -136,7 +163,10 @@ class ProcessingTest {
     }
 
     @After
-    fun tearDown() = database.close()
+    fun tearDown() {
+        watcher.cancel()
+        database.close()
+    }
 
     /** 녹음 하나를 끝냈다. 돌려주는 것은 그 녹음의 상태와, 처리 서비스를 시작했는지. */
     private suspend fun record(id: String, whileRecording: suspend () -> Unit = {}): Pair<ProcessingStatus, Boolean> {
@@ -162,6 +192,8 @@ class ProcessingTest {
     private fun isServiceStarted() = shadowOf(app).nextStartedService != null
 
     private fun waitsForCharger(status: ProcessingStatus) = status is ProcessingStatus.Paused && status.reason == PauseReason.CHARGER
+
+    private fun waitsForModel(status: ProcessingStatus) = status is ProcessingStatus.Paused && status.reason == PauseReason.MODEL
 
     @Test
     fun `고르기 전에는 저절로 전사하지 않는다`() = runBlocking<Unit> {
@@ -195,14 +227,160 @@ class ProcessingTest {
     }
 
     @Test
-    fun `전사 모델이 없으면 실패를 쌓지 않고, 화자 모델만 없으면 글이라도 옮긴다`() = runBlocking<Unit> {
+    fun `화자 모델만 없으면 글이라도 옮긴다`() = runBlocking<Unit> {
         settings.setAutoTranscription(AutoTranscription.ALWAYS)
-        installed = setOf(ModelRole.DIARIZATION)
-        assertThat(record("a").first).isEqualTo(ProcessingStatus.None)
-        installed = setOf(ModelRole.TRANSCRIPTION)
-        assertThat(record("b").first).isInstanceOf(ProcessingStatus.Queued::class.java)
+        installed.value = setOf(ModelRole.TRANSCRIPTION)
+        assertThat(record("a").first).isInstanceOf(ProcessingStatus.Queued::class.java)
         // 그 사이 모델을 설치하면 화자까지 나눈다.
-        assertThat(repository.hasDiarization("b")).isTrue()
+        assertThat(repository.hasDiarization("a")).isTrue()
+    }
+
+    /** 전사 모델 없이, 저절로 전사하기를 켜 두고 [ids] 를 차례로 녹음했다. */
+    private suspend fun recordWithoutModel(vararg ids: String, choice: AutoTranscription = AutoTranscription.ALWAYS) {
+        installed.value = setOf(ModelRole.DIARIZATION)
+        settings.setAutoTranscription(choice)
+        ids.forEach { assertThat(waitsForModel(record(it).first)).isTrue() }
+        assertThat(isServiceStarted()).isFalse()
+        assertThat(repository.next()).isNull()
+    }
+
+    private fun installModel() = installed.update { it + ModelRole.TRANSCRIPTION }
+
+    /** 앱이 떠 있는 동안 늘 도는 것. */
+    private fun watch(processing: Processing = this.processing) = watcher.launch { processing.decideWhenModelIsReady() }
+
+    /** 다른 데서 저절로 바뀌기를 기다린다. */
+    private suspend fun awaitStatus(id: String, isIt: (ProcessingStatus) -> Boolean) {
+        withTimeout(10_000) { repository.observeStatus(id).first(isIt) }
+        settle()
+    }
+
+    private suspend fun awaitQueued(id: String) = awaitStatus(id) { it is ProcessingStatus.Queued }
+
+    @Test
+    fun `모델 없이 끝난 녹음은 모델이 준비되면 녹음한 차례대로 줄에 선다`() = runBlocking<Unit> {
+        save("켜기 전") // 저절로 전사하기로 하기 전에 있던 녹음
+        watch()
+        recordWithoutModel("나", "가")
+
+        installModel()
+        awaitQueued("나")
+        assertThat(isServiceStarted()).isTrue()
+        assertThat(checkNotNull(repository.next()).recordingId).isEqualTo("나")
+        repository.cancel("나", now = 1)
+        assertThat(checkNotNull(repository.next()).recordingId).isEqualTo("가")
+        assertThat(status("켜기 전")).isEqualTo(ProcessingStatus.None)
+        assertThat(crashes).isEmpty()
+    }
+
+    @Test
+    fun `모델이 준비됐을 때도 그때 고른 것과 배터리를 본다`() = runBlocking<Unit> {
+        watch()
+        recordWithoutModel("a", "b", choice = AutoTranscription.CHARGING)
+        settings.changeDefaults { copy(language = SpokenLanguage.ENGLISH) }
+        installModel()
+        awaitStatus("b", ::waitsForCharger)
+        assertThat(waitsForCharger(status("a"))).isTrue()
+        assertThat(checkNotNull(repository.nextHeld(PauseReason.CHARGER))).isEqualTo("a")
+        assertThat(repository.run("a", RunStage.TRANSCRIBE)!!.language).isEqualTo("en")
+        assertThat(chargerWaits).isAtLeast(1)
+        assertThat(isServiceStarted()).isFalse()
+
+        recordWithoutModel("c")
+        power.value = Power(isPlugged = false, percent = 15)
+        installModel()
+        awaitStatus("c", ::waitsForCharger)
+    }
+
+    @Test
+    fun `모델을 기다리는 동안 저절로 전사하기를 끄거나 멈추면 하지 않는다`() = runBlocking<Unit> {
+        watch()
+        recordWithoutModel("끔")
+        settings.setAutoTranscription(AutoTranscription.OFF)
+        awaitStatus("끔") { it == ProcessingStatus.None } // 모델이 오기를 기다리지 않는다
+
+        recordWithoutModel("멈춤", "남음")
+        processing.cancel("멈춤")
+        settle()
+        installModel()
+        awaitQueued("남음")
+        listOf("끔", "멈춤").forEach { assertThat(status(it)).isEqualTo(ProcessingStatus.None) }
+    }
+
+    @Test
+    fun `모델을 기다리다 앱을 다시 켜도 남아 있고, 그 사이 준비됐으면 바로 줄에 선다`() = runBlocking<Unit> {
+        recordWithoutModel("a")
+        val second = newProcessing(newLeftBehind())
+        val watching = watch(second)
+        second.onAppVisible()
+        settle()
+        assertThat(waitsForModel(status("a"))).isTrue()
+        assertThat(isServiceStarted()).isFalse()
+
+        watching.cancel()
+        installModel()
+        watch(newProcessing(newLeftBehind()))
+        awaitQueued("a")
+        assertThat(isServiceStarted()).isTrue()
+    }
+
+    @Test
+    fun `저절로 할지 정하는 도중에 멈춘 녹음을 되살리지 않는다`() = runBlocking<Unit> {
+        recordWithoutModel("앞", "멈춤")
+        onPowerRead = { // 「앞」을 정하는 사이에
+            onPowerRead = {}
+            processing.cancel("멈춤")
+            delay(300)
+        }
+        watch()
+        installModel()
+        awaitQueued("앞")
+        awaitStatus("멈춤") { it is ProcessingStatus.None || it is ProcessingStatus.Cancelled }
+        assertThat(checkNotNull(repository.next()).recordingId).isEqualTo("앞")
+    }
+
+    @Test
+    fun `앱이 뒤에 있을 때 모델이 준비되면 줄을 시스템의 작업에 맡긴다`() = runBlocking<Unit> {
+        val behind = object : ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): ComponentName? = throw ForegroundServiceStartNotAllowedException("뒤에 있다")
+        }
+        recordWithoutModel("a")
+        watch(newProcessing(leftBehind, behind))
+        installModel()
+        awaitQueued("a")
+        assertThat(handovers).isEqualTo(1)
+        assertThat(crashes).isEmpty()
+    }
+
+    @Test
+    fun `모델이 없는 것을 보고 적는 사이에 준비돼도 놓치지 않는다`() = runBlocking<Unit> {
+        installed.value = emptySet()
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        watch()
+        onPowerRead = {
+            onPowerRead = {}
+            installModel()
+            delay(300) // 지켜보던 쪽이 먼저 움직인다
+        }
+        processing.onRecorded("a".also { save(it) })
+        awaitQueued("a")
+        assertThat(isServiceStarted()).isTrue()
+    }
+
+    @Test
+    fun `미리 한 것이 있는데 모델이 없어졌으면 다시 준비됐을 때 거기서 잇는다`() = runBlocking<Unit> {
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        watch()
+        val (status, _) = record("a") { startEarly("a"); installed.value = emptySet() }
+        assertThat(waitsForModel(status)).isTrue()
+        installModel()
+        awaitQueued("a")
+        assertThat(transcribed("a")).isEqualTo(160_000)
+
+        val (_, _) = record("b") { startEarly("b"); installed.value = emptySet() }
+        processing.cancel("b") // 한 것이 있으면 멈춘 자리를 남긴다
+        settle()
+        assertThat(status("b")).isInstanceOf(ProcessingStatus.Cancelled::class.java)
     }
 
     /** 녹음하는 동안 10초를 미리 전사했다. */
@@ -302,7 +480,7 @@ class ProcessingTest {
     @Test
     fun `미리 한 뒤에 장치를 바꿨으면 앞뒤가 섞이지 않게 처음부터 한다`() = runBlocking<Unit> {
         settings.setAutoTranscription(AutoTranscription.ALWAYS)
-        installed += ModelRole.NPU_ENCODER
+        installed.value += ModelRole.NPU_ENCODER
         val npu = checkNotNull(models.find(ModelRole.NPU_ENCODER))
         suspend fun early(id: String, change: suspend () -> Unit): Long? {
             record(id) {
@@ -316,7 +494,7 @@ class ProcessingTest {
         assertThat(early("그대로") {}).isEqualTo(160_000)
         assertThat(early("CPU") { settings.setTranscriptionDevice(ComputeDevice.CPU) }).isEqualTo(0)
         settings.setTranscriptionDevice(ComputeDevice.NPU)
-        assertThat(early("지움") { installed -= ModelRole.NPU_ENCODER }).isEqualTo(0)
+        assertThat(early("지움") { installed.value -= ModelRole.NPU_ENCODER }).isEqualTo(0)
     }
 
     @Test
@@ -359,14 +537,14 @@ class ProcessingTest {
 
         refusals.clear()
         files.audio("a").writeBytes(sound)
-        installed = setOf(ModelRole.DIARIZATION)
+        installed.value = setOf(ModelRole.DIARIZATION)
         restart()
         settle()
         assertThat(refusals).containsExactly(StartRefusal(EngineFailure.MODEL_MISSING))
         assertThat(repository.observeRun(made).first()).isNotNull()
 
         refusals.clear()
-        installed = setOf(ModelRole.TRANSCRIPTION)
+        installed.value = setOf(ModelRole.TRANSCRIPTION)
         restart()
         settle()
         assertThat(refusals).isEmpty()

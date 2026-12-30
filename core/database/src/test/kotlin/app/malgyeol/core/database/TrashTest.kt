@@ -188,11 +188,14 @@ class TrashTest {
         transcribing("하던 것")
         recording("충전을 기다림")
         processing.enqueue("충전을 기다림", TranscriptOptions(), now = 3, holdFor = PauseReason.CHARGER)
-        for (id in listOf("새것", "하던 것", "충전을 기다림")) trash.put(id)
+        recording("모델을 기다림")
+        processing.enqueue("모델을 기다림", TranscriptOptions(), now = 3, holdFor = PauseReason.MODEL)
+        for (id in listOf("새것", "하던 것", "충전을 기다림", "모델을 기다림")) trash.put(id)
 
         assertThat(processing.nextHeld(PauseReason.CHARGER)).isNull()
+        assertThat(processing.undecided()).isEmpty()
         processing.enqueue("새것", TranscriptOptions(), now = 4) // 녹음이 막 끝나 저절로 전사하려는 때와 같다.
-        for (id in listOf("하던 것", "충전을 기다림")) {
+        for (id in listOf("하던 것", "충전을 기다림", "모델을 기다림")) {
             processing.resume(id, now = 5)
             processing.requeueDiarization(id, now = 5)
         }

@@ -1,12 +1,15 @@
 package app.malgyeol.core.processing
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.util.Log
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.StartRequests
+import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.EditRunner
 import app.malgyeol.core.database.ProcessingRepository
 import app.malgyeol.core.database.model.PauseReason
@@ -65,6 +68,13 @@ class ProcessingService : LifecycleService() {
     }
 
     internal companion object {
-        fun intent(context: Context) = Intent(context, ProcessingService::class.java)
+        /** @return 앱이 뒤에 있어 시작할 수 없으면 false */
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, ProcessingService::class.java))
+            true
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            Log.i("Processing", "앱이 뒤에 있어 서비스를 시작할 수 없다: ${e.withoutMessage()}")
+            false
+        }
     }
 }
