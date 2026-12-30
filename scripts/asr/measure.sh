@@ -41,7 +41,7 @@ if too_hot_or_low; then
     finish 3
 fi
 kills=$(oom_kills) since=$(date '+%m-%d %H:%M:%S.000')
-LD_LIBRARY_PATH="$lib" "$lib/mg-asr" --model "$model" --backend "$backend" --scratch "$run" --list todo "$@" \
+LD_LIBRARY_PATH="$lib" "$lib/mg-asr" --model "$model" --backend "$backend" --list todo "$@" \
     >>out.jsonl 2>>err.txt &
 work=$!
 # adb 셸은 -1000 을 물려받아 메모리가 모자라면 다른 앱이 먼저 죽는다. 이 프로세스가 먼저 죽게 올린다.

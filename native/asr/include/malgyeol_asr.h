@@ -227,9 +227,6 @@ typedef struct mg_asr_params {
      */
     int64_t start_sample;
 
-    /* 더는 쓰지 않는다. 음성을 파일에서 조각마다 읽으므로 임시 파일이 없다. NULL 이면 된다. */
-    const char * scratch_dir;
-
     mg_asr_cancel_token * cancel; /* 없으면 NULL */
     mg_asr_piece_callback on_piece;
     void *                user_data;

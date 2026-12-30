@@ -68,7 +68,7 @@ def measure(device: Device, args: argparse.Namespace) -> int:
         wavs = [Path(line) for line in args.list.read_text().splitlines() if line]
         for wav in wavs:
             device.push(wav, f"{FOLDER}/wav/{wav.name}")
-        options = ["--model", model, "--list", f"{run.folder}/items", "--scratch", run.folder, "--rest-file", f"{run.folder}/rest", "--pieces"]
+        options = ["--model", model, "--list", f"{run.folder}/items", "--rest-file", f"{run.folder}/rest", "--pieces"]
         if parts:
             options += ["--npu", f"{FOLDER}/{args.name}", "--npu-lib", LIBRARIES]
         run.start("mg-asr", [*options, *args.options], "".join(f"{FOLDER}/wav/{wav.name}\n" for wav in wavs), needed_mb(parts, args.options))

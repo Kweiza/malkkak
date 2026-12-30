@@ -119,16 +119,6 @@ void file_equals_memory(mg_asr_engine * engine, const std::vector<float> & pcm, 
     }
 }
 
-// 정수 PCM 도 풀어 두지 않고 읽는다. 임시 파일이 없으니 둘 곳이 없어도 된다.
-void no_scratch_file(mg_asr_engine * engine) {
-    const WavFile silence(std::vector<int16_t>(2 * mg::kSampleRate));
-    mg_asr_params params   = mg_asr_default_params();
-    params.scratch_dir     = "/nonexistent";
-    mg_asr_result * result = nullptr;
-    CHECK(mg_asr_transcribe_file(engine, silence.path().c_str(), &params, &result) == MG_ASR_OK);
-    mg_asr_result_free(result);
-}
-
 // 전사하다 파일을 못 읽게 되면 그 앞의 조각까지 알리고 읽기 실패로 끝난다.
 void unreadable_audio_ends_the_run(mg_asr_engine * engine, const std::vector<float> & pcm) {
     struct Cut {
@@ -269,7 +259,6 @@ int main() {
     }
     CHECK(stopped_early > 0);
 
-    no_scratch_file(engine);
     file_equals_memory(engine, pcm, full);
     unreadable_audio_ends_the_run(engine, pcm);
     word_list_changes_only_what_it_reports(engine, pcm, full);
