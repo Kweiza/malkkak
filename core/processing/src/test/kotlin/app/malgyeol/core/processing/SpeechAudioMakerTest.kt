@@ -118,6 +118,16 @@ class SpeechAudioMakerTest {
     }
 
     @Test
+    fun `쓴 것이 메모리에 쌓이지 않게 조금씩 디스크에 내린다`() {
+        val source = record(16_000, 1, frames = 5_000_000) // 20MB
+        val settled = mutableListOf(0L)
+        SpeechAudioMaker(settle = { settled += it.position() }) { Long.MAX_VALUE }.make(source, target)
+        val waiting = (settled + target.length()).zipWithNext { from, to -> to - from }
+        assertThat(waiting.size).isAtLeast(3)
+        assertThat(waiting.max()).isLessThan(9L shl 20)
+    }
+
+    @Test
     fun `도중에 취소하면 아무것도 남기지 않는다`() {
         val source = record(48_000, 1, 480_000)
         var calls = 0

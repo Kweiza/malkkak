@@ -23,11 +23,17 @@ import javax.inject.Inject
  *
  * 뒷부분만 있으면 될 때는 앞을 구멍으로 둔 파일을 만든다. 표본의 자리와 값은 온전한 것과 같고, 구멍은 디스크를 쓰지 않는다.
  * 온전한 것으로 잘못 알지 않게 그 이름은 붙이지 않는다.
+ *
+ * 쓰는 동안 조금씩 디스크에 내린다. 다 쓰고 한꺼번에 내리면 그때까지 쓴 것이 모두 메모리에 붙들려 뒤에 있는 앱이 밀려난다.
+ * 내린 것은 메모리가 모자랄 때 곧바로 비워지고, 남은 것은 엔진이 파일을 열 때 비운다.
  */
-class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> Long) {
+class SpeechAudioMaker internal constructor(
+    private val settle: (FileChannel) -> Unit = { it.force(false) },
+    private val usableBytes: (File) -> Long,
+) {
     @SuppressLint("UsableSpace")
     @Inject
-    constructor() : this(File::getUsableSpace)
+    constructor() : this(usableBytes = File::getUsableSpace)
 
     /**
      * @param from 엔진이 읽기 시작할 자리(16kHz 표본). 그 앞은 비어 있을 수 있다.
@@ -152,6 +158,7 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
         val start = resampler.startFor(wanted.first)
         var skipped = start.skippedOutputs
         var missing = wanted.last + 1 - wanted.first
+        var unsettled = 0
         val sink = { samples: FloatArray, count: Int ->
             val first = minOf(skipped, count.toLong()).toInt()
             val taken = minOf(missing, (count - first).toLong()).toInt()
@@ -162,6 +169,11 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
             out.clear().limit(bytes)
             out.asFloatBuffer().put(samples, first, taken)
             channel.writeFully(out)
+            unsettled += bytes
+            if (unsettled >= BYTES_PER_SETTLE) {
+                settle(channel)
+                unsettled = 0
+            }
         }
         reader.seek(start.inputFrame)
         var remaining = frames - start.inputFrame
@@ -204,6 +216,7 @@ class SpeechAudioMaker internal constructor(private val usableBytes: (File) -> L
 
     private companion object {
         const val FRAMES_PER_READ = 16_384
+        const val BYTES_PER_SETTLE = 8 shl 20
         const val FULL_SCALE = 32_768f
         const val IEEE_FLOAT: Short = 3
 

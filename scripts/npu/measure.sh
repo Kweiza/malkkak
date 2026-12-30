@@ -5,7 +5,8 @@
 # mg-npu 는 encoder 만, mg-asr 는 전사 전체다. app 이면 mg-npu 의 일을 adb 셸이 아니라 미리 설치한 시험 앱(native/npu/probe-app)이 전면 서비스에서 자기 권한과 자기 라이브러리로 돌린다.
 # 연결과 무관하게 끝까지 돌고 결과를 실행 폴더에 남긴다. 끝나면 exit_code 를 쓴다.
 #   out.jsonl 올리고 돌린 사건마다 한 줄, err.txt, conditions.txt 시작과 끝의 배터리와 온도,
-#   samples.tsv 0.3초 남짓마다 잰 값(때, RSS, 여유 메모리, 남은 스왑, 온도 단계, 표면 온도, 빈 메모리, 그때까지 끝난 프로세스)
+#   samples.tsv 0.3초 남짓마다 잰 값(때, RSS, 여유 메모리, 남은 스왑, 온도 단계, 표면 온도, 빈 메모리, 그때까지 끝난 프로세스,
+#   RSS 가운데 익명, 페이지 캐시, 가속기 메모리로 쓰고 돌려받아 되쓰려고 쥐고 있는 것)
 #
 # 화면이 꺼진 폰은 도는 것이 있어도 잠든다. 시험 앱이 설치돼 있으면 재는 동안 폰을 깨워 두게 한다(실제 앱의 전사와 같다).
 #
@@ -34,6 +35,18 @@ reclaims() {
         esac
     done </proc/vmstat
     echo "$stalls $scanned"
+}
+# 폰 전체의 메모리(MB). 하나씩 따로 읽으면 조각을 갈아 끼우는 동안 서로 다른 순간의 값이 섞인다
+read_memory() {
+    while read -r key value _; do
+        case $key in
+        MemFree:) free=$((value / 1024)) ;;
+        MemAvailable:) available=$((value / 1024)) ;;
+        Cached:) cached=$((value / 1024)) ;;
+        SwapFree:) swap=$((value / 1024)) ;;
+        DmaHeapPool:) pool=$((value / 1024)) ;;
+        esac
+    done </proc/meminfo
 }
 # 지금부터 앞으로 두 시간 사이에 시스템이 프로세스를 끝낸 때(초). 도는 동안 로그가 밀려나므로 시작할 때 적어 둔다
 earlier_evictions() { logcat -d -b all -v epoch -T "$(stamp $((began - 7200)))" -s killinfo 2>/dev/null | sed -n 's/^ *\([0-9]*\)\..*killinfo.*/\1/p'; }
@@ -117,10 +130,10 @@ while running; do
         [ "${lowest:-900}" -ge 900 ] || stop "adj $lowest 인 프로세스가 끝났다"
     fi
     [ "$(oom_kills)" = "$kills" ] || stop "커널 OOM"
-    available=$(field MemAvailable /proc/meminfo)
+    read_memory
     [ "${available:-0}" -ge "${FLOOR_MB:-1200}" ] || stop "여유 메모리 $available MB"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "$(field VmRSS "/proc/$work/status")" "$available" \
-        "$(field SwapFree /proc/meminfo)" "$heat" "$skin" "$(field MemFree /proc/meminfo)" "$evicted" >>samples.tsv
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "$(field VmRSS "/proc/$work/status")" "$available" \
+        "$swap" "$heat" "$skin" "$free" "$evicted" "$(field RssAnon "/proc/$work/status")" "$cached" "$pool" >>samples.tsv
     turn=$((turn + 1))
     sleep 0.2
 done

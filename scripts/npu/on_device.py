@@ -70,7 +70,8 @@ class Run:
     def _state(self) -> str:
         """끝났으면 종료 코드, 도는 중이면 「도는중」, 아니면 「없음」."""
         alive = f"grep -q measure.sh /proc/$(cat {self.folder}/pid 2>/dev/null || echo 0)/cmdline 2>/dev/null"
-        return self.device.shell(f"if [ -f {self.folder}/exit_code ]; then cat {self.folder}/exit_code; elif {alive}; then echo 도는중; else echo 없음; fi")
+        # measure.sh 는 exit_code 를 쓰고 나서 pid 를 지운다. 거꾸로 물으면 그 사이에 끝난 것을 「없음」으로 읽는다
+        return self.device.shell(f"if {alive}; then echo 도는중; elif [ -f {self.folder}/exit_code ]; then cat {self.folder}/exit_code; else echo 없음; fi")
 
     @property
     def exists(self) -> bool:
@@ -122,10 +123,10 @@ def print_conditions(out: Path) -> None:
 def print_samples(out: Path) -> None:
     samples = [[float(cell or 0) for cell in line.split("\t")] for line in (out / "samples.tsv").read_text().splitlines()]
     if samples:
-        available, rss, skin = [s[2] for s in samples], [s[1] for s in samples], [s[5] for s in samples]
+        available, rss, skin, free, anon = ([s[column] for s in samples] for column in (2, 1, 5, 6, 8))
         print(
             f"{samples[-1][0] - samples[0][0]:.1f}초, 표본 {len(samples)}개. 여유 메모리 {available[0]:.0f} -> 최저 {min(available):.0f} MB, "
-            f"최고 RSS {max(rss):.0f} MB, 표면 {skin[0]:.1f} -> 최고 {max(skin):.1f}도, Thermal Status 최고 {max(s[4] for s in samples):.0f}"
+            f"빈 메모리 최저 {min(free):.0f} MB, 최고 RSS {max(rss):.0f} MB(익명 최고 {max(anon):.0f} MB), 표면 {skin[0]:.1f} -> 최고 {max(skin):.1f}도, Thermal Status 최고 {max(s[4] for s in samples):.0f}"
         )
 
 
