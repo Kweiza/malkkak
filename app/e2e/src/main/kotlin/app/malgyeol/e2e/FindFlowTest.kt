@@ -54,6 +54,16 @@ class FindFlowTest {
     }
 
     @Test
+    fun 글에서_찾다가_줄의_더_보기를_열면_창이_처음_뜬_자리에_머문다() {
+        open()
+        app.tapText(TITLE)
+        app.tapDescription("글에서 찾기")
+        app.typeText("다음주")
+        // 시트의 자리는 앱이 답해야 알 수 있어, 바쁜 기기에서는 셋에 한 번쯤 내려앉는 것을 놓친다. 세 번 본다.
+        repeat(3) { app.opensInPlace("글 고치기") { app.tapDescription("10초 줄 더 보기") } }
+    }
+
+    @Test
     fun 홈에서_내용을_찾아_누르면_그_자리로_가고_거기서부터_들린다() {
         // 원문을 따로 적지 않던 버전에서 올라온 녹음이다.
         open(version = 2)

@@ -2,6 +2,7 @@ package app.malgyeol.e2e
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -164,6 +165,34 @@ class WordListFlowTest {
         app.seeText("찾는 단어가 없어요.")
         app.tapDescription("뒤로")
         app.seeText("단어 2개")
+    }
+
+    @Test
+    fun 찾던_단어를_열면_창이_처음_뜬_자리에_머문다() {
+        open()
+        app.tapText("단어 넣기")
+        app.typeText("클로바노트", field = 0)
+        app.tapText("저장")
+        app.seeText("단어 1개")
+        app.tapDescription("단어나 발음 찾기")
+        app.typeText("클로바 노트")
+        app.opensInPlace("단어 고치기") { app.tapText("클로바노트") }
+    }
+
+    @Test
+    fun 적는_동안에는_창이_자판_위로_올라가고_가로에서도_칸이_다_보인다() {
+        open()
+        app.tapText("단어 넣기")
+        app.raiseKeyboard()
+        app.tapText("취소") // 가려 있으면 누르지 못한다.
+        app.gone(By.text("취소"))
+        app.rotated {
+            app.tapText("단어 넣기")
+            val height = app.inputHeight()
+            app.raiseKeyboard()
+            assertThat(app.inputHeight()).isAtLeast(height - 1) // 자리가 바뀌면 반올림이 달라진다.
+            app.closeSheet("단어 넣기")
+        }
     }
 
     private companion object {

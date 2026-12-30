@@ -184,7 +184,7 @@ class RecordingFlowTest {
     fun 적지_못한_채_녹음이_끝나도_쓰던_메모를_다시_저장할_수_있다() {
         endWithUnsavedMemo()
         // 실수로 내려도 버리기 전에 묻는다.
-        app.closeSheet()
+        app.closeSheet("저장")
         app.seeText("메모를 아직 저장하지 못했어요")
         app.tapText("취소")
         app.seeText("적지 못할 메모")
@@ -194,7 +194,7 @@ class RecordingFlowTest {
     @Test
     fun 적지_못한_메모를_두고_휴지통에_다녀올_수_있다() {
         endWithUnsavedMemo(app.seedAudio("old", "지운 녹음", seconds = 1), "UPDATE recordings SET trashed_at = 0 WHERE id = 'old'")
-        app.closeSheet()
+        app.closeSheet("저장")
         app.tapText("휴지통 열기")
         app.seeText("지운 녹음")
         app.rotated { app.staysAway(By.text("적지 못할 메모")) }

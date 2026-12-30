@@ -8,13 +8,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,11 +30,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -82,11 +93,17 @@ fun BottomSheet(
             }
         }
     }
+    var hasFocus by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismiss,
         sheetState = state,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = DIM),
         dragHandle = { SheetHandle() },
+        // 자판은 [AppDialog] 처럼 이 창의 칸에 글을 적을 때만 피한다.
+        contentWindowInsets = {
+            if (hasFocus) BottomSheetDefaults.modalWindowInsets
+            else WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Vertical)
+        },
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = SheetPadding, end = 12.dp),
@@ -97,7 +114,10 @@ fun BottomSheet(
             action?.invoke()
         }
         CompositionLocalProvider(LocalSheetExit provides exit) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), content = content)
+            Column(
+                Modifier.onFocusChanged { hasFocus = it.hasFocus }.verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                content = content,
+            )
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import java.util.regex.Pattern
 
 /** 앱이 쓰는 모델의 id. */
@@ -42,7 +43,9 @@ class MalgyeolRobot {
 
     val isEmulator: Boolean by lazy { shell("getprop ro.boot.qemu") == "1" }
 
-    fun shell(command: String): String = device.executeShellCommand(command).trim()
+    /** 나온 것을 다 받아 한 번에 글자로 푼다. UiDevice 의 것은 512바이트씩 끊어 풀어 경계에 걸린 한글이 깨진다. */
+    fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }.decodeToString().trim()
 
     // ---- 앱 ----
 
@@ -248,7 +251,14 @@ class MalgyeolRobot {
 
     fun isInForeground(): Boolean = device.currentPackageName == packageName
 
+    /**
+     * [leaveBytes] 만 남긴다.
+     *
+     * 자리가 얼마 없으면 시스템이 1분마다 살펴 다른 앱의 캐시를 지운다. 채운 뒤에 자리가 도로 늘지 않게 먼저 다 지우게 한다.
+     * 실제 휴대폰에서는 다른 앱의 캐시를 일부러 지우지 않는다.
+     */
     fun fillStorage(leaveBytes: Long) {
+        if (isEmulator) shell("pm trim-caches 999G")
         shell("fallocate -l ${freeKilobytes() * 1024 - leaveBytes} $FILLER")
     }
 
@@ -259,9 +269,10 @@ class MalgyeolRobot {
     }
 
     /** 앱이 뜨면서 내놓은 자리까지 메운다. 앱이 열려 있는 동안 다른 앱이 마지막 자리를 가져간 때와 같다. */
-    fun useUpStorage() {
+    fun useUpStorage() = await("남은 자리가 없는 것") {
+        // 채우는 사이에도 다른 앱이 몇 KB 씩 내놓는다. 하나도 남지 않을 때까지 메운다.
         shell("dd if=/dev/zero of=$FILLER.rest bs=4096 oflag=append conv=notrunc")
-        assertThat(freeKilobytes()).isEqualTo(0)
+        Unit.takeIf { freeKilobytes() == 0L }
     }
 
     /** 저장하지 못했다고 알리는 창을 닫는다. */
@@ -286,18 +297,23 @@ class MalgyeolRobot {
     fun rotated(body: () -> Unit) {
         device.setOrientationLeft()
         try {
-            awaitShape { width() > height() }
+            awaitTurned(isWide = true)
             body()
         } finally {
             device.setOrientationNatural()
             device.unfreezeRotation()
         }
-        awaitShape { height() > width() }
+        awaitTurned(isWide = false)
     }
 
-    /** 앱이 다시 그려진 뒤로 미룬다. 그 전에 누르면 옛 화면의 자리를 누른다. */
-    private fun awaitShape(isDone: Rect.() -> Boolean) = on(By.pkg(packageName).depth(0)) { window ->
-        check(window.wait({ it.visibleBounds.isDone() }, TIMEOUT_MILLIS)) { "화면이 돌지 않았다" }
+    /**
+     * 앱이 다시 그려지고 화면이 다 돈 뒤로 미룬다. 그 전에 누르면 옛 화면의 자리를 누른다.
+     *
+     * 도는 동안 접근성은 비스듬히 그린 창을 감싸는 자리를 말한다. 화면에 맞춰 잘린 자리로는 그것을 알 수 없어, 창이 화면과 꼭 맞는지 본다.
+     */
+    private fun awaitTurned(isWide: Boolean) = await("다 돈 화면") {
+        val screen = Rect(0, 0, device.displayWidth, device.displayHeight)
+        Unit.takeIf { screen.width() > screen.height() == isWide && appWindows().any { it.root?.bounds() == screen } }
     }
 
     fun grantPermissions() {
@@ -323,10 +339,14 @@ class MalgyeolRobot {
             try {
                 return action(found)
             } catch (e: StaleObjectException) {
-                if (System.currentTimeMillis() > deadline) throw e
+                if (System.currentTimeMillis() > deadline) throw AssertionError("찾았지만 새로 그려지거나 고를 것이 없어 손대지 못했다: $selector\n보이는 것: ${visibleTexts()}", e)
             }
         }
     }
+
+    /** 같은 것이 여럿일 때 [pick] 으로 하나를 고른다. [on] 안에서 부른다. 고를 것이 아직 없으면 다시 찾게 한다. */
+    private fun pickFrom(selector: BySelector, pick: (List<UiObject2>) -> UiObject2?): UiObject2 =
+        pick(device.findObjects(selector)) ?: throw StaleObjectException()
 
     fun see(selector: BySelector) = on(selector) {}
 
@@ -350,18 +370,24 @@ class MalgyeolRobot {
         }
     }
 
-    /** 자리가 멈춘 뒤에 누른다. 키보드가 올라오거나 알림이 새로 그려지거나 화면이 도는 동안 누르면 엉뚱한 자리를 누르게 된다. */
-    private fun onSettled(selector: BySelector, press: (UiObject2) -> Unit) = on(selector) {
-        var last = it.visibleBounds
-        repeat(SETTLE_CHECKS) { _ ->
+    /**
+     * 자리가 멈추고 키보드가 비킨 뒤에 누른다. 키보드가 움직이거나 알림이 새로 그려지거나 화면이 도는 동안 누르면 엉뚱한 자리를 누르게 된다.
+     *
+     * @param pick 같은 것이 여럿일 때 누를 것을 고른다.
+     */
+    private fun onSettled(selector: BySelector, pick: (List<UiObject2>) -> UiObject2? = { it.firstOrNull() }, press: (UiObject2) -> Unit) = on(selector) {
+        val deadline = SystemClock.uptimeMillis() + TIMEOUT_MILLIS
+        var last: Rect? = null
+        while (true) {
+            // 뒤 화면에도 같은 글이 있으면, 창이 늦게 뜰 때 먼저 고른 것은 뒤 화면의 것이다. 볼 때마다 다시 고른다.
+            val target = pickFrom(selector, pick)
+            val now = target.visibleBounds
+            if (now == last && isOnScreen(now) && isClearOfKeyboard(now)) return@on press(target)
+            check(SystemClock.uptimeMillis() < deadline) { "움직이거나 키보드에 가려 누를 수 없다: $selector $now, 키보드 ${keyboardBounds()}" }
+            last = now
             Thread.sleep(SETTLE_MILLIS)
             instrumentation.uiAutomation.clearCache()
-            val now = it.visibleBounds
-            if (now == last && isOnScreen(now) && !isUnderKeyboard(now)) return@on press(it)
-            last = now
         }
-        check(!isUnderKeyboard(last)) { "키보드에 가려 누를 수 없다: $selector" }
-        press(it)
     }
 
     private fun isOnScreen(target: Rect): Boolean = Rect(0, 0, device.displayWidth, device.displayHeight).contains(target.centerX(), target.centerY())
@@ -379,17 +405,15 @@ class MalgyeolRobot {
     /** 같은 글의 단추가 여럿일 때 [title] 바로 아래 것을 누른다. */
     fun tapInRow(title: String, button: String) {
         scrollToText(title)
-        val top = on(By.text(title)) { it.visibleBounds.bottom }
-        see(By.text(button))
-        val target = device.findObjects(By.text(button)).filter { it.visibleBounds.top >= top }.minByOrNull { it.visibleBounds.top }
-        checkNotNull(target) { "「$title」 아래에 「$button」 이 없다" }.click()
+        val below = { buttons: List<UiObject2> ->
+            val top = device.findObject(By.text(title))?.visibleBounds?.bottom ?: Int.MAX_VALUE
+            buttons.filter { it.visibleBounds.top >= top }.minByOrNull { it.visibleBounds.top }
+        }
+        onSettled(By.text(button), below) { it.click() }
     }
 
     /** 대화상자의 단추. 뒤 화면에 같은 글이 있어도 맨 아래 것이 대화상자의 것이다. */
-    fun tapDialogButton(text: String) {
-        see(By.text(text))
-        device.findObjects(By.text(text)).last().click()
-    }
+    fun tapDialogButton(text: String) = onSettled(By.text(text), { it.lastOrNull() }) { it.click() }
 
     fun scrollToText(text: String) = scrollTo(By.text(text))
 
@@ -403,8 +427,11 @@ class MalgyeolRobot {
     private fun scroll(selector: BySelector, from: Int, to: Int, isPlaced: (UiObject2) -> Boolean) {
         repeat(8) {
             instrumentation.uiAutomation.clearCache()
-            val found = device.findObject(selector)
-            if (found != null && isPlaced(found)) return
+            try {
+                if (device.findObject(selector)?.let(isPlaced) == true) return
+            } catch (_: StaleObjectException) {
+                return@repeat // 찾자마자 새로 그려졌다. 밀지 않고 다시 찾는다.
+            }
             device.swipe(device.displayWidth / 2, device.displayHeight * from / 3, device.displayWidth / 2, device.displayHeight * to / 3, 30)
             Thread.sleep(400)
         }
@@ -420,23 +447,10 @@ class MalgyeolRobot {
         if (device.wait(Until.hasObject(selector), AWAY_MILLIS)) throw AssertionError("보이지 말아야 한다: $selector")
     }
 
-    /** 아래에서 올라온 창을 뒤로 가기로 내린다. 자판이 올라와 있으면 첫 번째는 자판만 내린다. */
-    fun closeSheet() {
-        val sheet = By.desc("Close sheet")
-        see(sheet)
-        repeat(3) {
-            device.pressBack()
-            if (device.wait(Until.gone(sheet), AWAY_MILLIS)) return
-        }
-        throw AssertionError("창이 내려가지 않았다")
-    }
-
     /** 입력창에 [text] 를 넣는다. 여럿이면 위에서 [field] 번째(0 부터)에 넣는다. */
     fun typeText(text: String, field: Int = 0) {
         on(INPUT) {
-            // 창이 올라오는 동안에는 찾자마자 없어질 수 있다.
-            val fields = device.findObjects(INPUT).sortedBy { it.visibleBounds.top }
-            (fields.getOrNull(field) ?: throw StaleObjectException()).text = text
+            pickFrom(INPUT) { fields -> fields.sortedBy { it.visibleBounds.top }.getOrNull(field) }.text = text
         }
         if (text.isNotEmpty()) see(By.copy(INPUT).text(text))
         awaitKeyboard()
@@ -445,19 +459,87 @@ class MalgyeolRobot {
     /** 키보드는 입력창보다 늦게 올라온다. 다 올라오기 전에는 단추가 곧 가려질 자리에 있어도 알 수 없다. 올라오지 않는 창도 있다. */
     private fun awaitKeyboard() {
         val deadline = SystemClock.uptimeMillis() + KEYBOARD_MILLIS
-        while (SystemClock.uptimeMillis() < deadline && keyboardBounds() == null) Thread.sleep(SETTLE_MILLIS)
+        while (SystemClock.uptimeMillis() < deadline && keyboardBounds()?.let(::isRaised) != true) Thread.sleep(SETTLE_MILLIS)
     }
 
-    /** 앱은 키보드를 뒤따라 비킨다. 그 사이에 누르면 단추 대신 글자판이 눌린다. */
-    private fun isUnderKeyboard(target: Rect): Boolean = keyboardBounds()?.contains(target.centerX(), target.centerY()) == true
+    /**
+     * 키보드가 없거나, 다 올라와서 [target] 을 가리지 않는다.
+     *
+     * 움직이는 키보드는 화면 아래 밖으로 밀린 자리를 말한다. 올라오는 동안 누르는 것은 이미 다 올라온 자리에서 받아, 단추 대신 글자판이 눌린다.
+     */
+    private fun isClearOfKeyboard(target: Rect): Boolean {
+        val keyboard = keyboardBounds() ?: return true
+        return isRaised(keyboard) && !keyboard.contains(target.centerX(), target.centerY())
+    }
 
-    /** 다 올라온 키보드의 자리. 올라오는 동안에는 화면 아래 밖에서부터 움직이는 자리를 말하지만, 누르는 것은 그때 이미 받는다. */
-    private fun keyboardBounds(): Rect? {
+    private fun isRaised(keyboard: Rect): Boolean = keyboard.bottom <= device.displayHeight
+
+    private fun keyboardBounds(): Rect? = windows(AccessibilityWindowInfo.TYPE_INPUT_METHOD).firstOrNull()?.bounds()
+
+    private fun AccessibilityWindowInfo.textNode(text: String): AccessibilityNodeInfo? = root?.find { it.text?.toString() == text }
+
+    /** 앱의 창. 위에 있는 것이 먼저다. */
+    private fun appWindows(): List<AccessibilityWindowInfo> = windows(AccessibilityWindowInfo.TYPE_APPLICATION)
+
+    private fun windows(type: Int): List<AccessibilityWindowInfo> {
         instrumentation.uiAutomation.clearCache()
-        return instrumentation.uiAutomation.windows.find { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-            ?.let { window -> Rect().also(window::getBoundsInScreen) }
-            ?.takeIf { it.bottom <= device.displayHeight }
+        return instrumentation.uiAutomation.windows.filter { it.type == type }
     }
+
+    /** 입력창을 눌러 키보드가 다 올라올 때까지 기다린다. */
+    fun raiseKeyboard() {
+        tap(INPUT)
+        await("다 올라온 키보드") { keyboardBounds()?.takeIf(::isRaised) }
+    }
+
+    /** 맨 위 입력창이 키보드에 가리지 않고 보이는 높이. */
+    fun inputHeight(): Int {
+        var height = 0
+        onSettled(INPUT, { fields -> fields.minByOrNull { it.visibleBounds.top } }) {
+            val bounds = it.visibleBounds
+            height = minOf(bounds.bottom, keyboardBounds()?.top ?: bounds.bottom) - bounds.top
+        }
+        return height
+    }
+
+    /**
+     * 키보드가 올라와 있을 때 [open] 으로 연 창이 키보드를 따라 내려앉지 않는지 보고 닫는다. [text] 는 그 창에만 있는 글이다.
+     *
+     * 내려앉는 창은 단추를 보여 준 뒤에 치운다. 보고 누른 손가락은 다른 단추나 글자판을 누른다.
+     */
+    fun opensInPlace(text: String, open: () -> Unit) {
+        // 키보드는 창이 뜨고 곧 내려간다. 바쁜 기기에서는 창을 보기 전에 내려가기도 해서, 볼 때까지 다시 연다.
+        repeat(5) {
+            raiseKeyboard()
+            val before = appWindows().map { it.id }
+            // 커서 손잡이도 창이다. 대화창과 시트는 화면 폭을 다 쓴다.
+            val height = { appWindows().find { it.id !in before && it.bounds().width() == device.displayWidth }?.heightOf(text) }
+            open()
+            val heights = mutableListOf<Int>()
+            var isSeen = false
+            // 찾을 때까지 쉬는 [on] 으로는 늦다. 쉬지 않고 묻는다.
+            await("창이 뜨고 키보드가 내려가는 것", everyMillis = 0) {
+                height()?.let { heights += it }
+                val keyboard = keyboardBounds()
+                if (heights.isNotEmpty() && keyboard?.let(::isRaised) == true) isSeen = true
+                Unit.takeIf { heights.isNotEmpty() && keyboard == null }
+            }
+            onSettled(By.text(text)) {}
+            heights += await("「$text」 창", find = height)
+            assertWithMessage("「$text」 창이 지나온 높이 ${heights.distinct()}").that(heights.last() - heights.min()).isLessThan(device.displayHeight / SINKING)
+            closeSheet(text)
+            if (isSeen) return
+        }
+        throw AssertionError("키보드가 있는 동안 「$text」 창을 한 번도 보지 못했다")
+    }
+
+    /** 창의 위 끝. 화면을 다 채우는 창(시트)은 그 안의 [text] 로 안다. 글의 자리는 앱이 답해야 해서 느리다. */
+    private fun AccessibilityWindowInfo.heightOf(text: String): Int? =
+        if (bounds().height() < device.displayHeight) bounds().top else textNode(text)?.bounds()?.top
+
+    private fun AccessibilityWindowInfo.bounds(): Rect = Rect().also(::getBoundsInScreen)
+
+    private fun AccessibilityNodeInfo.bounds(): Rect = Rect().also(::getBoundsInScreen)
 
     // ---- 글자 자리 ----
     // 글 안의 낱말 하나를 다루는 길은 UiObject2 에 없다. 화면 읽기 프로그램이 쓰는 길을 그대로 쓴다.
@@ -505,26 +587,36 @@ class MalgyeolRobot {
     private fun node(name: String, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo = await(name) { findNode(matches) }
 
     private fun findNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        fun AccessibilityNodeInfo.find(): AccessibilityNodeInfo? =
-            if (matches(this)) this else (0 until childCount).firstNotNullOfOrNull { getChild(it)?.find() }
         instrumentation.uiAutomation.clearCache()
-        return instrumentation.uiAutomation.rootInActiveWindow?.find()
+        return instrumentation.uiAutomation.rootInActiveWindow?.find(matches)
     }
 
-    private fun <T : Any> await(name: String, find: () -> T?): T {
+    private fun AccessibilityNodeInfo.find(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        if (matches(this)) this else (0 until childCount).firstNotNullOfOrNull { getChild(it)?.find(matches) }
+
+    private fun <T : Any> await(name: String, everyMillis: Long = 200, find: () -> T?): T {
         val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
         while (System.currentTimeMillis() < deadline) {
             find()?.let { return it }
-            Thread.sleep(200)
+            Thread.sleep(everyMillis)
         }
         throw AssertionError("화면에서 찾지 못했다: $name\n보이는 것: ${visibleTexts()}")
     }
 
-    /** 뒤로 가기로 창을 닫는다. 키보드나 닫히는 중인 창이 첫 번째를 먹을 수 있어 사라질 때까지 한다. */
+    /**
+     * [text] 가 있는 창을 뒤로 가기로 닫는다. 키보드나 닫히는 중인 창이 첫 번째를 먹을 수 있어 그 창이 없어질 때까지 한다.
+     *
+     * 글이 사라진 것으로 보면 안 된다. 내려가는 키보드에 잠깐 가린 글도 없다고 나온다.
+     */
     fun closeSheet(text: String) {
+        val sheet = await("「$text」 이 있는 창") { appWindows().find { it.textNode(text) != null } }.id
         repeat(5) {
             device.pressBack()
-            if (device.wait(Until.gone(By.text(text)), 3_000)) return
+            val deadline = SystemClock.uptimeMillis() + AWAY_MILLIS
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (appWindows().none { it.id == sheet }) return
+                Thread.sleep(SETTLE_MILLIS)
+            }
         }
         throw AssertionError("창이 닫히지 않았다: $text")
     }
@@ -585,10 +677,12 @@ class MalgyeolRobot {
         const val HELD = "files/held"
         const val TIMEOUT_MILLIS = 40_000L
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L
-        const val SETTLE_CHECKS = 20
         const val SETTLE_MILLIS = 150L
         const val AWAY_MILLIS = 3_000L
         const val KEYBOARD_MILLIS = 3_000L
+
+        /** 떠 있는 창이 내려앉아도 되는 거리는 화면 높이를 이것으로 나눈 것보다 짧다. 대화창은 뜨면서 몇십 픽셀 미끄러진다. */
+        const val SINKING = 20
         val INPUT: BySelector = By.clazz("android.widget.EditText")
         val SAVED_LENGTH: Pattern = Pattern.compile("\\d+초 · .*무손실")
         val CLOCK: Pattern = Pattern.compile("(\\d+:)?\\d{2}:\\d{2}")

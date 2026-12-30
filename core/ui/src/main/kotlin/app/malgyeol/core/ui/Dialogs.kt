@@ -1,6 +1,9 @@
 package app.malgyeol.core.ui
 
 import android.view.Gravity
+import android.view.Window
+import android.view.WindowInsets.Type.systemBars
+import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -30,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -70,13 +74,10 @@ fun AppDialog(
         Modifier.semantics { paneTitle = title },
         DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            window?.setGravity(Gravity.BOTTOM)
-            window?.setDimAmount(DIM)
-        }
+        var hasFocus by remember { mutableStateOf(false) }
+        (LocalView.current.parent as? DialogWindowProvider)?.let { BottomWindow(it.window, isTyping = hasFocus) }
         Surface(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp).onFocusChanged { hasFocus = it.hasFocus },
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
@@ -94,6 +95,27 @@ fun AppDialog(
                     for (action in listOfNotNull(dismiss, confirm)) DialogButton(action, Modifier.weight(1f))
                 }
             }
+        }
+    }
+}
+
+/**
+ * [window] 를 화면 아래쪽에 둔다.
+ *
+ * 이 창의 칸에 글을 적을 때만 자판을 피한다. 뒤 화면의 자판은 창이 뜨면 내려가므로, 그것을 피해 뜨면 보이던 단추가
+ * 누르기 전에 아래로 옮겨 간다.
+ */
+@Composable
+private fun BottomWindow(window: Window, isTyping: Boolean) {
+    val original = remember(window) { LayoutParams().apply { copyFrom(window.attributes) } }
+    SideEffect {
+        window.attributes = LayoutParams().apply {
+            copyFrom(original)
+            gravity = Gravity.BOTTOM
+            dimAmount = DIM
+            // 정하지 않으면 시스템이 창을 자판 위로 올리기만 한다. 여기에 ime() 를 더해 피하면 올린 뒤 모자란 만큼 줄여서,
+            // 가로 화면에서는 적는 칸이 거의 남지 않는다.
+            if (!isTyping) fitInsetsTypes = systemBars()
         }
     }
 }
