@@ -2,8 +2,8 @@ package app.malgyeol
 
 import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.inference.VerifiedModels
-import app.malgyeol.core.modelmanager.UrgentWork
 import app.malgyeol.feature.settings.AppEdition
 import dagger.Binds
 import dagger.Lazy

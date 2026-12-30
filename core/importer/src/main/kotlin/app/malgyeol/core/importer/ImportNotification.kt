@@ -36,11 +36,17 @@ class ImportNotification @Inject constructor(@param:ApplicationContext private v
             Intent(context, ImportService::class.java).setAction(ImportService.ACTION_CANCEL),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        return base(R.string.import_working)
-            .setContentText(
-                if (items.size > 1) context.getString(R.string.import_count, minOf(settled + 1, items.size), items.size) else null,
-            )
-            .setProgress(100, ((fraction ?: 0f) * 100).roundToInt(), fraction == null)
+        val isResting = items.any { it.status == ImportStatus.Resting }
+        val builder = if (isResting) {
+            base(R.string.import_resting).setContentText(context.getString(R.string.import_resting_body))
+        } else {
+            base(R.string.import_working)
+                .setContentText(
+                    if (items.size > 1) context.getString(R.string.import_count, minOf(settled + 1, items.size), items.size) else null,
+                )
+                .setProgress(100, ((fraction ?: 0f) * 100).roundToInt(), fraction == null)
+        }
+        return builder
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

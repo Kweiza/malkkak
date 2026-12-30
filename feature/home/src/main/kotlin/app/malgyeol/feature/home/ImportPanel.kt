@@ -107,6 +107,7 @@ internal fun Resources.statusText(status: ImportStatus): String = when (status) 
         if (fraction == null) getString(R.string.home_import_working_length, durationText(status.decodedMillis))
         else getString(R.string.home_import_working, (fraction * 100).toInt())
     }
+    ImportStatus.Resting -> getString(R.string.home_import_resting)
     is ImportStatus.Done -> {
         val length = durationText(status.durationMillis)
         when (val shortfall = status.shortfall) {

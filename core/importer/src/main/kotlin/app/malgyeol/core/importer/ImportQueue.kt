@@ -137,8 +137,9 @@ class ImportQueue @Inject internal constructor(
         }
     }
 
+    /** 끝맺은 것은 바꾸지 않는다. 줄이 통째로 멈춘 뒤에도 풀던 스레드가 마지막 진행을 알려 올 수 있다. */
     private fun show(id: String, status: ImportStatus) =
-        _items.update { items -> items.map { if (it.id == id) it.copy(status = status) else it } }
+        _items.update { items -> items.map { if (it.id == id && !it.isSettled) it.copy(status = status) else it } }
 
     private fun forget(id: String) = _items.update { items -> items.filterNot { it.id == id } }
 

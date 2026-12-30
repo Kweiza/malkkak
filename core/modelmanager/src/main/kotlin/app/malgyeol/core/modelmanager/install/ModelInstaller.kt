@@ -1,9 +1,10 @@
 package app.malgyeol.core.modelmanager.install
 
+import app.malgyeol.core.common.URGENT_BYTES_PER_SECOND
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
-import app.malgyeol.core.modelmanager.UrgentWork
 import app.malgyeol.core.modelmanager.catalog.ModelSpec
 import app.malgyeol.core.modelmanager.files.ModelStore
 import app.malgyeol.core.modelmanager.files.PartialFile
@@ -37,7 +38,7 @@ internal class ModelInstaller(
     private val store: ModelStore,
     private val space: ModelSpace,
     private val urgent: UrgentWork,
-    private val urgentBytesPerSecond: Long = 20_000_000,
+    private val urgentBytesPerSecond: Long = URGENT_BYTES_PER_SECOND,
     private val retryDelaysMillis: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000),
     private val nanoTime: () -> Long = System::nanoTime,
 ) {

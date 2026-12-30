@@ -29,7 +29,7 @@ internal data class DecodedWav(
 internal class MonoWavSink(
     private val target: File,
     private val space: SpaceGuard,
-    private val checkActive: () -> Unit,
+    private val checkpoint: () -> Unit,
     private val onProgress: (decodedMillis: Long, declaredMillis: Long?) -> Unit,
 ) : DecodedAudio, Closeable {
     private class Input(val layout: PcmLayout, val resampler: Resampler?) {
@@ -84,7 +84,7 @@ internal class MonoWavSink(
         val silence = FloatArray(minOf(frames, SILENCE_FRAMES).toInt())
         var left = frames
         while (left > 0) {
-            checkActive()
+            checkpoint()
             val count = minOf(left, SILENCE_FRAMES).toInt()
             push(silence, count)
             left -= count

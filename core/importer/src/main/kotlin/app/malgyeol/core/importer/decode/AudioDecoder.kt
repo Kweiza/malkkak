@@ -47,8 +47,8 @@ internal enum class DecodeEnd {
 internal fun interface AudioDecoder {
     /**
      * @param source 처음부터 자리를 옮겨 가며 읽을 수 있는 파일.
-     * @param checkActive 조각마다 불린다. 취소됐으면 예외를 던진다.
+     * @param checkpoint 조각마다 부른다. 취소됐으면 예외를 던지고, 쉬어야 하면 오래 돌아오지 않을 수 있다.
      * @throws ImportException 시작도 하지 못했을 때.
      */
-    fun decode(source: FileDescriptor, audio: DecodedAudio, checkActive: () -> Unit): DecodeEnd
+    fun decode(source: FileDescriptor, audio: DecodedAudio, checkpoint: () -> Unit): DecodeEnd
 }

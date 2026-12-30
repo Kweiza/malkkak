@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager
 
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelSpec
 

@@ -218,7 +218,8 @@ class Device:
     def shell(self, command: str) -> str:
         return self.adb("shell", command).decode(errors="replace").strip()
 
-    def reset(self) -> None:
+    def reset(self, keep_files: bool = False) -> None:
+        """앱을 처음 켠 때로 되돌린다. [keep_files] 면 넣어 둔 파일은 남긴다."""
         if self.shell("getprop ro.boot.qemu") != "1":
             sys.exit("에뮬레이터에서만 돌립니다.")
         self.shell(f"am force-stop {PACKAGE}")
@@ -228,7 +229,8 @@ class Device:
         subprocess.run([ADB, "-s", self.serial, "shell", f"run-as {PACKAGE} tee files/datastore/models.preferences_pb"],
                        input=b"\n\x10\n\nguide_seen\x12\x02\x08\x01", check=True, capture_output=True)
         self.shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS")
-        self.shell(f"rm -rf {FOLDER}; mkdir -p {FOLDER}")
+        if not keep_files:
+            self.shell(f"rm -rf {FOLDER}; mkdir -p {FOLDER}")
         self.shell("logcat -b all -c")
 
     def push(self, *paths: Path) -> None:

@@ -1,5 +1,6 @@
 package app.malgyeol.core.importer
 
+import app.malgyeol.core.common.UrgentWork
 import java.io.IOException
 
 /** 가져오지 못한 까닭. */
@@ -34,6 +35,9 @@ sealed interface ImportStatus {
 
     /** @property fraction 파일에 적힌 길이를 믿을 수 없으면 null. */
     data class Working(val decodedMillis: Long, val fraction: Float?) : ImportStatus
+
+    /** 더 급한 일([UrgentWork])에 비켜 주고 있다. 그 일이 끝나면 멈춘 자리부터 저절로 잇는다. */
+    data object Resting : ImportStatus
 
     /** 가져와서 목록에 있다. 녹음의 id 는 [ImportItem.id] 와 같다. */
     data class Done(val durationMillis: Long, val shortfall: Shortfall? = null) : ImportStatus

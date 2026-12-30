@@ -10,6 +10,7 @@ import app.malgyeol.core.audio.wav.WavReader
 import app.malgyeol.core.common.ProcessSession
 import app.malgyeol.core.common.ROOM_FOR_RECORDING_BYTES
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.database.MalgyeolDatabase
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Gap
@@ -34,9 +35,12 @@ import java.util.concurrent.CountDownLatch
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -59,6 +63,7 @@ class ImportQueueTest {
     private lateinit var files: RecordingFiles
     private var freeBytes = 10L * 1024 * 1024 * 1024
     private val decoder = FakeDecoder()
+    private val isUrgent = MutableStateFlow(false)
 
     @Before
     fun setUp() {
@@ -90,7 +95,7 @@ class ImportQueueTest {
             }
         }
         val importer = RecordingImporter(
-            RuntimeEnvironment.getApplication(), sources, decoder, staging, files, repository, storage, Dispatchers.IO,
+            RuntimeEnvironment.getApplication(), sources, decoder, staging, files, repository, storage, UrgentWork(isUrgent), Dispatchers.IO,
         )
         return ImportQueue(importer, sources, staging, storage, Dispatchers.IO)
     }
@@ -322,7 +327,7 @@ class ImportQueueTest {
         queue.add(listOf(source("a.m4a"), source("b.m4a")), null)
         val reached = CompletableDeferred<Unit>()
         val released = CountDownLatch(1)
-        decoder.onPiece = { reached.complete(Unit); released.await() }
+        decoder.beforePiece = { reached.complete(Unit); released.await() }
         val worker = launch { queue.drain() }
         reached.await()
         worker.cancel()
@@ -331,6 +336,92 @@ class ImportQueueTest {
         worker.join()
         assertThat(queue.items.value.map { it.status }.distinct()).containsExactly(ImportStatus.Failed(ImportProblem.TIME_LIMIT))
         assertThat(recordings()).isEmpty()
+    }
+
+    private suspend fun ImportQueue.awaitStatus(id: String, status: ImportStatus) =
+        withTimeout(10_000) { items.first { items -> items.single { it.id == id }.status == status } }
+
+    /** 첫 조각을 푼 바로 뒤에 급한 일이 생기게 한다. 줄이 그것을 볼 때까지 기다리지 않으면 다음 조각으로 넘어간다. */
+    private fun becomeUrgentAfterFirstPiece() {
+        decoder.onPiece = { piece ->
+            if (piece == 1) {
+                isUrgent.value = true
+                Thread.sleep(200)
+            }
+        }
+    }
+
+    @Test
+    fun `급한 일이 생기면 그 자리에서 쉬고 지나가면 멈춘 자리부터 잇는다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("a.m4a")), null)
+        val id = queue.items.value.single().id
+        becomeUrgentAfterFirstPiece()
+        val worker = launch { queue.drain() }
+        queue.awaitStatus(id, ImportStatus.Resting)
+        val written = File(staged, "지금/$id/audio.wav").length()
+        delay(300)
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Resting)
+        assertThat(File(staged, "지금/$id/audio.wav").length()).isEqualTo(written)
+        assertThat(recordings()).isEmpty()
+
+        isUrgent.value = false
+        withTimeout(10_000) { worker.join() }
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Done(2_000))
+        assertThat(decoder.starts).isEqualTo(1)
+        assertThat(files.audio(id).readBytes().takeLast(decoder.monoBytes().size)).isEqualTo(decoder.monoBytes().toList())
+    }
+
+    @Test
+    fun `쉬는 동안에도 그만두면 곧바로 지운다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("그만둘 것.m4a"), source("남길 것.m4a")), null)
+        val (first, second) = queue.items.value.map { it.id }
+        becomeUrgentAfterFirstPiece()
+        val worker = launch { queue.drain() }
+        queue.awaitStatus(first, ImportStatus.Resting)
+        queue.cancel(first)
+        // 다음 것도 시작하지 않고 쉰다.
+        queue.awaitStatus(second, ImportStatus.Resting)
+        assertThat(queue.items.value.map { it.id }).containsExactly(second)
+        assertThat(File(staged, "지금/$first").exists()).isFalse()
+        assertThat(decoder.starts).isEqualTo(1)
+
+        decoder.onPiece = {}
+        isUrgent.value = false
+        withTimeout(10_000) { worker.join() }
+        assertThat(recordings().map { it.title }).containsExactly("남길 것")
+        assertThat(leftovers()).isEmpty()
+    }
+
+    @Test
+    fun `쉬는 동안 줄이 통째로 멈추면 까닭을 적고 치운다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("a.m4a")), null)
+        becomeUrgentAfterFirstPiece()
+        val worker = launch { queue.drain() }
+        queue.awaitStatus(queue.items.value.single().id, ImportStatus.Resting)
+        worker.cancel()
+        queue.abort(ImportProblem.TIME_LIMIT)
+        withTimeout(10_000) { worker.join() }
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Failed(ImportProblem.TIME_LIMIT))
+        assertThat(recordings()).isEmpty()
+        assertThat(leftovers()).isEmpty()
+    }
+
+    @Test
+    fun `급한 동안 맡긴 파일은 그사이에 지워져도 가져온다`() = runBlocking<Unit> {
+        isUrgent.value = true
+        val queue = queue()
+        val uri = source("잠깐 있는 것.m4a")
+        queue.add(listOf(uri), null)
+        val worker = launch { queue.drain() }
+        queue.awaitStatus(queue.items.value.single().id, ImportStatus.Resting)
+        assertThat(decoder.starts).isEqualTo(0)
+        assertThat(File(checkNotNull(uri.path)).delete()).isTrue()
+        isUrgent.value = false
+        withTimeout(10_000) { worker.join() }
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Done(2_000))
     }
 
     @Test
@@ -364,7 +455,10 @@ class ImportQueueTest {
         var framesPerPiece: Int? = null
         var end = DecodeEnd.COMPLETE
         var declaredMillis: Long? = null
+        var beforePiece: () -> Unit = {}
         var onPiece: (Int) -> Unit = {}
+        var starts = 0
+            private set
 
         /** 이 크기의 파일이면 이 까닭으로 실패한다. */
         var failure: Pair<Long, ImportProblem>? = null
@@ -380,7 +474,8 @@ class ImportQueueTest {
 
         fun monoBytes(): ByteArray = (0 until pieces).map { piece(layout, it).array() }.reduce(ByteArray::plus)
 
-        override fun decode(source: FileDescriptor, audio: DecodedAudio, checkActive: () -> Unit): DecodeEnd {
+        override fun decode(source: FileDescriptor, audio: DecodedAudio, checkpoint: () -> Unit): DecodeEnd {
+            starts++
             val size = FileInputStream(source).channel.size()
             failure?.let { (failingSize, problem) -> if (size == failingSize) throw ImportException(problem) }
             audio.begin(declaredMillis?.let { DeclaredLength(it * 1000, isEstimated = false) })
@@ -388,9 +483,10 @@ class ImportQueueTest {
             for (index in 0 until pieces) {
                 val current = if (index > 0) laterLayout ?: layout else layout
                 audio.format(current)
+                beforePiece()
                 audio.pcm(piece(current, index), index * 1_000_000L)
                 onPiece(index + 1)
-                checkActive()
+                checkpoint()
             }
             return end
         }

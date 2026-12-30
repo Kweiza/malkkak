@@ -56,6 +56,7 @@
     <string name="home_import_waiting">차례를 기다리는 중</string>
     <string name="home_import_working">가져오는 중 %1$d%%</string>
     <string name="home_import_working_length">가져오는 중 · %1$s까지</string>
+    <string name="home_import_resting">녹음하는 동안 쉬고 있어요. 녹음이 끝나면 저절로 이어서 가져와요.</string>
     <string name="home_import_done">%1$s 가져왔어요. 누르면 열려요.</string>
     <string name="home_import_done_broken">파일이 깨졌거나 덜 받아져 앞의 %1$s만 가져왔어요. 누르면 열려요.</string>
     <string name="home_import_done_shorter">%1$s 가져왔어요. 파일에는 %2$s라고 적혀 있지만 소리는 여기까지만 들어 있어요.</string>

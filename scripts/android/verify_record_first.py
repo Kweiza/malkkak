@@ -32,7 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from statistics import median
@@ -127,21 +127,27 @@ def crowd(count: int) -> Iterator[None]:
             rival.wait()
 
 
-def record(device: Device, buttons: Buttons, seconds: float, rivals: int) -> Trial:
-    """홈 화면에서 녹음을 시작하고 끝낸 뒤 홈으로 돌아온다."""
-    known = {row[0] for row in device.query("select id from recordings")}
+def recorded(device: Device) -> list[list[str]]:
+    """마이크로 녹음한 것만. 그사이에 가져온 파일도 녹음의 자리에 생긴다."""
+    rows = device.query("select id, state, duration_ms, capture_profile from recordings")
+    return [row for row in rows if not row[3].startswith("import=")]
+
+
+def record(device: Device, buttons: Buttons, seconds: float, rivals: int, leave: Callable[[Device], None] = go_home) -> Trial:
+    """홈 화면에서 녹음을 시작하고 끝낸 뒤 [leave] 로 그 녹음의 화면을 떠난다."""
+    known = {row[0] for row in recorded(device)}
     with crowd(rivals):
         device.adb("shell", f"log -t {TAG} tap; input tap {buttons.record[0]} {buttons.record[1]}")
         time.sleep(seconds)
         tap(device, buttons.stop)
         for _ in range(100):
-            rows = [row for row in device.query("select id, state, duration_ms from recordings") if row[0] not in known]
+            rows = [row for row in recorded(device) if row[0] not in known]
             if rows and rows[0][1] == "SAVED":
                 break
             time.sleep(0.3)
         else:
             sys.exit(f"녹음이 저장되지 않았다: {rows}")
-    go_home(device)
+    leave(device)
     tapped = device_seconds(device, f"logcat -d -v epoch -s {TAG}:I")[-1]
     opened, closed = microphone_used(device, tapped)
     died = process_events(device, "am_proc_died", tapped)

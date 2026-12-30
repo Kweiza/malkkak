@@ -16,16 +16,16 @@ import javax.inject.Inject
 
 /** 시스템의 MediaExtractor 와 MediaCodec 으로 푼다. 무엇을 풀 수 있는지는 기기가 정한다. */
 internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
-    override fun decode(source: FileDescriptor, audio: DecodedAudio, checkActive: () -> Unit): DecodeEnd {
+    override fun decode(source: FileDescriptor, audio: DecodedAudio, checkpoint: () -> Unit): DecodeEnd {
         val extractor = MediaExtractor()
         try {
             val format = extractor.open(source)
             audio.begin(format.declaredLength())
             format.dropImpossiblePadding()
             // WAV 처럼 이미 풀려 있는 소리는 해독기를 거치지 않는다.
-            if (format.mime == MediaFormat.MIMETYPE_AUDIO_RAW) return copyRaw(extractor, format, audio, checkActive)
+            if (format.mime == MediaFormat.MIMETYPE_AUDIO_RAW) return copyRaw(extractor, format, audio, checkpoint)
             val fed = FedBytes(isAdts = format.getInteger(MediaFormat.KEY_IS_ADTS, 0) == 1)
-            val end = decodeWithCodec(extractor, format, audio, fed, checkActive)
+            val end = decodeWithCodec(extractor, format, audio, fed, checkpoint)
             // 추출기는 읽다 막혀도 파일이 끝났다고만 한다. 길이가 적혀 있지 않은 형식은 읽은 양으로 가린다.
             return if (elementaryBytes(source)?.let(fed::isShortOf) == true) DecodeEnd.BROKEN else end
         } catch (e: CancellationException) {
@@ -58,12 +58,12 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
         extractor: MediaExtractor,
         format: MediaFormat,
         audio: DecodedAudio,
-        checkActive: () -> Unit,
+        checkpoint: () -> Unit,
     ): DecodeEnd {
         audio.format(format.toPcmLayout())
         var buffer = ByteBuffer.allocateDirect(0)
         while (true) {
-            checkActive()
+            checkpoint()
             val size = extractor.sampleSize.toInt()
             if (size < 0) return DecodeEnd.COMPLETE
             if (buffer.capacity() < size) buffer = sampleBuffer(size)
@@ -81,7 +81,7 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
         format: MediaFormat,
         audio: DecodedAudio,
         fed: FedBytes,
-        checkActive: () -> Unit,
+        checkpoint: () -> Unit,
     ): DecodeEnd {
         // 해독기가 적어 둔 비트율의 한도는 믿을 것이 못 된다. G.711 은 채널이 몇이든 64kbps 라고 적혀 있다.
         val wanted = MediaFormat(format).apply { removeKey(MediaFormat.KEY_BIT_RATE) }
@@ -101,16 +101,17 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
             } catch (e: IllegalStateException) {
                 throw ImportException(ImportProblem.UNSUPPORTED, e)
             }
-            return pump(CodecInput(extractor, codec, format, fed), CodecOutput(codec, audio), checkActive)
+            return pump(CodecInput(extractor, codec, format, fed), CodecOutput(codec, audio), checkpoint)
         } finally {
             codec.release()
         }
     }
 
-    private fun pump(input: CodecInput, output: CodecOutput, checkActive: () -> Unit): DecodeEnd {
-        var lastMoveAt = System.nanoTime()
+    private fun pump(input: CodecInput, output: CodecOutput, checkpoint: () -> Unit): DecodeEnd {
+        var stuckNanos = 0L
         while (!output.isDone) {
-            checkActive()
+            checkpoint()
+            val began = System.nanoTime() // 위에서 쉰 시간은 해독기가 멈춘 시간이 아니다.
             val hasMoved = try {
                 val hasFed = input.feed()
                 // 넣은 것이 있으면 기다리지 않고 바로 다음 것을 넣는다.
@@ -120,8 +121,8 @@ internal class MediaAudioDecoder @Inject constructor() : AudioDecoder {
             } catch (_: IllegalStateException) {
                 return DecodeEnd.BROKEN // MediaCodec.CodecException 도 여기 든다.
             }
-            val now = System.nanoTime()
-            if (hasMoved) lastMoveAt = now else if (now - lastMoveAt > STUCK_NANOS) return DecodeEnd.BROKEN
+            stuckNanos = if (hasMoved) 0 else stuckNanos + (System.nanoTime() - began)
+            if (stuckNanos > STUCK_NANOS) return DecodeEnd.BROKEN
         }
         return DecodeEnd.COMPLETE
     }

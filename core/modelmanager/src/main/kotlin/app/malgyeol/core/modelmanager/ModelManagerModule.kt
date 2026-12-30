@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.files.ModelStore
 import app.malgyeol.core.modelmanager.install.DeviceSpace

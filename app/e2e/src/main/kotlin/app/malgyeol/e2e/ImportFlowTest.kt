@@ -177,8 +177,27 @@ class ImportFlowTest {
         val before = app.clockSeconds()
         app.seeText("녹음 중")
         app.waitForClock(atLeastSeconds = before + 2)
+        assertThat(recordings()).hasSize(1) // 녹음하고 있는 것. 가져오기는 녹음이 끝난 뒤에 한다.
         app.tapDescription("끝내기")
         app.savedSeconds()
         awaitRecordings(2)
+    }
+
+    @Test
+    fun 녹음하는_중에_흘려_오는_파일은_받아만_두고_녹음이_끝나면_푼다() {
+        StreamingFiles.bytes = shared.read(SharedFiles.LONG)
+        app.launch()
+        app.startRecording()
+        app.waitForClock(atLeastSeconds = 2)
+        shared.share(listOf(StreamingFiles.uri(StreamingFiles.WHOLE)))
+        app.waitForClock(atLeastSeconds = app.clockSeconds() + 8)
+        assertThat(leftovers().map { it.substringAfterLast('/') }).containsExactly("original.m4a")
+        assertThat(app.appFiles("files/imports -type f -name original.m4a -size ${StreamingFiles.bytes.size}c")).isNotEmpty()
+        app.tapDescription("끝내기")
+        app.savedSeconds()
+        awaitRecordings(2)
+        assertThat(leftovers()).isEmpty()
+        app.device.pressBack()
+        app.see(imported)
     }
 }

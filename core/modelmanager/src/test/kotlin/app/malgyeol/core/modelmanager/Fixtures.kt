@@ -1,5 +1,7 @@
 package app.malgyeol.core.modelmanager
 
+import app.malgyeol.core.common.URGENT_BYTES_PER_SECOND
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.modelmanager.catalog.FilePart
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
@@ -199,7 +201,7 @@ internal class TestApp(
     vararg specs: ModelSpec,
     origin: ModelOrigin = ModelOrigin("http://unused.invalid/"),
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val urgentBytesPerSecond: Long = 20_000_000,
+    private val urgentBytesPerSecond: Long = URGENT_BYTES_PER_SECOND,
 ) : AutoCloseable {
     val space = FakeSpace()
     val files = FakeFiles()

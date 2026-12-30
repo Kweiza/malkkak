@@ -7,6 +7,8 @@
 
     <string name="import_channel">가져오기</string>
     <string name="import_working">파일을 가져오는 중</string>
+    <string name="import_resting">파일 가져오기를 쉬는 중</string>
+    <string name="import_resting_body">녹음이 끝나면 저절로 이어서 가져와요.</string>
     <string name="import_count">%2$d개 가운데 %1$d번째</string>
     <string name="import_finished">가져오기가 끝났어요</string>
     <plurals name="import_result_done">

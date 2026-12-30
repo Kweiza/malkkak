@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import app.malgyeol.core.audio.capture.StorageProbe
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.RecordingFiles
+import app.malgyeol.core.common.UrgentWork
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Gap
 import app.malgyeol.core.database.model.GapKind
@@ -25,7 +26,6 @@ import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** 가져올 파일 하나. */
@@ -45,32 +45,51 @@ internal class RecordingImporter @Inject constructor(
     private val files: RecordingFiles,
     private val repository: RecordingRepository,
     private val storage: StorageProbe,
+    private val urgent: UrgentWork,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
     /**
+     * 급한 일이 있으면 파일을 열어 둔 채 쉬고, 지나가면 멈춘 자리부터 잇는다. 닫고 물러나면 그사이에 건넨 앱이 파일을 지울 수 있다.
+     *
+     * @param onStatus [ImportStatus.Working] 과 [ImportStatus.Resting] 으로만 부른다.
      * @throws ImportException 가져올 수 없을 때.
      * @throws IOException 이 기기에 쓰지 못했을 때.
      */
-    suspend fun import(request: ImportRequest, onProgress: (ImportStatus.Working) -> Unit): ImportStatus.Done =
-        withContext(io) {
-            val checkActive = { ensureActive() }
-            val space = SpaceGuard(storage)
-            val audio = staging.files.audio(request.id)
-            val original = staging.files.original(request.id, request.info.extension)
-            val (seekable, isWhole) = sources.open(request.uri).seekable(original, request.info.size, space, checkActive)
-            seekable.use { source ->
-                val (wav, end) = decode(source.fileDescriptor, audio, space, checkActive, onProgress)
-                keepOriginal(source, original, audio.length(), space, checkActive)
-                val createdAt = recordedAt(source.fileDescriptor, request.info, System.currentTimeMillis())
-                val shortfall = shortfallOf(wav, if (isWhole) end else DecodeEnd.BROKEN)
-                checkActive() // 여기까지가 그만둘 수 있는 자리다.
-                withContext(NonCancellable) { register(request, wav, shortfall, createdAt, audio.length() + original.length()) }
-                ImportStatus.Done(wav.durationMillis, shortfall)
+    suspend fun import(request: ImportRequest, onStatus: (ImportStatus) -> Unit): ImportStatus.Done = withContext(io) {
+        var working = ImportStatus.Working(0, null)
+        withCheckpoint(urgent.isRunning, onRest = { onStatus(if (it) ImportStatus.Resting else working) }) { checkpoint ->
+            import(request, checkpoint) {
+                working = it
+                onStatus(it)
             }
         }
+    }
+
+    private suspend fun import(
+        request: ImportRequest,
+        checkpoint: Checkpoint,
+        onProgress: (ImportStatus.Working) -> Unit,
+    ): ImportStatus.Done {
+        val space = SpaceGuard(storage)
+        val audio = staging.files.audio(request.id)
+        val original = staging.files.original(request.id, request.info.extension)
+        val (seekable, isWhole) = sources.open(request.uri).seekable(original, request.info.size, space, checkpoint)
+        return seekable.use { source ->
+            checkpoint.rest() // 해독기를 띄우기 전에 한 번 본다. 녹음하는 도중에 부탁받기도 한다.
+            val (wav, end) = decode(source.fileDescriptor, audio, space, checkpoint, onProgress)
+            keepOriginal(source, original, audio.length(), space, checkpoint)
+            val createdAt = recordedAt(source.fileDescriptor, request.info, System.currentTimeMillis())
+            val shortfall = shortfallOf(wav, if (isWhole) end else DecodeEnd.BROKEN)
+            checkpoint.checkActive() // 여기까지가 그만둘 수 있는 자리다.
+            withContext(NonCancellable) { register(request, wav, shortfall, createdAt, audio.length() + original.length()) }
+            ImportStatus.Done(wav.durationMillis, shortfall)
+        }
+    }
 
     /**
      * 자리를 옮겨 가며 읽을 수 없는 파일은 [copy] 에 먼저 받아 그것을 읽는다.
+     *
+     * 급한 일이 있어도 받는 것은 쉬지 않고 늦추기만 한다. 오래 세워 두면 흘려 주던 앱이 연결을 잃어 파일이 잘릴 수 있다.
      *
      * @return 읽을 파일과, 끝까지 받았는지.
      */
@@ -78,11 +97,11 @@ internal class RecordingImporter @Inject constructor(
         copy: File,
         declaredSize: Long?,
         space: SpaceGuard,
-        checkActive: () -> Unit,
+        checkpoint: Checkpoint,
     ): Pair<ParcelFileDescriptor, Boolean> {
         if (canSeek()) return this to true
         val isWhole = use {
-            copyBytes(it, copy, space, checkActive)
+            copyBytes(it, copy, space, checkpoint::slowDown)
             it.hasSentAll() && copy.length() >= (declaredSize ?: 0)
         }
         return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY) to isWhole
@@ -102,7 +121,7 @@ internal class RecordingImporter @Inject constructor(
         source: FileDescriptor,
         target: File,
         space: SpaceGuard,
-        checkActive: () -> Unit,
+        checkpoint: Checkpoint,
         onProgress: (ImportStatus.Working) -> Unit,
     ): Pair<DecodedWav, DecodeEnd> {
         var reportedAt = 0L
@@ -113,8 +132,8 @@ internal class RecordingImporter @Inject constructor(
                 onProgress(ImportStatus.Working(decoded, declared?.takeIf { it > 0 && it >= decoded }?.let { decoded.toFloat() / it }))
             }
         }
-        MonoWavSink(target, space, checkActive, report).use { sink ->
-            val end = decoder.decode(source, sink, checkActive)
+        MonoWavSink(target, space, checkpoint::rest, report).use { sink ->
+            val end = decoder.decode(source, sink, checkpoint::rest)
             val wav = sink.finish()
                 ?: throw ImportException(if (end == DecodeEnd.BROKEN) ImportProblem.UNREADABLE else ImportProblem.NO_AUDIO)
             return wav to end
@@ -127,12 +146,12 @@ internal class RecordingImporter @Inject constructor(
         original: File,
         wavBytes: Long,
         space: SpaceGuard,
-        checkActive: () -> Unit,
+        checkpoint: Checkpoint,
     ) {
         val size = source.statSize
         val isWanted = isWorthKeeping(size, wavBytes) && source.fileDescriptor.isSoundOnly()
         val isKept = isWanted && (original.exists() || space.hasRoomFor(size)) && try {
-            if (!original.exists()) copyBytes(source, original, space, checkActive)
+            if (!original.exists()) copyBytes(source, original, space) { checkpoint.rest() }
             original.length() == size
         } catch (_: IOException) {
             false
@@ -140,14 +159,14 @@ internal class RecordingImporter @Inject constructor(
         if (!isKept) original.delete()
     }
 
-    private fun copyBytes(source: ParcelFileDescriptor, target: File, space: SpaceGuard, checkActive: () -> Unit) {
+    /** @param onCopied 조각마다 그 크기로 부른다. */
+    private fun copyBytes(source: ParcelFileDescriptor, target: File, space: SpaceGuard, onCopied: (Int) -> Unit) {
         // 이 스트림은 닫지 않는다. 파일의 주인은 source 다.
         val input = FileInputStream(source.fileDescriptor)
         if (source.canSeek()) input.channel.position(0)
         val buffer = ByteArray(COPY_BYTES)
         FileOutputStream(target).use { output ->
             while (true) {
-                checkActive()
                 val count = try {
                     input.read(buffer)
                 } catch (e: IOException) {
@@ -156,6 +175,7 @@ internal class RecordingImporter @Inject constructor(
                 if (count < 0) break
                 space.spend(count)
                 output.write(buffer, 0, count)
+                onCopied(count)
             }
             output.fd.sync()
         }
