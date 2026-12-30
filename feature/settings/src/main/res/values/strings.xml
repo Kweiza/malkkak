@@ -189,8 +189,10 @@
     <string name="models_waiting_free_wifi">지금 Wi-Fi는 데이터 요금이 붙어 기다리고 있어요. 다른 Wi-Fi에 연결되면 저절로 받아요.</string>
     <string name="models_waiting_retry">받다가 끊겼어요. 잠시 뒤에 저절로 이어서 받아요.</string>
     <string name="models_waiting_internet">인터넷 연결을 기다리고 있어요. 연결되면 저절로 받아요.</string>
+    <string name="models_waiting_recording">녹음하는 동안 쉬고 있어요. 녹음이 끝나면 저절로 이어서 설치해요.</string>
     <string name="models_remaining">약 %1$s 남음</string>
     <string name="models_verifying">파일이 온전한지 확인하고 있어요 · %1$d%%</string>
+    <string name="models_verifying_later">녹음하는 동안 파일 확인을 쉬고 있어요. 녹음이 끝나면 저절로 확인해요.</string>
     <string name="models_stopped">%1$s에서 멈췄어요</string>
 
     <string name="models_download">내려받기</string>
@@ -271,5 +273,6 @@ huggingface.co/%1$s
 
     <string name="models_home_receiving">모델 받는 중</string>
     <string name="models_home_held_up">모델 받기를 기다리는 중</string>
+    <string name="models_home_checking">받은 모델을 확인하는 중</string>
     <string name="models_home_stopped">모델을 아직 다 받지 않았어요</string>
 </resources>

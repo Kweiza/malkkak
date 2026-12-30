@@ -465,4 +465,16 @@ class ModelDownloadViewModelTest {
         assertThat(offer(status(InstallActivity.Verifying(1, 2), asr, request)).hasChoice).isFalse()
         assertThat(offer(retrying).hasChoice).isTrue()
     }
+
+    @Test
+    fun `녹음 때문에 확인을 쉬는 모델은 연결을 고르고 기다리는 일에 넣지 않는다`() {
+        fun offer(vararg models: ModelStatus) = DownloadOffer(models.toList(), freeBytes = 0, shortBytes = 0, Reach.MOBILE)
+        val checking = status(InstallActivity.Verifying(0, 2, isYielding = true), asr)
+        val waiting = status(InstallActivity.Waiting(1, 2), ModelId.DIARIZATION, InstallRequest.Download(ModelId.DIARIZATION, wifiOnly = true))
+        assertThat(offer(checking, waiting).isWifiOnly).isTrue()
+        assertThat(offer(checking, waiting).canChoose(wifiOnly = true)).isFalse()
+        assertThat(offer(checking, waiting).isHeldUp).isTrue()
+        assertThat(offer(checking, absent(ModelId.DIARIZATION)).isHeldUp).isFalse()
+        assertThat(offer(checking).isHeldUp).isFalse()
+    }
 }

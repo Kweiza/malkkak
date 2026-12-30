@@ -36,6 +36,7 @@ internal data class PartialModel(val goodBytes: Long, val problem: InstallProble
  * ```
  * models/<모델>/<파일 해시 앞 12글자>/<파일>            확인이 끝난 모델. 여러 파일로 된 모델이면 폴더다
  *                                  /receipt.json    증서
+ *                                  /doubt           다시 확인해야 한다는 표시
  *                                  /<파일>.part, .blocks, problem   받는 중
  * ```
  *
@@ -55,6 +56,8 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
     private fun journal(spec: ModelSpec) = File(folder(spec), "${spec.file.name}.blocks")
 
     private fun problem(spec: ModelSpec) = File(folder(spec), "problem")
+
+    private fun doubt(spec: ModelSpec) = File(folder(spec), "doubt")
 
     /** 지금 쓸 수 있는 것. 목록의 판을 먼저 찾고, 없으면 전에 설치한 판을 돌려준다. */
     fun installed(spec: ModelSpec): InstalledModel? {
@@ -79,6 +82,16 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
         val good = PartialFile.readJournal(journal(spec), spec.file)
         return PartialModel(PartialFile.bytesIn(good, spec.file), InstallProblem.parse(problem(spec).takeIf(File::exists)?.readText()))
     }
+
+    /** 블록을 다 모았다. 전체를 다시 읽어 확인하는 일만 남았다. */
+    fun isCollected(spec: ModelSpec): Boolean = partial(spec)?.goodBytes == spec.file.size
+
+    /** 더 받기 전에 읽어 봐야 한다. 다 모았거나, 어느 블록이 맞는지 적은 기록을 잃었다. */
+    fun needsReading(spec: ModelSpec): Boolean =
+        isCollected(spec) || part(spec).exists() && !PartialFile.hasJournal(journal(spec), spec.file)
+
+    /** 목록의 판이 설치되어 있다. */
+    fun isCurrent(spec: ModelSpec): Boolean = installed(spec)?.sha256 == spec.file.sha256
 
     /** 증서와 어긋난 완성 파일은 받는 중인 파일로 되돌린다. 다음 설치가 맞는 블록을 골라 이어 쓴다. */
     private fun reclaim(spec: ModelSpec) {
@@ -105,8 +118,16 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
         }
     }
 
+    /** 설치한 것을 다시 확인하기로 했는데 아직 끝까지 읽지 못했다. 앱이 죽어도 남는다. */
+    fun isInDoubt(spec: ModelSpec): Boolean = doubt(spec).exists()
+
+    fun saveDoubt(spec: ModelSpec, isInDoubt: Boolean) {
+        // 적지 못해도 확인은 한다. 그 전에 앱이 죽으면 다시 하지 못할 뿐이다.
+        runCatching { if (isInDoubt) doubt(spec).createNewFile() else doubt(spec).delete() }
+    }
+
     /** 확인이 끝난 파일을 제자리에 두고 증서를 쓴다. 증서가 마지막이라 도중에 죽어도 덜 된 모델이 나가지 않는다. */
-    fun commit(spec: ModelSpec): InstalledModel {
+    private fun commit(spec: ModelSpec) {
         val folder = folder(spec)
         val file = whole(spec)
         if (!part(spec).moveTo(file)) throw IOException("모델 파일의 이름을 바꾸지 못했다")
@@ -120,9 +141,10 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
         if (!draft.renameTo(File(folder, RECEIPT))) throw IOException("증서를 쓰지 못했다")
         journal(spec).delete()
         problem(spec).delete()
+        doubt(spec).delete()
         // 새 판을 쓸 수 있게 되었으니 옛 판을 지운다. 업데이트를 누를 때 화면이 미리 알린다.
         home(spec.id).listFiles(File::isDirectory).orEmpty().filter { it != folder }.forEach(File::deleteRecursively)
-        return checkNotNull(readReceipt(folder))
+        if (readReceipt(folder) == null) throw IOException("방금 쓴 증서를 읽지 못했다")
     }
 
     /**
@@ -132,17 +154,41 @@ internal class ModelStore(private val root: File, private val now: () -> Long = 
      *
      * @param good 맞는 블록. 모르면 null 이고, 다음 설치가 파일을 읽어 알아낸다
      */
-    fun withdraw(spec: ModelSpec, good: BitSet?) {
+    private fun withdraw(spec: ModelSpec, good: BitSet?) {
         File(folder(spec), RECEIPT).delete()
         val file = whole(spec)
         file.setWritable()
         file.moveTo(part(spec))
         journal(spec).delete()
+        doubt(spec).delete()
         if (good != null) runCatching { PartialFile.writeJournal(journal(spec), spec.file, good) }
     }
 
-    /** 목록의 판으로 설치한 것을 다시 읽어 본다. */
-    fun check(spec: ModelSpec, onBytes: (Int) -> Unit): FileCheck = PartialFile.check(whole(spec), spec.file, onBytes)
+    /**
+     * 모은 것을, 없으면 목록의 판으로 설치한 것을 처음부터 끝까지 읽는다. 온전하면 설치된 것이 되고, 아니면 맞는 블록만 남긴다.
+     *
+     * 취소되면 아무것도 바꾸지 않는다.
+     *
+     * @return 온전하지 않은 까닭. 온전하면 null
+     */
+    suspend fun inspect(spec: ModelSpec, onBytes: (Int) -> Unit): InstallProblem? {
+        val isInstalled = !needsReading(spec)
+        return try {
+            val result = if (isInstalled) PartialFile.check(whole(spec), spec.file, onBytes) else {
+                openPartial(spec).use { partial -> partial.check(onBytes).also { partial.keepOnly(it.goodBlocks) } }
+            }
+            if (result.isWhole) {
+                if (isInstalled) saveDoubt(spec, false) else commit(spec)
+                null
+            } else {
+                if (isInstalled) withdraw(spec, result.goodBlocks)
+                InstallProblem(InstallProblem.Kind.DAMAGED, result.wrongBlocks.toLong())
+            }
+        } catch (_: IOException) {
+            if (isInstalled) withdraw(spec, good = null)
+            InstallProblem(InstallProblem.Kind.STORAGE_FAILED)
+        }
+    }
 
     /** 받다 만 것까지 모두 지운다. 엔진이 열어 둔 파일은 닫힐 때까지 읽을 수 있다. */
     fun remove(id: ModelId) {

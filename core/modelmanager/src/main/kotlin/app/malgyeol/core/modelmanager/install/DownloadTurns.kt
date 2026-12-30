@@ -1,12 +1,8 @@
 package app.malgyeol.core.modelmanager.install
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
 /**
@@ -26,22 +22,12 @@ internal class DownloadTurns {
      * @param download 비켜 주면 취소되고, 차례가 돌아오면 다시 불린다. 받은 데서 이어 가야 한다
      */
     suspend fun <T : Any> take(isOptional: Boolean, onWait: () -> Unit, download: suspend () -> T): T {
-        if (isOptional) return takeWhenFree(onWait, download)
+        if (isOptional) return yieldingTo(urgent.map { it > 0 }, onWait) { hold(onWait, download) }
         urgent.update { it + 1 }
         try {
             return hold(onWait, download)
         } finally {
             urgent.update { it - 1 }
-        }
-    }
-
-    private suspend fun <T : Any> takeWhenFree(onWait: () -> Unit, download: suspend () -> T): T {
-        while (true) {
-            if (urgent.value > 0) {
-                onWait()
-                urgent.first { it == 0 }
-            }
-            hold(onWait) { untilUrgent(download) }?.let { return it }
         }
     }
 
@@ -54,25 +40,6 @@ internal class DownloadTurns {
             action()
         } finally {
             turn.unlock()
-        }
-    }
-
-    /** 비켜 주느라 그만두었으면 null. 그때도 [download] 가 다 물러난 뒤에 돌아온다. */
-    private suspend fun <T : Any> untilUrgent(download: suspend () -> T): T? = coroutineScope {
-        var isYielding = false
-        val work = async { download() }
-        val watch = launch {
-            urgent.first { it > 0 }
-            isYielding = true
-            work.cancel()
-        }
-        try {
-            work.await()
-        } catch (e: CancellationException) {
-            if (!isYielding) throw e
-            null
-        } finally {
-            watch.cancel()
         }
     }
 }

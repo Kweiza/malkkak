@@ -113,8 +113,6 @@ private fun DownloadOffer.body(): Int = when {
     else -> R.string.models_offer_body
 }
 
-private val DownloadOffer.isHeldUp: Boolean get() = chosen.all { it.isHeldUp(reach) }
-
 /** 하는 일과 받을 크기. 받다 만 것이 있으면 어디까지 받았는지도 보인다. */
 @Composable
 private fun OfferedModel(status: ModelStatus, reach: Reach, isInGroup: Boolean = false) {

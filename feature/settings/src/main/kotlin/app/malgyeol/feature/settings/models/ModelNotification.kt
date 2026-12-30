@@ -42,7 +42,8 @@ class ModelNotification @Inject constructor(@param:ApplicationContext private va
             .setProgress(PROGRESS_STEPS, activity?.progressIn(PROGRESS_STEPS) ?: 0, activity == null)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(UiR.drawable.ic_pause, context.getString(R.string.models_pause), pause)
+            // 다 받아 확인하는 것은 멈추지 않는다.
+            .apply { if (activity !is InstallActivity.Verifying) addAction(UiR.drawable.ic_pause, context.getString(R.string.models_pause), pause) }
             .build()
     }
 

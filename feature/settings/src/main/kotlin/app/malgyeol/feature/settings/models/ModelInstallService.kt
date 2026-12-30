@@ -47,11 +47,13 @@ class ModelInstallService : JobService() {
             }
             progress?.cancel()
             running -= params.jobId
-            if (result != InstallResult.TryLater) notifications.showResult(request.id, result)
+            if (result.isFinal) notifications.showResult(request.id, result)
             jobFinished(params, result == InstallResult.TryLater)
         }
         return true
     }
+
+    private val InstallResult.isFinal get() = this == InstallResult.Installed || this is InstallResult.Failed
 
     /** 이 알림이 있어야 시스템이 사용자가 시작한 전송으로 쳐 준다. 작업이 끝나면 시스템이 거둔다. */
     private suspend fun showProgress(params: JobParameters, id: ModelId) {

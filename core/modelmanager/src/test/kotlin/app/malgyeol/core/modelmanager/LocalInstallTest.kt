@@ -29,6 +29,8 @@ class LocalInstallTest {
         val uri = picked("아무 이름.bin", bytes)
         assertThat(app.manager.installFiles(listOf(uri))).isEmpty()
         assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
+        // 확인이 먼저 끝나고, 작업은 그 뒤에 파일을 놓는다.
+        app.awaitResult()
         assertThat(app.files.held).isEmpty()
         assertThat(File(uri).exists()).isTrue()
     }

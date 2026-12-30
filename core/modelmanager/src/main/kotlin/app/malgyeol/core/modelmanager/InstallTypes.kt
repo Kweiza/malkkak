@@ -54,6 +54,8 @@ sealed interface InstallActivity {
             TURN,
             /** 받다가 끊겨 잠시 쉬는 중이다. */
             RETRY,
+            /** 더 급한 일([UrgentWork])에 비켜 주고 있다. */
+            YIELDING,
         }
     }
 
@@ -64,7 +66,12 @@ sealed interface InstallActivity {
         val bytesPerSecond: Long,
     ) : InstallActivity
 
-    data class Verifying(override val doneBytes: Long, override val totalBytes: Long) : InstallActivity
+    /** @property isYielding 더 급한 일([UrgentWork])에 비켜 주고 있다. 그 일이 끝나면 처음부터 다시 읽는다 */
+    data class Verifying(
+        override val doneBytes: Long,
+        override val totalBytes: Long,
+        val isYielding: Boolean = false,
+    ) : InstallActivity
 
     /** @property problem 사용자가 멈췄으면 null */
     data class Stopped(

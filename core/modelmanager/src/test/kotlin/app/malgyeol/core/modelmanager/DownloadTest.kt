@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.SocketEffect
@@ -233,6 +234,22 @@ class DownloadTest {
     }
 
     @Test
+    fun `확인이 끝난 것을 보자마자 다시 맡겨도 지나간 결과로 끝나지 않는다`() = runBlocking<Unit> {
+        LateDispatcher().use { late ->
+            TestApp(folder.newFolder("late"), spec(bytes), origin = server.origin, io = late).use { app ->
+                repeat(10) {
+                    app.manager.download(id, wifiOnly = true)
+                    assertThat(app.awaitResult()).isEqualTo(InstallResult.Installed)
+                    app.awaitInstalled().file.setReadable(false)
+                    app.manager.verify(id)
+                    app.awaitProblem()
+                    app.find("model.gguf.part")!!.setReadable(true)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `적은 뒤 디스크에서 사라진 블록은 마지막 확인에서 찾아 그것만 다시 받는다`() = runBlocking<Unit> {
         loseConnectionHalfway()
         download()
@@ -378,16 +395,21 @@ class DownloadTest {
     fun `없어도 되는 모델을 받는 중에 있어야 하는 모델을 맡기면 비켜 주고, 다 받으면 받은 데서 이어 간다`() = runBlocking<Unit> {
         TestApp(folder.root, splitSpec(bytes), spec(bytes), spec(bytes, ModelId.DIARIZATION), origin = server.origin).use { app ->
             app.crawlAfterHalf()
+            val crawl = server.fault
+            // 비켜 준 동안이 눈에 보이게 끼어든 것도 천천히 준다.
+            server.fault = { index, start ->
+                if (index == 1) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) else crawl(index, start)
+            }
             app.manager.download(ModelId.NPU_ENCODER, wifiOnly = false)
             app.awaitReceiving()
             app.manager.download(id, wifiOnly = false)
             app.manager.download(ModelId.DIARIZATION, wifiOnly = false)
             app.await(ModelId.NPU_ENCODER) { (it.activity as? InstallActivity.Waiting)?.why == InstallActivity.Waiting.Why.TURN }
             val encoder = app.awaitInstalled(ModelId.NPU_ENCODER)
-            // 비켜 준 것이 끝났으면 나머지 둘은 벌써 끝나 있다.
-            assertThat(app.manager.find(id)).isNotNull()
-            assertThat(app.manager.find(ModelId.DIARIZATION)).isNotNull()
+            app.awaitInstalled(id)
+            app.awaitInstalled(ModelId.DIARIZATION)
             assertThat(encoder.file.list()).hasLength(3)
+            // 비켜 준 것은 나머지 둘을 다 받은 뒤에야 다시 청한다.
             assertThat(server.rangeStarts.take(3)).containsExactly(0L, 0L, 0L)
             assertThat(server.rangeStarts.last()).isAtLeast(BLOCK * 3L)
             assertThat(server.rangeStarts).hasSize(4)
@@ -458,9 +480,10 @@ class DownloadTest {
             override fun scheduled(id: ModelId) = null
         }
         val store = ModelStore(folder.root)
+        val urgent = UrgentWork(MutableStateFlow(false))
         val manager = ModelManager(
-            ModelCatalog(listOf(spec(bytes))), store, ModelInstaller(store, FakeSpace()), FakeSpace(), FakeFiles(), jobs,
-            server.origin, CoroutineScope(Job()), io,
+            ModelCatalog(listOf(spec(bytes))), store, ModelInstaller(store, FakeSpace(), urgent), FakeSpace(), FakeFiles(), jobs,
+            server.origin, urgent, CoroutineScope(Job()), io,
         )
         manager.download(id, wifiOnly = true)
         io.runAllButFirst() // 목록을 읽는 일만 남긴다.

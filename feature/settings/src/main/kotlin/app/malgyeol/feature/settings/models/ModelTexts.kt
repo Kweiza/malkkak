@@ -43,7 +43,8 @@ internal fun Resources.activityText(activity: InstallActivity, request: InstallR
         is InstallActivity.Waiting ->
             listOfNotNull(amount.takeIf { activity.doneBytes > 0 }, getString(waitingText(activity, request, reach))).joinToString("\n")
         is InstallActivity.Receiving -> listOfNotNull(amount, remainingText(activity)).joinToString(" · ")
-        is InstallActivity.Verifying -> getString(R.string.models_verifying, activity.progressIn(100))
+        is InstallActivity.Verifying ->
+            if (activity.isYielding) getString(R.string.models_verifying_later) else getString(R.string.models_verifying, activity.progressIn(100))
         is InstallActivity.Stopped -> getString(R.string.models_stopped, amount)
     }
 }
@@ -53,6 +54,7 @@ private fun waitingText(activity: InstallActivity.Waiting, request: InstallReque
     val isWifiOnly = (request as? InstallRequest.Download)?.wifiOnly
     return when {
         activity.why == Why.TURN -> R.string.models_waiting_next
+        activity.why == Why.YIELDING -> R.string.models_waiting_recording
         isWifiOnly == true && reach == Reach.METERED_WIFI -> R.string.models_waiting_free_wifi
         isWifiOnly == true && reach != null && reach != Reach.WIFI -> R.string.models_waiting_wifi
         isWifiOnly == false && reach == Reach.NONE -> R.string.models_waiting_internet

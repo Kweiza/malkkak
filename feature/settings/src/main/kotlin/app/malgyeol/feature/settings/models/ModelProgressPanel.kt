@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelPadding
 import app.malgyeol.feature.settings.R
@@ -29,20 +28,14 @@ fun ModelProgressPanel(viewModel: ModelDownloadViewModel, modifier: Modifier = M
     val models by viewModel.unfinished.collectAsStateWithLifecycle()
     val reach by viewModel.reach.collectAsStateWithLifecycle()
     if (models.isEmpty()) return
-    val inProgress = models.filter(ModelStatus::isInProgress)
+    val home = models.homeState(reach)
     Panel(modifier) {
         Column(
             Modifier.padding(start = PanelPadding, end = PanelPadding, top = 16.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                stringResource(
-                    when {
-                        inProgress.isEmpty() -> R.string.models_home_stopped
-                        inProgress.all { it.isHeldUp(reach) } -> R.string.models_home_held_up
-                        else -> R.string.models_home_receiving
-                    },
-                ),
+                stringResource(home.title),
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -54,14 +47,13 @@ fun ModelProgressPanel(viewModel: ModelDownloadViewModel, modifier: Modifier = M
                 }
             }
             FlowRow(Modifier.offset(x = TextButtonStart), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (inProgress.isEmpty()) {
-                    TextButton(viewModel::askUnfinished) { Text(stringResource(R.string.models_resume)) }
-                } else {
-                    // 다 받아 확인하는 중에는 바꿀 것이 없다.
-                    if (inProgress.any { it.remainingBytes > 0 }) {
-                        TextButton({ viewModel.ask(inProgress.ids()) }) { Text(stringResource(R.string.models_change_network)) }
+                when (home) {
+                    HomeState.RECEIVING, HomeState.HELD_UP -> {
+                        TextButton({ viewModel.ask(models.receiving().ids()) }) { Text(stringResource(R.string.models_change_network)) }
+                        TextButton(viewModel::pause) { Text(stringResource(R.string.models_pause)) }
                     }
-                    TextButton(viewModel::pause) { Text(stringResource(R.string.models_pause)) }
+                    HomeState.STOPPED -> TextButton(viewModel::askUnfinished) { Text(stringResource(R.string.models_resume)) }
+                    HomeState.CHECKING -> Unit
                 }
             }
         }

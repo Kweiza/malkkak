@@ -51,7 +51,10 @@ internal data class DownloadOffer(
     val isUnderWay: Boolean get() = chosen.all(ModelStatus::isInProgress)
 
     /** 모두 같은 방법으로 받고 있을 때 그것이 Wi-Fi 만 쓰는 것인지. 아직 고르지 않은 것이 있으면 null. */
-    val isWifiOnly: Boolean? get() = chosen.map { (it.request as? InstallRequest.Download)?.wifiOnly }.distinct().singleOrNull()
+    val isWifiOnly: Boolean? get() = chosen.unchecked().map { (it.request as? InstallRequest.Download)?.wifiOnly }.distinct().singleOrNull()
+
+    /** 모두 연결을 기다리느라 받지 못하고 있다. */
+    val isHeldUp: Boolean get() = chosen.unchecked().let { left -> left.isNotEmpty() && left.all { it.isHeldUp(reach) } }
 
     /** 다 받아 확인만 남았으면 고를 것이 없다. */
     val hasChoice: Boolean get() = remainingBytes > 0

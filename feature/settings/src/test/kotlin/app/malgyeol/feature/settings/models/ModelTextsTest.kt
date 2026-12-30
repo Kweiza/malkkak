@@ -2,6 +2,7 @@ package app.malgyeol.feature.settings.models
 
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import app.malgyeol.core.modelmanager.InstallActivity.Verifying
 import app.malgyeol.core.modelmanager.InstallActivity.Waiting
 import app.malgyeol.core.modelmanager.InstallActivity.Waiting.Why
 import app.malgyeol.core.modelmanager.InstallRequest
@@ -36,7 +37,16 @@ class ModelTextsTest {
         assertWaiting(Why.RETRY, wifiOnly = false, Reach.MOBILE, R.string.models_waiting_retry, isHeldUp = true)
         assertWaiting(Why.RETRY, wifiOnly = true, Reach.MOBILE, R.string.models_waiting_wifi, isHeldUp = true)
         assertWaiting(Why.TURN, wifiOnly = true, Reach.MOBILE, R.string.models_waiting_next, isHeldUp = false)
+        // 고른 파일에서 옮기는 일도 연결과 상관없다.
+        assertWaiting(Why.YIELDING, wifiOnly = true, Reach.NONE, R.string.models_waiting_recording, isHeldUp = false)
         // 알림은 지금 연결을 모른다.
         assertWaiting(Why.START, wifiOnly = true, reach = null, R.string.models_waiting, isHeldUp = false)
+    }
+
+    @Test
+    fun `녹음에 비켜 주는 확인을 하고 있다고 말하지 않는다`() {
+        assertThat(resources.activityText(Verifying(0, 10, isYielding = true), request = null, reach = null))
+            .isEqualTo(resources.getString(R.string.models_verifying_later))
+        assertThat(resources.activityText(Verifying(5, 10), request = null, reach = null)).isEqualTo(resources.getString(R.string.models_verifying, 50))
     }
 }

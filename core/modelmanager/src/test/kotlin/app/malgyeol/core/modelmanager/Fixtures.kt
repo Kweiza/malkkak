@@ -19,6 +19,8 @@ import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -30,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -171,6 +174,11 @@ internal class FakeJobs : InstallJobs {
         }
     }
 
+    /** 시스템이 돌던 작업을 거둔다. 맡긴 일은 목록에 남지만 언제 다시 띄울지는 모른다. */
+    fun stop(id: ModelId) {
+        running.remove(id)?.cancel()
+    }
+
     override fun cancel(id: ModelId) {
         calls += null
         scheduled -= id
@@ -186,10 +194,20 @@ internal class FakeJobs : InstallJobs {
 }
 
 /** 앱 한 벌. [restart] 는 같은 디스크로 다시 뜬 앱이다. */
-internal class TestApp(val root: File, vararg specs: ModelSpec, origin: ModelOrigin = ModelOrigin("http://unused.invalid/")) : AutoCloseable {
+internal class TestApp(
+    val root: File,
+    vararg specs: ModelSpec,
+    origin: ModelOrigin = ModelOrigin("http://unused.invalid/"),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val urgentBytesPerSecond: Long = 20_000_000,
+) : AutoCloseable {
     val space = FakeSpace()
     val files = FakeFiles()
     val jobs = FakeJobs()
+
+    /** 녹음처럼 모델을 읽는 일보다 급한 일이 있는가. */
+    val isUrgent = MutableStateFlow(false)
+    private val urgent = UrgentWork(isUrgent)
     var catalog = ModelCatalog(specs.toList())
     var origin = origin
 
@@ -205,8 +223,8 @@ internal class TestApp(val root: File, vararg specs: ModelSpec, origin: ModelOri
 
     private fun boot() {
         val store = ModelStore(root)
-        val installer = ModelInstaller(store, space, retryDelaysMillis = listOf(1, 1, 1), nanoTime = { nanoTime() })
-        manager = ModelManager(catalog, store, installer, space, files, jobs, origin, scope, Dispatchers.IO)
+        val installer = ModelInstaller(store, space, urgent, urgentBytesPerSecond, retryDelaysMillis = listOf(1, 1, 1), nanoTime = { nanoTime() })
+        manager = ModelManager(catalog, store, installer, space, files, jobs, origin, urgent, scope, io)
         jobs.manager = manager
     }
 
@@ -237,6 +255,17 @@ internal class TestApp(val root: File, vararg specs: ModelSpec, origin: ModelOri
         jobs.die()
         scope.cancel()
     }
+}
+
+/** 바쁜 기기처럼 일마다 3ms 까지 늦게 시작한다. 좁은 틈의 경합이 몇 번 만에 드러난다. */
+internal class LateDispatcher : CoroutineDispatcher(), AutoCloseable {
+    private val threads = Executors.newScheduledThreadPool(8)
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        threads.schedule(block, Random.nextLong(3_000), TimeUnit.MICROSECONDS)
+    }
+
+    override fun close() { threads.shutdownNow() }
 }
 
 /** 맡은 일을 시험이 돌리라고 할 때만 돌린다. */

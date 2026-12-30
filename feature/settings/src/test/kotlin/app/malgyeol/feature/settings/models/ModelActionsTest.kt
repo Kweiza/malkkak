@@ -4,6 +4,7 @@ import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallProblem
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
 import app.malgyeol.core.modelmanager.InstallRequest
+import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -42,6 +43,38 @@ class ModelActionsTest {
         assertThat(status(InstallActivity.Receiving(1, 2, 0)).actions(true)).containsExactly(ModelAction.PAUSE)
         assertThat(status(InstallActivity.Waiting(1, 2)).actions(true)).containsExactly(ModelAction.PAUSE)
         assertThat(status(InstallActivity.Verifying(1, 2)).actions(true)).isEmpty()
+    }
+
+    @Test
+    fun `녹음이 끝나기를 기다리는 모델은 지울 수 있다`() {
+        val held = InstallActivity.Verifying(0, 2, isYielding = true)
+        assertThat(status(held).actions(true)).containsExactly(ModelAction.DISCARD)
+        val installed = installed(ModelId.ASR_Q8)
+        assertThat(installed.copy(activity = held).actions(true)).containsExactly(ModelAction.DELETE)
+        // 새 판을 다 받아 둔 것이면 지울 것은 받은 것뿐이다. 쓰고 있는 옛 판은 남긴다.
+        assertThat(installed(ModelId.ASR_Q8, sha256 = "옛 판").copy(activity = held).actions(true)).containsExactly(ModelAction.DISCARD)
+    }
+
+    @Test
+    fun `다 모으고도 멈춘 것은 연결을 묻지 않고 확인한다`() {
+        val full = InstallActivity.Stopped(2, 2, InstallProblem(Kind.STORAGE_FAILED))
+        assertThat(status(full).actions(true)).containsExactly(ModelAction.CHECK, ModelAction.DISCARD).inOrder()
+        assertThat(status(full).actions(false)).containsExactly(ModelAction.CHECK, ModelAction.DISCARD).inOrder()
+    }
+
+    @Test
+    fun `홈은 확인하는 모델을 빼고, 덜 받은 모델을 두고 말한다`() {
+        val checking = status(InstallActivity.Verifying(0, 2, isYielding = true), ModelId.DIARIZATION)
+        val receiving = receiving(ModelId.ASR_Q8, 1, wifiOnly = true)
+        val waiting = receiving.copy(activity = InstallActivity.Waiting(1, 2))
+        fun state(vararg models: ModelStatus) = models.toList().homeState(Reach.MOBILE)
+        assertThat(state(checking)).isEqualTo(HomeState.CHECKING)
+        assertThat(state(checking, stopped(null))).isEqualTo(HomeState.STOPPED)
+        assertThat(state(checking, receiving)).isEqualTo(HomeState.RECEIVING)
+        assertThat(state(checking, waiting)).isEqualTo(HomeState.HELD_UP)
+        assertThat(state(receiving, stopped(null))).isEqualTo(HomeState.RECEIVING)
+        // 다 받은 것은 연결을 바꿀 것도 없다.
+        assertThat(listOf(checking, receiving, stopped(null)).receiving()).containsExactly(receiving)
     }
 
     @Test

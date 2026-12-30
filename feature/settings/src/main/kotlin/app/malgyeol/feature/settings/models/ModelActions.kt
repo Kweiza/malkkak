@@ -29,8 +29,17 @@ internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
     return when (val now = activity) {
         is InstallActivity.Waiting, is InstallActivity.Receiving ->
             listOfNotNull(ModelAction.CHANGE_NETWORK.takeIf { request is InstallRequest.Download }, ModelAction.PAUSE)
-        is InstallActivity.Verifying -> emptyList()
-        is InstallActivity.Stopped -> receive(
+        is InstallActivity.Verifying -> when {
+            // 몇 초면 끝난다.
+            !now.isYielding -> emptyList()
+            // 긴 녹음이 끝날 때까지 기다릴 수도 있다. 그동안 지울 길을 남긴다.
+            installed == null || hasUpdate -> listOf(ModelAction.DISCARD)
+            else -> listOf(ModelAction.DELETE)
+        }
+        is InstallActivity.Stopped -> if (now.doneBytes == now.totalBytes) {
+            // 다 모았으니 어느 연결로 받을지 물을 것이 없다.
+            listOf(ModelAction.CHECK, ModelAction.DISCARD)
+        } else receive(
             when (now.problem?.kind) {
                 null -> ModelAction.RESUME
                 InstallProblem.Kind.DAMAGED -> ModelAction.REPAIR
@@ -45,3 +54,27 @@ internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
         }
     }
 }
+
+/** 홈에 함께 놓이는 덜 끝난 모델들의 형편. */
+internal enum class HomeState(@param:StringRes val title: Int) {
+    RECEIVING(R.string.models_home_receiving),
+    HELD_UP(R.string.models_home_held_up),
+    STOPPED(R.string.models_home_stopped),
+    CHECKING(R.string.models_home_checking),
+}
+
+/** 다 받아 확인하는 것은 바꾸거나 멈출 것이 없다. 하나라도 덜 받은 것이 있으면 그것을 두고 정한다. */
+internal fun List<ModelStatus>.homeState(reach: Reach?): HomeState {
+    val receiving = receiving()
+    return when {
+        receiving.isNotEmpty() -> if (receiving.all { it.isHeldUp(reach) }) HomeState.HELD_UP else HomeState.RECEIVING
+        unchecked().isEmpty() -> HomeState.CHECKING
+        else -> HomeState.STOPPED
+    }
+}
+
+/** 받고 있거나 받을 때를 기다리는 것. */
+internal fun List<ModelStatus>.receiving(): List<ModelStatus> = unchecked().filter(ModelStatus::isInProgress)
+
+/** 다 받아 확인하는 것을 뺀 나머지. 연결을 고르거나 기다리는 것은 이것들의 일이다. */
+internal fun List<ModelStatus>.unchecked(): List<ModelStatus> = filter { it.activity !is InstallActivity.Verifying }

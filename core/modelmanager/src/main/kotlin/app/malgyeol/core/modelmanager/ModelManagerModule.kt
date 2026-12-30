@@ -28,6 +28,7 @@ internal object ModelManagerModule {
         @ApplicationContext context: Context,
         jobs: InstallJobs,
         origin: ModelOrigin,
+        urgent: UrgentWork,
         @ApplicationScope scope: CoroutineScope,
         @IoDispatcher io: CoroutineDispatcher,
     ): ModelManager {
@@ -35,7 +36,8 @@ internal object ModelManagerModule {
         val store = ModelStore(root)
         val space = DeviceSpace(context, root)
         return ModelManager(
-            ModelCatalog.bundled(Build.SOC_MODEL), store, ModelInstaller(store, space), space, ContentFiles(context), jobs, origin, scope, io,
+            ModelCatalog.bundled(Build.SOC_MODEL), store, ModelInstaller(store, space, urgent), space, ContentFiles(context), jobs, origin,
+            urgent, scope, io,
         )
     }
 
