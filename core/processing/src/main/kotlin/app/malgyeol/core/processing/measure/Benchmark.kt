@@ -99,6 +99,7 @@ class Benchmark @Inject constructor(
                     speechModel, speech,
                     // 앱에 든 소리는 한국어다. 다른 말로 풀면 정답과 견줄 수 없다.
                     if (audio is BenchmarkAudio.Sample) "ko" else defaults.language, defaults.style,
+                    rehearsMissed = defaults.rehearsMissed,
                 ),
             ),
             speechModel, speech, { onProgress(RunStage.TRANSCRIBE, it) },

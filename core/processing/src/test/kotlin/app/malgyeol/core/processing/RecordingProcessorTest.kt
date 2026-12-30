@@ -852,6 +852,31 @@ class RecordingProcessorTest {
     }
 
     @Test
+    fun `빠진 말을 다시 듣기로 한 전사는 어디서 끊겨도 끝까지 다시 듣고, 되찾은 단어를 그대로 적는다`() = runBlocking<Unit> {
+        enqueue("한 번에", TranscriptOptions(rehearsMissed = true))
+        processor().drain()
+        val expected = processing.words("한 번에")
+        assertThat(expected.map { it.isRecovered }).containsExactly(false, true, false, false, true).inOrder()
+        for (made in 1..4) {
+            val id = "끊김 $made"
+            enqueue(id, TranscriptOptions(rehearsMissed = true))
+            transcriber.hangAfter = made
+            val process = launch(Dispatchers.Default) { processor().drain() }
+            withTimeout(20_000) { transcriber.hung.await() }
+            process.cancelAndJoin()
+            transcriber.reset()
+            log.clear()
+            processing.requeueLeftBehind(now = 1)
+            processor().drain()
+            assertThat(log.filter { it.startsWith("전사 열기") }).containsExactly("전사 열기 ${made * 16_000}")
+            assertThat(processing.words(id)).isEqualTo(expected)
+        }
+        enqueue("끔")
+        processor().drain()
+        assertThat(processing.words("끔").none { it.isRecovered }).isTrue()
+    }
+
+    @Test
     fun `이어서 할 때 단어의 지문이 다르면 지금 단어장으로 처음부터 한다`() = runBlocking<Unit> {
         register("Figma")
         enqueue("a")

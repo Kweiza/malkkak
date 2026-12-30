@@ -57,7 +57,7 @@ fun transcriptStatements(
                 add(pieceOf(piece, line.startMillis, line.endMillis, line.text, isFailed = false))
                 val first = word
                 for ((start, text) in line.words) {
-                    add("INSERT INTO words VALUES (1, $word, $piece, $start, ${start + Spoken.WORD_MILLIS}, ${text.quoted()}, 'ALIGNER')")
+                    add("INSERT INTO words (run_id, ordinal, piece, start_ms, end_ms, text, time_source) VALUES (1, $word, $piece, $start, ${start + Spoken.WORD_MILLIS}, ${text.quoted()}, 'ALIGNER')")
                     add("INSERT INTO word_speakers VALUES (1, $word, ${line.slot + 1}, 0.9, ${if (line.isUncertain) 1 else 0}, 0, NULL)")
                     word++
                 }
@@ -132,7 +132,7 @@ fun markerStatements(recording: String, vararg markers: Pair<Int, String?>): Lis
 }
 
 /** 지금 앱의 DB 버전. */
-const val LATEST = 7
+const val LATEST = 8
 
 private const val SCHEMAS = "app.malgyeol.core.database.MalgyeolDatabase"
 /** [seedRecording] 이 심는 녹음의 id. */

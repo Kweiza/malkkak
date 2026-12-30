@@ -98,9 +98,16 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
             recordingId = recordingId, stage = stage, state = state, pauseReason = holdFor, createdAt = now, updatedAt = now,
         )
         return listOfNotNull(
-            run(RunStage.TRANSCRIBE).copy(language = options.language, style = options.style, usesWords = options.usesWords),
+            run(RunStage.TRANSCRIBE).copy(
+                language = options.language, style = options.style, usesWords = options.usesWords, rehearsMissed = options.rehearsMissed,
+            ),
             run(RunStage.DIARIZE).takeIf { options.hasSpeakers },
         )
+    }
+
+    /** 줄을 세울 때 고른 것. [runsFor] 가 적은 것을 되읽는다. 세운 적이 없으면 null. */
+    suspend fun options(recordingId: String): TranscriptOptions? = run(recordingId, RunStage.TRANSCRIBE)?.let {
+        TranscriptOptions(it.language, checkNotNull(it.style), hasDiarization(recordingId), it.usesWords, it.rehearsMissed)
     }
 
     /** [stage] 의 줄. 세운 적이 없으면 null. */
@@ -195,7 +202,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
                 piece.words.map {
                     WordEntity(
                         runId, ordinal = 0, piece = 0, startMillis = it.startMillis, endMillis = it.endMillis,
-                        text = it.text, timeSource = WordTimeSource.ALIGNER,
+                        text = it.text, timeSource = WordTimeSource.ALIGNER, isRecovered = it.isRecovered,
                     )
                 },
                 piece.changes.map {
@@ -242,7 +249,7 @@ class ProcessingRepository @Inject constructor(database: MalgyeolDatabase) {
 
     /** 전사 단계가 낸 단어. 순서가 [Attribution] 의 순서다. */
     suspend fun words(recordingId: String): List<RecognizedWord> =
-        dao.words(transcription(recordingId)).map { RecognizedWord(it.text, it.startMillis, it.endMillis) }
+        dao.words(transcription(recordingId)).map { RecognizedWord(it.text, it.startMillis, it.endMillis, it.isRecovered) }
 
     fun activity(runId: Long): Flow<SpeakerActivity> = flow {
         var after = -1L

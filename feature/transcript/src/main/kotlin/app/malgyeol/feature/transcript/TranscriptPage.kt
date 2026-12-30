@@ -25,6 +25,16 @@ internal data class TranscriptRow(
     val startMillis: Long,
 ) {
     val key: String = "${line.id}-$part"
+
+    /** 다시 들어 되찾은 말. 이어진 낱말은 한 덩어리다. */
+    val recovered: List<String> = buildList {
+        var at = 0
+        while (at < spans.size) {
+            val end = (at until spans.size).firstOrNull { !spans[it].span.isRecovered } ?: spans.size
+            if (end > at) add(text.substring(spans[at].start, spans[end - 1].end))
+            at = end + 1
+        }
+    }
 }
 
 /** [start] 부터 [end] 앞까지가 칸의 글에서 이 토막의 자리다. */
@@ -59,6 +69,7 @@ internal class TranscriptPage(val transcript: Transcript, val version: Transcrip
     val hasUncertain: Boolean = rows.any { row -> row.spans.any { row.line.isDim(it.span) } }
     val hasOverlap: Boolean = rows.any { row -> row.spans.any { it.span.isOverlapped } }
     val hasWords: Boolean = rows.any { it.words.isNotEmpty() }
+    val hasRecovered: Boolean = rows.any { it.recovered.isNotEmpty() }
 
     fun line(id: Long?): TranscriptLine? = lineById[id]
 

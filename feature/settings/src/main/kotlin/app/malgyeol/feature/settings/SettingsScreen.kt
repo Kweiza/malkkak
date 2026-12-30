@@ -217,6 +217,10 @@ private fun Transcription(
             stringResource(R.string.settings_speakers_title), stringResource(R.string.settings_speakers_body), defaults.hasSpeakers,
         ) { isOn -> onDefaults { copy(hasSpeakers = isOn) } }
         PanelDivider()
+        SwitchRow(
+            stringResource(R.string.settings_rehear_title), stringResource(R.string.settings_rehear_body), defaults.rehearsMissed,
+        ) { isOn -> onDefaults { copy(rehearsMissed = isOn) } }
+        PanelDivider()
         LinkRow(
             stringResource(R.string.settings_words_title),
             if (wordCount == 0) stringResource(R.string.settings_words_none) else stringResource(R.string.settings_words_count, wordCount),

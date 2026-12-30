@@ -36,7 +36,7 @@
 
     <string name="transcript_percent">%1$d%%</string>
     <string name="transcript_playback_title">녹음 듣는 중</string>
-    <string name="transcript_cancelled_body">멈춘 곳까지는 저장되어 있어요.</string>
+    <string name="transcript_cancelled_body">저장한 곳부터 이어서 할 수 있어요.</string>
     <string name="transcript_no_speech">들리는 말이 없었어요</string>
 
     <string name="transcript_failure_model_missing">이 일에 쓰는 모델이 기기에 없어요. 모델을 설치한 뒤 이어서 할 수 있어요.</string>
@@ -53,11 +53,14 @@
     <string name="transcript_legend_words">점선을 그은 말은 자주 쓰는 단어로 바꿔 적은 곳이에요. 누르면 원래 들린 말을 볼 수 있어요.</string>
     <string name="transcript_legend_overlapped">밑줄은 여러 사람이 함께 말한 부분이에요. 묻힌 말은 글에 없을 수 있어요.</string>
 
+    <string name="transcript_legend_recovered">기울어진 글자는 빠져 있던 것을 다시 들어 찾은 말이에요. 작게 들린 말이라 다른 말보다 자주 틀려요. 들어 보고 확인해 주세요.</string>
     <string name="transcript_overlapped">함께 말함</string>
     <string name="transcript_overlapped_with">함께 말함: %1$s</string>
     <string name="transcript_edited">고침</string>
     <string name="transcript_removed_line">지운 줄이에요.</string>
     <string name="transcript_spoken_uncertain">누가 한 말인지 확실하지 않은 부분이 있어요</string>
+    <string name="transcript_spoken_recovered">다시 들어 찾은 말: %1$s</string>
+    <string name="transcript_spoken_recovered_all">모두 다시 들어 찾은 말이에요</string>
     <string name="transcript_play_from_here">여기부터 듣기</string>
     <string name="transcript_line_more">%1$s 줄 더 보기</string>
 

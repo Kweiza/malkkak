@@ -2,8 +2,19 @@ package app.malgyeol.core.engine.jni
 
 /** 받아 적은 구간을 차례로 받는다. 전사를 부른 스레드에서 불리고, 돌아가야 다음으로 간다. */
 internal interface PieceSink {
-    /** @param times 단어마다 시작, 끝(ms) */
-    fun onPiece(beginSample: Long, endSample: Long, text: String, words: Array<String>, times: LongArray, isFailed: Boolean)
+    /**
+     * @param times 단어마다 시작, 끝(ms)
+     * @param recovered 단어마다, 빠진 말을 다시 들어 되찾은 것인가
+     */
+    fun onPiece(
+        beginSample: Long,
+        endSample: Long,
+        text: String,
+        words: Array<String>,
+        times: LongArray,
+        recovered: BooleanArray,
+        isFailed: Boolean,
+    )
 
     /** 바로 앞 구간에서 등록한 단어로 바꿔 적은 자리. 시각을 맞추지 못했으면 [firstWord] 가 음수다. */
     fun onWordChange(word: String, original: String, start: Int, end: Int, firstWord: Int, wordCount: Int, scoreGap: Float)
@@ -61,6 +72,7 @@ internal object AsrNative {
         wavPath: String,
         language: String,
         style: Int,
+        rehearsMissed: Boolean,
         startSample: Long,
         words: Long,
         token: Long,

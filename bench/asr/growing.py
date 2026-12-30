@@ -8,7 +8,7 @@
         --out <폴더> --windows 240 random:1 -- <16kHz 16비트 모노 WAV>...
 
 --windows 는 미리 풀 때 주는 길이다. 초로 적거나 random:<씨앗>(36~300초)으로 적는다.
-조각, 글, 단어, 시각, 자주 쓰는 단어로 바꾼 곳이 하나라도 다르면 1 로 끝난다.
+조각, 글, 단어, 시각, 자주 쓰는 단어로 바꾼 곳, 다시 들어 되찾은 곳이 하나라도 다르면 1 로 끝난다.
 """
 
 from __future__ import annotations
@@ -148,11 +148,11 @@ def main() -> None:
             scratch.unlink()
             (options.out / f"{name}.{kind.replace(':', '')}.json").write_text(json.dumps(grown, ensure_ascii=False))
             words = sum(len(piece["words"]) for piece in whole)
-            changes = sum(len(piece["changes"]) for piece in whole)
+            changes, recovered = (sum(len(piece[name]) for piece in whole) for name in ("changes", "recovered"))
             verdict = "같다" if grown == whole else "다르다"
             is_same &= grown == whole
             print(
-                f"{name} {kind}: {verdict}. 조각 {len(whole)}, 단어 {words}, 바꾼 곳 {changes},"
+                f"{name} {kind}: {verdict}. 조각 {len(whole)}, 단어 {words}, 바꾼 곳 {changes}, 되찾은 곳 {recovered},"
                 f" 미리 {runs}번, 버린 조각 {wasted}",
                 flush=True,
             )

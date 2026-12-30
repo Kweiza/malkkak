@@ -11,6 +11,8 @@ parcelable TranscribeCall {
     /** 언어 코드 또는 "auto". */
     String language;
     boolean isCleanStyle;
+    /** 글이 빠진 자리를 다시 듣는다. */
+    boolean rehearsMissed;
     long startSample;
     /** 녹음하는 중인 소리다. 녹음에 CPU 를 양보한다. */
     boolean isGrowing;

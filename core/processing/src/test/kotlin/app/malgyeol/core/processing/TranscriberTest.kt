@@ -114,6 +114,17 @@ class TranscriberTest {
     }
 
     @Test
+    fun `NPU 가 실패해 CPU 로 이어도 빠진 말을 다시 듣는 것은 같다`() {
+        engine.npuFailsAfter = 3
+        for (rehears in listOf(true, false)) {
+            engine.requests.clear()
+            runBlocking { transcriber.transcribe(request(seconds(20)).copy(rehearsMissed = rehears)).toList() }
+            assertThat(engine.requests.map { it.device to it.rehearsMissed })
+                .containsExactly(ComputeDevice.NPU to rehears, ComputeDevice.CPU to rehears).inOrder()
+        }
+    }
+
+    @Test
     fun `NPU 로 하던 엔진이 죽거나 메모리가 모자라도 CPU 로 잇고, 모델을 다시 확인하는 것은 NPU 가 실패했을 때뿐이다`() {
         engine.npuFailsAfter = 2
         for (failure in listOf(EngineFailure.ENGINE_DIED, EngineFailure.OUT_OF_MEMORY, EngineFailure.INFERENCE_FAILED)) {

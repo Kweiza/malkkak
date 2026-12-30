@@ -50,6 +50,7 @@ internal class RemoteTranscriptionEngine @Inject constructor(
             it.audioPath = request.audio.file.path
             it.language = request.language ?: "auto"
             it.isCleanStyle = request.style == TranscriptStyle.CLEAN
+            it.rehearsMissed = request.rehearsMissed
             it.startSample = request.startSample
             it.isGrowing = request.audio.isGrowing
             it.words = words
@@ -155,7 +156,7 @@ private fun PieceMessage.toPiece() = TranscriptPiece(
     beginSample = beginSample,
     endSample = endSample,
     text = text,
-    words = words.mapIndexed { i, word -> RecognizedWord(word, times[2 * i], times[2 * i + 1]) },
+    words = words.mapIndexed { i, word -> RecognizedWord(word, times[2 * i], times[2 * i + 1], recovered[i]) },
     isFailed = isFailed,
     changes = changes.map {
         WordChange(it.word, it.original, it.start, it.end, it.firstWord.takeIf { first -> first >= 0 }, it.wordCount, it.scoreGap)

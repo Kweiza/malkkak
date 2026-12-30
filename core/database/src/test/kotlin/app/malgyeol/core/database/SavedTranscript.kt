@@ -24,12 +24,12 @@ internal data class Said(val slot: Int?, val text: String)
 /** 확실하고 겹치지 않은 단어. */
 internal fun plainSpeaker(slot: Int?) = WordSpeaker(slot, 0.9f, isUncertain = false, isOverlapped = false, otherSlot = null)
 
-/** 녹음 행을 만들고 전사까지 끝낸다. 단어는 1초마다 하나씩이다. 화자는 아직 나누지 않았다. */
-internal suspend fun MalgyeolDatabase.saveText(id: String, lines: List<Said>, title: String = id, options: TranscriptOptions = TranscriptOptions(), changes: List<Heard> = emptyList()) {
+/** 녹음 행을 만들고 전사까지 끝낸다. 단어는 1초마다 하나씩이고 [recovered] 번째는 다시 들어 되찾은 것이다. 화자는 아직 나누지 않았다. */
+internal suspend fun MalgyeolDatabase.saveText(id: String, lines: List<Said>, title: String = id, options: TranscriptOptions = TranscriptOptions(), changes: List<Heard> = emptyList(), recovered: Set<Int> = emptySet()) {
     RecordingRepository(this, ProcessSession("시험"), RecordingFiles(File("없음")), Dispatchers.IO)
         .begin(NewRecording(id, title, 0, null, 48_000, 1))
     val processing = ProcessingRepository(this)
-    val words = lines.flatMap { it.text.split(' ') }.mapIndexed { i, text -> RecognizedWord(text, i * 1_000L, i * 1_000L + 800) }
+    val words = lines.flatMap { it.text.split(' ') }.mapIndexed { i, text -> RecognizedWord(text, i * 1_000L, i * 1_000L + 800, i in recovered) }
     processing.enqueue(id, options, now = 0)
     val run = checkNotNull(processing().run(id, RunStage.TRANSCRIBE))
     processing.savePieces(run.id, listOf(pieceOf(words, changes)), 160_000, CPU, now = 1)
@@ -43,9 +43,10 @@ internal suspend fun MalgyeolDatabase.saveTranscript(
     lines: List<Said>,
     title: String = id,
     changes: List<Heard> = emptyList(),
+    recovered: Set<Int> = emptySet(),
     speakerOf: (word: Int, slot: Int?) -> WordSpeaker = { _, slot -> plainSpeaker(slot) },
 ) {
-    saveText(id, lines, title, changes = changes)
+    saveText(id, lines, title, changes = changes, recovered = recovered)
     val processing = ProcessingRepository(this)
     processing.finishDiarization(checkNotNull(processing().run(id, RunStage.DIARIZE)), attributionOf(lines, speakerOf), now = 3)
 }

@@ -346,6 +346,27 @@ class TranscriptFlowTest {
         return app.readAppFile(app.appFiles("cache/exports -type f")).replace("\r", "")
     }
 
+    /** 글자의 모양은 화면에서만 보이므로, 같은 것을 읽어 주는 말로 본다. */
+    @Test
+    fun 다시_들어_찾은_말은_알아볼_수_있고_고치면_그_말의_표시만_없어진다() {
+        open(then = listOf("UPDATE words SET is_recovered = 1 WHERE start_ms IN (11000, 11500) OR piece = 2"))
+        assertThat(stateOf(ORIGINAL)).isEqualTo("다시 들어 찾은 말: 일정을 말하겠습니다")
+        app.scrollToText(THIRD)
+        assertThat(stateOf(THIRD)).isEqualTo("모두 다시 들어 찾은 말이에요")
+
+        val edited = ORIGINAL.replace("말하겠습니다", "말씀드리겠습니다")
+        app.scrollBackTo(By.text(ORIGINAL))
+        edit("10초", edited)
+        assertThat(stateOf(edited)).isEqualTo("다시 들어 찾은 말: 일정을")
+        app.forceStop()
+        openAgain()
+        assertThat(stateOf(edited)).isEqualTo("다시 들어 찾은 말: 일정을")
+        app.tapText("원문")
+        assertThat(stateOf(ORIGINAL)).isEqualTo("다시 들어 찾은 말: 일정을 말하겠습니다")
+    }
+
+    private fun stateOf(line: String): String = app.on(By.text(line)) { it.accessibilityNodeInfo.stateDescription.toString() }
+
     @Test
     fun 버전_1_의_DB_를_열면_고친_글과_기록과_합친_화자가_그대로다() {
         val byDictionary = "저는 대시보드 일정을 말하겠습니다 배포는 다음 주입니다"

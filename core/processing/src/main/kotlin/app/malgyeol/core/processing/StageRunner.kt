@@ -51,6 +51,7 @@ class StageRunner @Inject constructor(
         RunStage.TRANSCRIBE -> {
             val request = TranscriptionRequest(
                 model, audio, run.language, run.style ?: TranscriptStyle.VERBATIM, from.nextSample, words(run, from),
+                rehearsMissed = run.rehearsMissed,
             )
             // 앞부분을 다른 장치가 했어도 잇는다. decoder 와 구간을 나누는 자리가 같아 글이 겹치거나 빠지지 않는다.
             val events = transcriber.transcribe(request, mayUseNpu = run.npuFailures < MAX_NPU_FAILURES)

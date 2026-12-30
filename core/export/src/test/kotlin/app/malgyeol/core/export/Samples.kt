@@ -74,7 +74,8 @@ private fun meetingWith(version: TextVersion, numbers: ExportUtterance) = docume
         word.copy(isOverlapped = index == 2, isSpeakerUncertain = index >= 4)
     },
     spoken(5_900, "아, 잠깐만요", person(2, isUncertain = true)),
-    spoken(9_000, "- 그건 # 제가 1. 확인 [해] 볼게요_", ExportSpeaker.Unknown),
+    // 뒤의 두 단어는 빠졌던 것을 다시 들어 되찾은 말이다. JSON 에만 그렇다고 적힌다.
+    spoken(9_000, "- 그건 # 제가 1. 확인 [해] 볼게요_", ExportSpeaker.Unknown) { index, word -> word.copy(isRecovered = index >= 6) },
     numbers,
     // 글은 있지만 단어마다의 시각을 맞추지 못했다.
     untimed(20_000, 24_000, person(2), "시각을 맞추지 못한 말입니다"),

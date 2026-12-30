@@ -55,19 +55,19 @@ class StoredTranscriptsTest {
         ).inOrder()
     }
 
-    private fun word(text: String, start: Long, isUncertain: Boolean = false) =
-        LineWord(text, start, start + 400, isSpeakerUncertain = isUncertain, isOverlapped = false)
+    private fun word(text: String, start: Long, isUncertain: Boolean = false, isRecovered: Boolean = false) =
+        LineWord(text, start, start + 400, isSpeakerUncertain = isUncertain, isOverlapped = false, isRecovered = isRecovered)
 
     @Test
     fun `고친 말은 화면과 같은 토막으로 옮기고 끼워 넣은 말에는 시각이 없다`() {
-        val words = listOf(word("가", 1_000), word("나", 1_400, isUncertain = true), word("다", 1_800))
+        val words = listOf(word("가", 1_000), word("나", 1_400, isUncertain = true, isRecovered = true), word("다", 1_800, isRecovered = true))
         val utterance = exported(line(LineSpeaker.Unknown, text = "가 새 말 다 끝", original = "가 나 다", words = words)).utterances.single()
         assertThat(utterance.isEdited).isTrue()
         assertThat(utterance.text).isEqualTo("가 새 말 다 끝")
         assertThat(utterance.spans).containsExactly(
             ExportSpan("가", ExportTime(1_000, 1_400)),
             ExportSpan("새 말", ExportTime(1_400, 1_800), isEdited = true, isSpeakerUncertain = true),
-            ExportSpan("다", ExportTime(1_800, 2_200)),
+            ExportSpan("다", ExportTime(1_800, 2_200), isRecovered = true),
             ExportSpan("끝", time = null, isEdited = true),
         ).inOrder()
     }

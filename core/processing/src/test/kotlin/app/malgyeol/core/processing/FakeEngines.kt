@@ -100,6 +100,7 @@ internal abstract class FakeEngine(private val name: String, private val log: Mu
     }
 }
 
+/** 빠진 말을 다시 들으라고 하면 세 단어마다 하나는 되찾은 것이라고 한다. */
 internal class FakeTranscriber(log: MutableList<String>) : FakeEngine("전사", log), TranscriptionEngine {
     val devices = mutableListOf<ComputeDevice>()
     val words = mutableListOf<List<ListedWord>>()
@@ -111,7 +112,8 @@ internal class FakeTranscriber(log: MutableList<String>) : FakeEngine("전사", 
     override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
         devices += request.device
         words += request.words
-        val settings = if (request.words.isEmpty()) settings else "$settings,words=$rules/${request.words}"
+        val settings = settings + (if (request.rehearsMissed) ",rehear" else "") +
+            if (request.words.isEmpty()) "" else ",words=$rules/${request.words}"
         val isOnNpu = request.device == ComputeDevice.NPU
         fun failAt(second: Int) {
             if (isOnNpu && npuFailsAt?.let { second >= it } == true) throw EngineException(EngineFailure.NPU_FAILED, "시험")
@@ -121,7 +123,7 @@ internal class FakeTranscriber(log: MutableList<String>) : FakeEngine("전사", 
             failAt(second)
             val end = (second + 1) * 16_000L
             val sound = if (isListening) ":${heard(request.audio, second)}" else ""
-            val word = RecognizedWord("w$second$sound", second * 1_000L, second * 1_000L + 500)
+            val word = RecognizedWord("w$second$sound", second * 1_000L, second * 1_000L + 500, isRecovered = request.rehearsMissed && second % 3 == 1)
             EngineEvent.Chunk(listOf(TranscriptPiece(end - 16_000, end, word.text, listOf(word))), ResumePoint(end), placement)
         }
     }

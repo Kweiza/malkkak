@@ -82,4 +82,4 @@ private fun TranscriptLine.toExport() = ExportUtterance(
 private fun Speaker.toExport(isUncertain: Boolean) = ExportSpeaker.Person(number, name, isUncertain)
 
 private fun LineSpan.toExport() =
-    ExportSpan(text, time?.let { ExportTime(it.startMillis, it.endMillis) }, isEdited, isSpeakerUncertain, isOverlapped)
+    ExportSpan(text, time?.let { ExportTime(it.startMillis, it.endMillis) }, isEdited, isSpeakerUncertain, isOverlapped, isRecovered)

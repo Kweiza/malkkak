@@ -229,6 +229,10 @@ class ProcessingTest {
         assertThat(transcribed("화자")).isEqualTo(0)
         assertThat(repository.hasDiarization("화자")).isFalse()
 
+        record("다시 듣기") { startEarly("다시 듣기"); settings.changeDefaults { copy(rehearsMissed = true) } }
+        assertThat(transcribed("다시 듣기")).isEqualTo(0)
+        assertThat(repository.options("다시 듣기")!!.rehearsMissed).isTrue()
+
         record("단어") { startEarly("단어"); dictionary.save(Term(0, "Figma", emptyList(), null)) }
         assertThat(transcribed("단어")).isEqualTo(0)
         record("같은 단어") { startEarly("같은 단어", dictionary.listedFor("같은 단어")) }
@@ -316,16 +320,14 @@ class ProcessingTest {
     }
 
     @Test
-    fun `직접 시작할 때도 설정의 언어와 화자 나누기를 쓴다`() = runBlocking<Unit> {
-        settings.changeDefaults { TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false) }
+    fun `직접 시작할 때도 시작할 때 고르지 않는 것은 설정에서 고른 대로 한다`() = runBlocking<Unit> {
+        settings.changeDefaults { TranscriptDefaults(SpokenLanguage.ENGLISH, TranscriptStyle.VERBATIM, hasSpeakers = false, rehearsMissed = true) }
         save("a")
         usableBytes = 0 // 잃을 것이 없는 첫 전사는 줄을 세운다. 모자라면 처리기가 까닭과 함께 실패로 남긴다.
         processing.start("a", StartChoice(TranscriptStyle.CLEAN, usesWords = false), refusals::add)
         settle()
-        val run = checkNotNull(repository.next())
-        assertThat(run.language).isEqualTo("en")
-        assertThat(run.style).isEqualTo(TranscriptStyle.CLEAN)
-        assertThat(repository.hasDiarization("a")).isFalse()
+        assertThat(repository.options("a"))
+            .isEqualTo(TranscriptOptions("en", TranscriptStyle.CLEAN, hasSpeakers = false, usesWords = false, rehearsMissed = true))
         assertThat(refusals).isEmpty()
     }
 
@@ -477,7 +479,9 @@ class ProcessingTest {
     fun `잇달아 바꾼 설정이 서로를 되돌리지 않는다`() = runBlocking<Unit> {
         settings.changeDefaults { copy(style = TranscriptStyle.CLEAN) }
         settings.changeDefaults { copy(hasSpeakers = false) }
-        assertThat(settings.defaults.first()).isEqualTo(TranscriptDefaults(SpokenLanguage.KOREAN, TranscriptStyle.CLEAN, hasSpeakers = false))
+        settings.changeDefaults { copy(rehearsMissed = true) }
+        assertThat(settings.defaults.first())
+            .isEqualTo(TranscriptDefaults(SpokenLanguage.KOREAN, TranscriptStyle.CLEAN, hasSpeakers = false, rehearsMissed = true))
     }
 
     private companion object {

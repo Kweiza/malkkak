@@ -77,6 +77,8 @@ data class LineWord(
     val isOverlapped: Boolean,
     /** 겹쳤을 때 함께 말한 사람. 모르면 null. */
     val otherSpeaker: Speaker? = null,
+    /** 처음 들을 때 빠져서 다시 들어 되찾았다. 작게 들린 말이라 다른 단어보다 자주 틀린다. */
+    val isRecovered: Boolean = false,
 )
 
 sealed interface LineSpeaker {

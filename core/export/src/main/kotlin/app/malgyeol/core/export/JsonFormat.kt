@@ -54,6 +54,7 @@ private fun ExportSpan.toJson(options: ExportOptions) = JsonSpan(
     isEdited = true.takeIf { isEdited },
     speakerUncertain = true.takeIf { options.includeSpeakers && isSpeakerUncertain },
     overlapped = true.takeIf { options.includeSpeakers && isOverlapped },
+    recovered = true.takeIf { isRecovered },
 )
 
 private fun ExportSpeaker.toJson(options: ExportOptions): JsonSpeaker = when (this) {
@@ -110,4 +111,6 @@ private class JsonSpan(
     @SerialName("is_edited") val isEdited: Boolean?,
     @SerialName("speaker_uncertain") val speakerUncertain: Boolean?,
     val overlapped: Boolean?,
+    /** 처음 들을 때 빠져서 다시 들어 되찾은 말. 다른 말보다 자주 틀린다. */
+    val recovered: Boolean?,
 )

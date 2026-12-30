@@ -95,6 +95,7 @@ enum class TranscriptStyle {
  * @property npuEncoder [device] 가 [ComputeDevice.NPU] 일 때만 있다. [model] 은 그때도 있어야 한다(decoder 를 거기서 읽는다).
  * @property language null 이면 자동으로 알아낸다.
  * @property words 받아 적을 때 알아듣게 할 단어. 이어서 할 때도 앞과 같은 것을 준다. 다르면 [EngineReport.settings] 가 달라진다.
+ * @property rehearsMissed 말소리가 있는데 글이 빠진 자리를 다시 듣는다. 되찾은 말은 [RecognizedWord.isRecovered] 다. 이어서 할 때는 [words] 와 같다.
  */
 data class TranscriptionRequest(
     val model: VerifiedModel,
@@ -105,6 +106,7 @@ data class TranscriptionRequest(
     val words: List<ListedWord> = emptyList(),
     val device: ComputeDevice = ComputeDevice.CPU,
     val npuEncoder: VerifiedModel? = null,
+    val rehearsMissed: Boolean = false,
 ) {
     init {
         require((device == ComputeDevice.NPU) == (npuEncoder != null)) { "$device 와 NPU 모델이 맞지 않는다" }
@@ -145,8 +147,12 @@ data class WordChange(
     val scoreGap: Float,
 )
 
-/** 모델이 들은 그대로의 단어. 다듬은 글은 여기 넣지 않는다. */
-data class RecognizedWord(val text: String, val startMillis: Long, val endMillis: Long)
+/**
+ * 모델이 들은 그대로의 단어. 다듬은 글은 여기 넣지 않는다.
+ *
+ * @property isRecovered 처음 들을 때 빠져서 다시 들어 되찾았다. 작게 들린 말이라 다른 단어보다 자주 틀린다.
+ */
+data class RecognizedWord(val text: String, val startMillis: Long, val endMillis: Long, val isRecovered: Boolean = false)
 
 data class DiarizationRequest(
     val model: VerifiedModel,

@@ -16,9 +16,9 @@ import app.malgyeol.core.database.model.NewRecording
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
 import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.database.model.RunState
 import app.malgyeol.core.database.model.Term
-import app.malgyeol.core.database.model.TranscriptOptions
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
@@ -187,7 +187,7 @@ class HeadStartTest {
     private suspend fun whole(format: PcmFormat, seconds: Double, seed: Int): List<Any> {
         val tape = Tape("기준 $seconds", format, seconds, seed).also { it.begin() }
         tape.finish()
-        processing.enqueue(tape.id, TranscriptOptions(), now = 0)
+        processing.enqueue(tape.id, settings.defaults.first().toOptions(), now = 0)
         App().processor.drain()
         return result(tape.id)
     }
@@ -392,6 +392,17 @@ class HeadStartTest {
         val run = processing.run("a", RunStage.TRANSCRIBE)!!
         assertThat(run.language).isEqualTo("en")
         assertThat(run.processedSamples).isEqualTo(717 * 16_000L)
+    }
+
+    @Test
+    fun `빠진 말을 다시 들으며 미리 하고 이은 것도 한꺼번에 한 것과 같다`() = runBlocking<Unit> {
+        val format = PcmFormat(16_000)
+        settings.changeDefaults { copy(rehearsMissed = true) }
+        transcriber.held = 100 // 다시 들을 구간을 다음 묶음에 얹는 엔진은 앞의 조각을 늦게 몰아 넘긴다.
+        val expected = whole(format, 550.0, seed = 6)
+        record(Tape("a", format, 550.0, seed = 6)) { 60.0 }
+        assertThat(result("a")).isEqualTo(expected)
+        assertThat(processing.words("a").filter { it.isRecovered }).isNotEmpty()
     }
 
     @Test

@@ -21,6 +21,11 @@ data class LineSpan(
     val isOverlapped: Boolean = false,
     /** 원문과 다른 글이다. */
     val isEdited: Boolean = false,
+    /**
+     * 다시 들어 되찾은 단어다. 고친 토막은 언제나 false 다. 되찾은 말은 30초 가까이 이어질 수도 있으므로, 사람이 고친 낱말만 빼고
+     * 아직 고치지 않은 나머지는 그대로 표시한다.
+     */
+    val isRecovered: Boolean = false,
 )
 
 fun TranscriptLine.spans(): List<LineSpan> {
@@ -47,7 +52,8 @@ fun TranscriptLine.spans(): List<LineSpan> {
     }
 }
 
-private fun LineWord.toSpan() = LineSpan(text, SpokenTime(startMillis, endMillis), isSpeakerUncertain, isOverlapped)
+private fun LineWord.toSpan() =
+    LineSpan(text, SpokenTime(startMillis, endMillis), isSpeakerUncertain, isOverlapped, isRecovered = isRecovered)
 
 /**
  * 고치던 글 [edited] 의 [cursor] 자리에서 줄을 나눈다. 커서가 낱말 가운데면 그 낱말 앞이다.

@@ -67,6 +67,21 @@ class TranscriptPageTest {
     }
 
     @Test
+    fun `되찾은 말은 이어진 것끼리 묶어 칸마다 읽어 준다`() {
+        fun recovering(line: TranscriptLine, vararg at: Int) =
+            line.copy(words = line.words.mapIndexed { i, word -> word.copy(isRecovered = i in at) })
+        fun recovered(line: TranscriptLine) = page(line).rows.map { it.recovered }
+        assertThat(recovered(recovering(line(1, 0, "가 나 다 라 마"), 0, 2, 3))).containsExactly(listOf("가", "다 라"))
+        assertThat(recovered(recovering(line(1, 0, "가 나"), 0, 1))).containsExactly(listOf("가 나"))
+        assertThat(recovered(recovering(line(1, 0, "가 나 다"), 0, 1, 2).copy(text = "가 고침 다"))).containsExactly(listOf("가", "다"))
+        val long = List(60) { if (it == 39) "끝." else "말" }.joinToString(" ")
+        assertThat(recovered(recovering(line(1, 0, long), 38, 39, 40))).containsExactly(listOf("말 끝."), listOf("말")).inOrder()
+
+        assertThat(page(line(1, 0, "가"), recovering(line(2, 5_000, "나"), 0)).hasRecovered).isTrue()
+        assertThat(page(line(1, 0, "가")).hasRecovered).isFalse()
+    }
+
+    @Test
     fun `찾은 자리를 칸 안의 자리로 옮긴다`() {
         val long = List(60) { if (it == 39) "여기." else if (it == 40) "저기" else "말" }.joinToString(" ")
         val rows = page(line(1, 0, "데이터 레이크"), line(2, 90_000, long)).rows

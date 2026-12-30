@@ -3,6 +3,7 @@
 #include "jni_util.h"
 #include "malgyeol_asr.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -43,6 +44,7 @@ struct Span {
     int64_t             end_sample;
     const char *        text;
     const mg_asr_word * words;
+    const jboolean *    recovered;  // 단어마다. 다시 들어 되찾은 말인가
     int32_t             word_count;
     bool                failed;
 };
@@ -58,7 +60,8 @@ void send(Sink & sink, const Span & span) {
     jstring   text    = new_string(env, span.failed ? "" : span.text);
     auto      words   = env->NewObjectArray(span.word_count, g_string_class, nullptr);
     auto      times   = env->NewLongArray(span.word_count * 2);
-    if (text == nullptr || words == nullptr || times == nullptr) {
+    auto      again   = env->NewBooleanArray(span.word_count);
+    if (text == nullptr || words == nullptr || times == nullptr || again == nullptr) {
         return;
     }
     std::vector<jlong> flat;
@@ -74,8 +77,10 @@ void send(Sink & sink, const Span & span) {
         flat.push_back(span.words[i].end_ms);
     }
     env->SetLongArrayRegion(times, 0, static_cast<jsize>(flat.size()), flat.data());
+    env->SetBooleanArrayRegion(again, 0, span.word_count, span.recovered);
     env->CallVoidMethod(sink.target, g_on_piece, static_cast<jlong>(span.begin_sample),
-                        static_cast<jlong>(span.end_sample), text, words, times, static_cast<jboolean>(span.failed));
+                        static_cast<jlong>(span.end_sample), text, words, times, again,
+                        static_cast<jboolean>(span.failed));
 }
 
 // Kotlin 의 글에서 몇 번째 글자인가.
@@ -126,9 +131,13 @@ bool deliver_span(Sink & sink, const mg_asr_piece & piece, const Span & span, co
 
 // 다시 푼 조각은 토막마다 따로 넘긴다. 시각을 맞춘 토막과 못 맞춘 토막, 전사하지 못한 토막이 섞일 수 있다.
 bool deliver_spans(Sink & sink, const mg_asr_piece & piece) {
+    std::vector<jboolean> recovered(static_cast<size_t>(piece.word_count), JNI_FALSE);
+    for (int32_t i = 0; i < piece.recovered_count; ++i) {
+        std::fill_n(recovered.begin() + piece.recovered[i].first_word, piece.recovered[i].word_count, JNI_TRUE);
+    }
     int32_t next = 0;
     if (piece.parts == nullptr) {
-        return deliver_span(sink, piece, { piece.begin_sample, piece.end_sample, piece.text, piece.words,
+        return deliver_span(sink, piece, { piece.begin_sample, piece.end_sample, piece.text, piece.words, recovered.data(),
                                            piece.word_count, piece.truncated }, {}, next);
     }
     Origin origin;
@@ -140,7 +149,7 @@ bool deliver_spans(Sink & sink, const mg_asr_piece & piece) {
             ++origin.text;
         }
         if (!deliver_span(sink, piece, { part.begin_sample, part.end_sample, part.text, piece.words + origin.word,
-                                         part.word_count, part.failed }, origin, next)) {
+                                         recovered.data() + origin.word, part.word_count, part.failed }, origin, next)) {
             return false;
         }
         origin.text += static_cast<int32_t>(has_text ? std::strlen(part.text) : 0);
@@ -297,7 +306,7 @@ void free_word_list(JNIEnv *, jobject, jlong words) {
 
 // words 는 0 이어도 된다.
 void transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring language, jint style,
-                jlong start_sample, jlong words, jlong token, jobject target) {
+                jboolean rehears_missed, jlong start_sample, jlong words, jlong token, jobject target) {
     const Utf8 path(env, wav_path);
     const Utf8 spoken(env, language);
     Sink       sink{ env, target, from_handle<mg_asr_cancel_token>(token), from_handle<WordList>(words) };
@@ -305,6 +314,7 @@ void transcribe(JNIEnv * env, jobject, jlong engine, jstring wav_path, jstring l
     mg_asr_params params = mg_asr_default_params();
     params.language      = spoken.c_str();
     params.style         = static_cast<mg_asr_style>(style);
+    params.rehear_missed = rehears_missed == JNI_TRUE;
     params.start_sample  = start_sample;
     params.cancel        = sink.cancel;
     params.on_piece      = on_piece;
@@ -337,7 +347,7 @@ bool register_transcriber(JNIEnv * env) {
     if (sink == nullptr) {
         return false;
     }
-    g_on_piece = env->GetMethodID(sink, "onPiece", "(JJLjava/lang/String;[Ljava/lang/String;[JZ)V");
+    g_on_piece = env->GetMethodID(sink, "onPiece", "(JJLjava/lang/String;[Ljava/lang/String;[J[ZZ)V");
     g_on_word_change = env->GetMethodID(sink, "onWordChange", "(Ljava/lang/String;Ljava/lang/String;IIIIF)V");
     g_on_chunk_end = env->GetMethodID(sink, "onChunkEnd", "(JJJD)V");
     g_on_step = env->GetMethodID(sink, "onStep", "(II)V");
@@ -363,7 +373,7 @@ bool register_transcriber(JNIEnv * env) {
                                 { "fingerprint", "(J)Ljava/lang/String;", reinterpret_cast<void *>(fingerprint) },
                                 { "freeWordList", "(J)V", reinterpret_cast<void *>(free_word_list) },
                                 { "transcribe",
-                                  "(JLjava/lang/String;Ljava/lang/String;IJJJ"
+                                  "(JLjava/lang/String;Ljava/lang/String;IZJJJ"
                                   "Lapp/malgyeol/core/engine/jni/PieceSink;)V",
                                   reinterpret_cast<void *>(transcribe) },
                             });

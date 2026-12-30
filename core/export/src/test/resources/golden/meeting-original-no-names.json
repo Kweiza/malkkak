@@ -164,12 +164,14 @@
         {
           "text": "[해]",
           "start_ms": 11400,
-          "end_ms": 11800
+          "end_ms": 11800,
+          "recovered": true
         },
         {
           "text": "볼게요_",
           "start_ms": 11800,
-          "end_ms": 12200
+          "end_ms": 12200,
+          "recovered": true
         }
       ]
     },

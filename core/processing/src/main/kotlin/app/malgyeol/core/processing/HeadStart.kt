@@ -88,10 +88,7 @@ class HeadStart internal constructor(
     /** 미리 해 둔 것이 있고, [options] 와 지금 단어장과 지금 장치로 처음부터 하는 것과 같은 것인가. */
     suspend fun hasStarted(recordingId: String, options: TranscriptOptions): Boolean {
         val transcription = repository.run(recordingId, RunStage.TRANSCRIBE) ?: return false
-        val started = TranscriptOptions(
-            transcription.language, checkNotNull(transcription.style), repository.hasDiarization(recordingId), transcription.usesWords,
-        )
-        if (started != options) return false
+        if (repository.options(recordingId) != options) return false
         if (transcription.processedSamples == 0L) return true
         // encoder 의 정밀도가 달라 글이 조금 다를 수 있다. 앞뒤를 다른 장치로 하면 한꺼번에 한 것과 같지 않다.
         if (transcription.npuModel?.sha256 != transcriber.encoder()?.sha256) return false

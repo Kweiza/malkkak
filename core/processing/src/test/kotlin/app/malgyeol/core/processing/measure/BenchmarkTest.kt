@@ -18,6 +18,7 @@ import app.malgyeol.core.inference.ResumePoint
 import app.malgyeol.core.inference.SpeakerActivity
 import app.malgyeol.core.inference.SpeechAudio
 import app.malgyeol.core.inference.TranscriptPiece
+import app.malgyeol.core.inference.TranscriptStyle
 import app.malgyeol.core.inference.TranscriptionEngine
 import app.malgyeol.core.inference.TranscriptionRequest
 import app.malgyeol.core.inference.VerifiedModel
@@ -29,6 +30,7 @@ import app.malgyeol.core.processing.ProcessingGate
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.R
 import app.malgyeol.core.processing.SpeechAudioMaker
+import app.malgyeol.core.processing.SpokenLanguage
 import app.malgyeol.core.processing.Transcriber
 import app.malgyeol.core.processing.settingsFile
 import com.google.common.truth.Truth.assertThat
@@ -103,8 +105,8 @@ class BenchmarkTest {
         }
     }
 
+    private val settings by lazy { ProcessingSettings(folder.settingsFile("s")) }
     private val benchmark by lazy {
-        val settings = ProcessingSettings(folder.settingsFile("s"))
         Benchmark(
             context, models, settings, Transcriber(transcription, models, settings),
             object : DiarizationEngine {
@@ -173,6 +175,14 @@ class BenchmarkTest {
         assertThat(report.diarization).isNull()
         assertThat(requests).hasSize(1)
         for (hidden in listOf("비밀", "characterErrorRate", "diarization", "null")) assertThat(report.toJson()).doesNotContain(hidden)
+    }
+
+    @Test
+    fun `설정에서 고른 방식으로 재고 앱에 든 소리의 언어만 고정한다`() = runBlocking<Unit> {
+        settings.changeDefaults { copy(language = SpokenLanguage.ENGLISH, style = TranscriptStyle.CLEAN, rehearsMissed = true) }
+        benchmark.run(BenchmarkAudio.Sample) { _, _ -> }
+        val request = requests.filterIsInstance<TranscriptionRequest>().single()
+        assertThat(Triple(request.language, request.style, request.rehearsMissed)).isEqualTo(Triple("ko", TranscriptStyle.CLEAN, true))
     }
 
     @Test

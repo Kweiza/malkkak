@@ -14,7 +14,9 @@ import org.junit.Test
 class LineSpansTest {
     /** 단어 i 는 i 초에 시작해 0.8초 동안 말한다. */
     private fun line(original: String, text: String = original): TranscriptLine {
-        val words = original.split(' ').mapIndexed { i, it -> LineWord(it, i * 1_000L, i * 1_000L + 800, false, isOverlapped = it == "겹침") }
+        val words = original.split(' ').mapIndexed { i, it ->
+            LineWord(it, i * 1_000L, i * 1_000L + 800, false, isOverlapped = it == "겹침", isRecovered = it.startsWith("작은"))
+        }
         return TranscriptLine(1, 0, 9_000, LineSpeaker.Unknown, text, words, originalText = original)
     }
 
@@ -48,6 +50,15 @@ class LineSpansTest {
     fun `바뀐 토막은 겹친 말이었다는 표시를 물려받는다`() {
         val span = line("가 겹침 나", "가 고침 나").spans()[1]
         assertThat(span).isEqualTo(LineSpan("고침", SpokenTime(1_000, 1_800), isOverlapped = true, isEdited = true))
+    }
+
+    @Test
+    fun `되찾은 말은 고친 낱말만 표시가 없어지고 나머지는 남는다`() {
+        fun recovered(text: String) = line("가 작은1 작은2 작은3 나", text).spans().filter { it.isRecovered }.map { it.text }
+        assertThat(recovered("가 작은1 작은2 작은3 나")).containsExactly("작은1", "작은2", "작은3").inOrder()
+        assertThat(recovered("가 작은1 고침 작은3 나")).containsExactly("작은1", "작은3").inOrder()
+        assertThat(recovered("고침 작은1 작은3 나 더함")).containsExactly("작은1", "작은3").inOrder()
+        assertThat(recovered("가 작은1작은2작은3 나")).isEmpty()
     }
 
     @Test

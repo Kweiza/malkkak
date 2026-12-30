@@ -17,6 +17,7 @@ internal data class WordRow(
     @ColumnInfo(name = "start_ms") val startMillis: Long,
     @ColumnInfo(name = "end_ms") val endMillis: Long,
     val text: String,
+    @ColumnInfo(name = "is_recovered") val isRecovered: Boolean,
     @ColumnInfo(name = "speaker_id") val speakerId: Long?,
     @ColumnInfo(name = "is_uncertain") val isUncertain: Boolean?,
     @ColumnInfo(name = "is_overlapped") val isOverlapped: Boolean?,
@@ -146,7 +147,7 @@ internal interface TranscriptDao {
 
     @Query(
         """
-        SELECT word.ordinal, word.piece, word.start_ms, word.end_ms, word.text,
+        SELECT word.ordinal, word.piece, word.start_ms, word.end_ms, word.text, word.is_recovered,
             said.speaker_id, said.is_uncertain, said.is_overlapped, said.other_speaker_id
         FROM words AS word JOIN processing_runs AS run ON run.id = word.run_id
         LEFT JOIN word_speakers AS said ON said.run_id = word.run_id AND said.word = word.ordinal

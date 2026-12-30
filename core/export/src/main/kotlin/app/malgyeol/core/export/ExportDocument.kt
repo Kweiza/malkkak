@@ -66,6 +66,8 @@ data class ExportSpan(
     val isSpeakerUncertain: Boolean = false,
     /** 둘 이상이 함께 말하는 자리다. */
     val isOverlapped: Boolean = false,
+    /** 처음 들을 때 빠져서 다시 들어 되찾은 말이다. 다른 말보다 자주 틀린다. 고쳤으면 false 다. */
+    val isRecovered: Boolean = false,
 )
 
 data class ExportTime(val startMillis: Long, val endMillis: Long)

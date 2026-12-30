@@ -13,12 +13,14 @@ import app.malgyeol.core.inference.TranscriptStyle
  * @property language null 이면 자동으로 알아낸다.
  * @property hasSpeakers 누가 말했는지도 나눈다. 아니면 모든 말의 화자가 「모름」이다.
  * @property usesWords 받아 적을 때 자주 쓰는 단어를 쓴다.
+ * @property rehearsMissed 말소리가 있는데 글이 빠진 자리를 다시 듣는다.
  */
 data class TranscriptOptions(
     val language: String? = "ko",
     val style: TranscriptStyle = TranscriptStyle.VERBATIM,
     val hasSpeakers: Boolean = true,
     val usesWords: Boolean = true,
+    val rehearsMissed: Boolean = false,
 )
 
 /** 녹음 하나의 처리가 어디쯤인가. */

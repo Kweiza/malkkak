@@ -52,6 +52,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.common.clockText
@@ -225,8 +226,7 @@ private fun LineText(
     var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val current by rememberUpdatedState(actions)
     val found = marks.found[index].orEmpty()
-    val uncertain = stringResource(R.string.transcript_spoken_uncertain)
-    val hasDim = remember(row) { row.spans.any { row.line.isDim(it.span) } }
+    val spoken = row.spokenMarks()
 
     if (isPlaying) {
         LaunchedEffect(row.key, follower) {
@@ -255,7 +255,7 @@ private fun LineText(
                 val result = layout?.takeIf { it.layoutInput.text.text == row.text } ?: return@drawBehind
                 for (word in row.words) dots(result, word.start, word.end, colors.onSurfaceVariant)
             }
-            .semantics { if (hasDim) stateDescription = uncertain }
+            .semantics { if (spoken.isNotEmpty()) stateDescription = spoken }
             .pointerInput(row, isSelecting, canEdit) {
                 detectTapGestures(
                     onLongPress = { if (canEdit) current.onToggle(row.line) },
@@ -270,6 +270,20 @@ private fun LineText(
         onTextLayout = { layout = it },
         style = MaterialTheme.typography.bodyLarge,
     )
+}
+
+/** 글자의 모양으로만 보이는 것을 TalkBack 이 읽을 말로. 없으면 빈 글이다. */
+@Composable
+private fun TranscriptRow.spokenMarks(): String {
+    val hasDim = remember(this) { spans.any { line.isDim(it.span) } }
+    return listOfNotNull(
+        stringResource(R.string.transcript_spoken_uncertain).takeIf { hasDim },
+        when (recovered) {
+            emptyList<String>() -> null
+            listOf(text) -> stringResource(R.string.transcript_spoken_recovered_all)
+            else -> stringResource(R.string.transcript_spoken_recovered, recovered.joinToString(", "))
+        },
+    ).joinToString(". ")
 }
 
 /** 누른 글자의 토막이 시작하는 때. 시각이 없는 글이면 그 앞에서 가장 가까운 토막의 시각으로 간다. */
@@ -310,6 +324,7 @@ internal fun Legend(page: TranscriptPage) {
         R.string.transcript_legend_words.takeIf { page.hasWords },
         R.string.transcript_legend_uncertain.takeIf { page.hasUncertain },
         R.string.transcript_legend_overlapped.takeIf { page.hasOverlap },
+        R.string.transcript_legend_recovered.takeIf { page.hasRecovered },
     )
     if (notes.isEmpty()) return
     Column(Modifier.padding(start = PanelPadding, end = PanelPadding, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -340,9 +355,10 @@ private fun TranscriptRow.marked(dim: Color): AnnotatedString = AnnotatedString(
     text,
     spans.mapNotNull {
         val isDim = line.isDim(it.span)
-        if (!isDim && !it.span.isOverlapped) return@mapNotNull null
+        if (!isDim && !it.span.isOverlapped && !it.span.isRecovered) return@mapNotNull null
         val style = SpanStyle(
             color = if (isDim) dim else Color.Unspecified,
+            fontStyle = if (it.span.isRecovered) FontStyle.Italic else null,
             textDecoration = if (it.span.isOverlapped) TextDecoration.Underline else null,
         )
         AnnotatedString.Range(style, it.start, it.end)

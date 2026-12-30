@@ -62,6 +62,8 @@ data class ProcessingRunEntity(
     val style: TranscriptStyle? = null,
     /** 전사에만 있다. 받아 적을 때 자주 쓰는 단어를 쓰기로 했다. 무엇을 썼는지는 [RunWordsEntity] 에 있다. */
     @ColumnInfo(name = "uses_words", defaultValue = "1") val usesWords: Boolean = true,
+    /** 전사에만 있다. 글이 빠진 자리를 다시 듣기로 했다. */
+    @ColumnInfo(name = "rehears_missed", defaultValue = "0") val rehearsMissed: Boolean = false,
     /** 모델을 열기 전에는 null. */
     @Embedded(prefix = "engine_") val engine: EngineStamp? = null,
     /** NPU 로 연 적이 있으면 거기에 올린 모델. 그 뒤에 CPU 로 다시 열어도 남는다. */
@@ -181,6 +183,8 @@ data class WordEntity(
     @ColumnInfo(name = "end_ms") val endMillis: Long,
     val text: String,
     @ColumnInfo(name = "time_source") val timeSource: WordTimeSource,
+    /** 처음 들을 때 빠져서 다시 들어 되찾았다. */
+    @ColumnInfo(name = "is_recovered", defaultValue = "0") val isRecovered: Boolean = false,
 )
 
 /**

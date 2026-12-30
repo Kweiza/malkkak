@@ -91,10 +91,12 @@
           "text": "확인"
         },
         {
-          "text": "[해]"
+          "text": "[해]",
+          "recovered": true
         },
         {
-          "text": "볼게요_"
+          "text": "볼게요_",
+          "recovered": true
         }
       ]
     },

@@ -46,17 +46,22 @@ enum class SpokenLanguage(val code: String?) {
     AUTO(null),
 }
 
-/** 새로 시작하는 전사에 쓰는 값. */
+/**
+ * 새로 시작하는 전사에 쓰는 값.
+ *
+ * @property rehearsMissed 말소리가 있는데 글이 빠진 자리를 다시 듣는다. 폰과 한국어 실제 회의에서 재기 전이라 고르기 전에는 하지 않는다.
+ */
 data class TranscriptDefaults(
     val language: SpokenLanguage = SpokenLanguage.KOREAN,
     val style: TranscriptStyle = TranscriptStyle.VERBATIM,
     val hasSpeakers: Boolean = true,
+    val rehearsMissed: Boolean = false,
 ) {
     /** 이대로 빠짐없이 하는 데 드는 모델. 쓰는 차례다. */
     val neededModels: List<ModelRole>
         get() = listOfNotNull(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION.takeIf { hasSpeakers })
 
-    fun toOptions() = TranscriptOptions(language.code, style, hasSpeakers)
+    fun toOptions() = TranscriptOptions(language.code, style, hasSpeakers, rehearsMissed = rehearsMissed)
 }
 
 private val Context.processingStore: DataStore<Preferences> by preferencesDataStore("processing")
@@ -100,11 +105,13 @@ class ProcessingSettings internal constructor(
             it[LANGUAGE] = defaults.language.name
             it[STYLE] = defaults.style.name
             it[SPEAKERS] = defaults.hasSpeakers
+            it[REHEAR] = defaults.rehearsMissed
         }
     }
 
-    private fun Preferences.toDefaults() =
-        TranscriptDefaults(choice(LANGUAGE, SpokenLanguage.KOREAN), choice(STYLE, TranscriptStyle.VERBATIM), this[SPEAKERS] ?: true)
+    private fun Preferences.toDefaults() = TranscriptDefaults(
+        choice(LANGUAGE, SpokenLanguage.KOREAN), choice(STYLE, TranscriptStyle.VERBATIM), this[SPEAKERS] ?: true, this[REHEAR] ?: false,
+    )
 
     private companion object {
         /** 앞서 쓰던 `transcription_device` 는 CPU 하나만 누를 수 있던 때의 것이라 고른 것으로 치지 않는다. */
@@ -114,6 +121,7 @@ class ProcessingSettings internal constructor(
         val LANGUAGE = stringPreferencesKey("language")
         val STYLE = stringPreferencesKey("style")
         val SPEAKERS = booleanPreferencesKey("has_speakers")
+        val REHEAR = booleanPreferencesKey("rehear_missed")
     }
 }
 

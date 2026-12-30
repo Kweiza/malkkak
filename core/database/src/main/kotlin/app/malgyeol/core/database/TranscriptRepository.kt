@@ -153,6 +153,7 @@ private fun WordRow.toLineWord(isSpeakerSettled: Boolean, isOnePerson: Boolean, 
         isSpeakerUncertain = isUncertain == true && !isSpeakerSettled,
         isOverlapped = isShared,
         otherSpeaker = other.takeIf { isShared },
+        isRecovered = isRecovered,
     )
 }
 

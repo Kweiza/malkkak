@@ -180,6 +180,16 @@ internal val MIGRATION_6_7 = object : Migration(6, 7) {
     )
 }
 
+/** 7 → 8: 빠진 말 다시 듣기. 앞서 시작한 전사는 모두 다시 듣지 않던 것이라 되찾은 단어도 없다. */
+internal val MIGRATION_7_8 = object : Migration(7, 8) {
+    override suspend fun migrate(connection: SQLiteConnection) = connection.execAll(STATEMENTS)
+
+    private val STATEMENTS = listOf(
+        "ALTER TABLE `processing_runs` ADD COLUMN `rehears_missed` INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE `words` ADD COLUMN `is_recovered` INTEGER NOT NULL DEFAULT 0",
+    )
+}
+
 /** [query] 가 준 (번호, 글) 가운데 꼴이 달라질 것만 [write] 로 고친다. */
 private fun SQLiteConnection.rewrite(query: String, write: SQLiteConnection.(id: Long, old: String, new: String) -> Unit) {
     val rows = prepare(query).use { row -> buildList { while (row.step()) add(row.getLong(0) to row.getText(1)) } }

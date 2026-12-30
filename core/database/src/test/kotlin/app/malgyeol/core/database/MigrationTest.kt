@@ -287,9 +287,33 @@ class MigrationTest {
         assertKept(file, before)
     }
 
+    /** 버전 7 은 버전 6 에서 고른 장치를 지우고 NPU 로 전사한 기록을 붙인 것이다. */
+    private val version7 = version6.filterNot { "requested_device" in it } + listOf(
+        "UPDATE processing_runs SET style = 'VERBATIM', npu_model_id = 'npu', npu_model_revision = 'r1', npu_model_sha256 = 'ccc', npu_failures = 1 " +
+            "WHERE id = 1",
+    )
+
+    @Test
+    fun `버전 7 의 모든 표가 그대로이고 앞서 하던 전사는 다시 듣지 않으며 되찾은 단어도 없다`() = runTest {
+        val file = File(folder.root, "old.db")
+        lateinit var before: Tables
+        create(file, version = 7) { connection ->
+            for (it in version7) connection.execSQL(it)
+            before = connection.tables(connection.everyTable())
+        }
+        assertThat(before.rows.filterValues { it.isEmpty() }.keys).containsExactly("engine_states", "speaker_edits")
+
+        val database = open(file)
+        assertThat(TranscriptRepository(database).observe("a").first().lines.flatMap { it.words }.map { it.isRecovered }.distinct()).containsExactly(false)
+        assertThat(ProcessingRepository(database).options("a")!!.rehearsMissed).isFalse()
+        database.close()
+
+        assertKept(file, before)
+    }
+
     @Test
     fun `올라온 DB 와 새로 만든 DB 의 표가 같다`() = runTest {
-        val olds = listOf(1, 2, 3, 4, 5, 6).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
+        val olds = listOf(1, 2, 3, 4, 5, 6, 7).map { version -> File(folder.root, "$version.db").also { create(it, version) {} } }
         val shapes = (olds + File(folder.root, "new.db")).map { file ->
             open(file).run { transcripts().pieces("a"); close() }
             sql(file) { connection ->

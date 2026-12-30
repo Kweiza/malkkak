@@ -67,7 +67,9 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
         val started = StartedMessage().also {
             it.precision = precision
             it.runtime = runtime
-            it.settings = asrSettings(call.language, call.isCleanStyle, if (words != NO_WORDS) AsrNative.fingerprint(words) else null)
+            it.settings = asrSettings(
+                call.language, call.isCleanStyle, call.rehearsMissed, if (words != NO_WORDS) AsrNative.fingerprint(words) else null,
+            )
             it.deviceName = if (npuEncoder != null) "$NPU_NAME + $deviceName" else deviceName
         }
         if (!callback.onStarted(started)) return Outcome.Cancelled
@@ -76,7 +78,7 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
         try {
             val sink = ChunkCollector(callback, isOnNpu = npuEncoder != null, cancel = { AsrNative.cancel(token) })
             val style = if (call.isCleanStyle) AsrNative.STYLE_CLEAN else AsrNative.STYLE_VERBATIM
-            AsrNative.transcribe(engine, call.audioPath, call.language, style, call.startSample, words, token, sink)
+            AsrNative.transcribe(engine, call.audioPath, call.language, style, call.rehearsMissed, call.startSample, words, token, sink)
             return Outcome.Finished
         } finally {
             AsrNative.freeToken(token)
@@ -98,9 +100,14 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
     }
 }
 
-/** 이어서 하기 전에 앞의 것과 견준다. 단어가 없으면 단어를 모르던 때와 같은 글이다. */
-internal fun asrSettings(language: String, isCleanStyle: Boolean, wordsFingerprint: String?): String =
-    "language=$language,style=${if (isCleanStyle) "clean" else "verbatim"}" + wordsFingerprint?.let { ",words=$it" }.orEmpty()
+/** 이어서 하기 전에 앞의 것과 견준다. 단어가 없거나 다시 듣지 않으면 그것을 모르던 때와 같은 글이다. */
+internal fun asrSettings(language: String, isCleanStyle: Boolean, rehearsMissed: Boolean, wordsFingerprint: String?): String =
+    listOfNotNull(
+        "language=$language",
+        "style=${if (isCleanStyle) "clean" else "verbatim"}",
+        "rehear=missed".takeIf { rehearsMissed },
+        wordsFingerprint?.let { "words=$it" },
+    ).joinToString(",")
 
 /** 구간을 모아 두었다가 묶음이 끝나면 한 번에 넘긴다. 받는 쪽이 그만 받겠다고 하면 [cancel] 한다. */
 private class ChunkCollector(
@@ -116,6 +123,7 @@ private class ChunkCollector(
         text: String,
         words: Array<String>,
         times: LongArray,
+        recovered: BooleanArray,
         isFailed: Boolean,
     ) {
         pieces += PieceMessage().also {
@@ -124,6 +132,7 @@ private class ChunkCollector(
             it.text = text
             it.words = words
             it.times = times
+            it.recovered = recovered
             it.isFailed = isFailed
             it.changes = emptyArray()
         }
