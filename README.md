@@ -39,6 +39,7 @@ debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 �
 ```sh
 ./gradlew :app:assembleOnlineRelease     # app/build/outputs/apk/online/release/
 ./gradlew :app:assembleOfflineRelease
+python3 scripts/npu/check_apk.py <APK>   # 남에게 주기 전에. 라이브러리, 보호 옵션, 이 컴퓨터의 경로를 본다
 ```
 
 ### 서명

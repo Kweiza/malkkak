@@ -447,6 +447,8 @@ ONNX Runtime 의 공식 배포본은 **사용 기록을 Microsoft 로 보내는 
   에뮬레이터(Android 14)에서 작은 그래프를 CPU 로 돌린 출력이 앞 빌드와 바이트까지 같고 QNN EP 도 그대로 붙는다. **이 빌드로 폰의 NPU 에서 돌린 것은 아직 없다(미검증).** 위의 180개는 앞 빌드로 견준 것이다.
 - **앱의 다른 라이브러리**: 14개 가운데 스택 보호가 없는 것은 둘이고 모두 받아 쓰는 것이다. `libQnnHtpV75Skel.so` 는 DSP 에서 돌아 NDK 로 만들지 않고, `libsqliteJni.so` 는 AndroidX SQLite 2.7.1 의 배포본이
   이렇게 나온다(2.8.0-rc01 에는 들어 있으니 2.8.0 이 나오면 올린다). 우리가 만드는 것에는 모두 있다. 다시 빠지면 `check_onnxruntime.sh` 와 `check_apk.py` 가 실패한다.
+- **빌드한 컴퓨터의 경로**: `libmalgyeol_engine.so` 에 홈 폴더 경로가 23곳 남아 있었다. ggml 과 transcribe.cpp 의 `GGML_ASSERT` 가 소스의 경로를 글로 남기기 때문이다.
+  `native/CMakeLists.txt` 한 자리에서 `-ffile-prefix-map` 을 보태 짧은 이름(`build/transcribe.cpp-src/…`)으로 바꿨다. `check_apk.py` 가 앱의 모든 파일(라이브러리, dex, 자원)에서 홈 폴더 경로와 이 맥에만 둔 금지 목록의 말을 찾고, 있으면 실패한다.
 - **QNN EP**(`libonnxruntime_providers_qnn.so`)에도 원격 측정 코드가 있으나 소스에서 Windows 에만 들어간다. 우리가 쓰는 Android 판에는 없다.
 - `mg_npu_open` 은 `ORT_DISABLE_TELEMETRY=1` 도 정한다. 누가 공식 배포본으로 바꿔 넣는 실수를 해도 나가지 않게 하는 것이다.
 - **맥과 컨테이너**: 컴파일에 쓰는 파이썬 판은 공식 배포본이다. 이것을 알아채기 전까지 켜진 채로 썼으므로, 2026-12-29 의 컴파일과 시험 동안 사용 기록이 나갔을

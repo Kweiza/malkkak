@@ -23,6 +23,12 @@ if(ANDROID)
   set(MG_ASR_TESTS OFF CACHE BOOL "" FORCE)
   set(MG_DIAR_TOOLS OFF CACHE BOOL "" FORCE)
   set(MG_NPU_TOOLS OFF CACHE BOOL "" FORCE)
+
+  # 앱을 받은 사람에게 이 컴퓨터의 폴더가 보이지 않게 한다. ggml 의 GGML_ASSERT 가 소스의 경로(__FILE__)를 라이브러리에 남긴다.
+  # 아래의 모든 타깃이 물려받는다. CMAKE_CXX_FLAGS 를 고치면 NDK 가 정한 보호와 최적화가 사라지므로 보태기만 한다.
+  # 겹치면 뒤의 것이 이긴다. 다시 남으면 scripts/npu/check_apk.py 가 실패한다. PC 빌드에는 주지 않는다. 시험(test_c_abi.c)이 __FILE__ 로 제 소스를 연다.
+  add_compile_options("-ffile-prefix-map=$ENV{HOME}=home" "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=native"
+                      "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build")
 endif()
 if(MG_ASR_VULKAN)
   include(cmake/VulkanTools.cmake)

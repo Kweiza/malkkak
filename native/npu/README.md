@@ -32,7 +32,7 @@ ONNX Runtime 을 바꿀 때는 `build_onnxruntime.sh` 의 `revision` 을 올리�
 
 ```sh
 python3 scripts/npu/pack_context.py                # 앱에 파일로 설치할 「빠른 전사」 모델
-python3 scripts/npu/check_apk.py <APK>             # 다 만든 앱에 든 라이브러리가 고정한 것과 같은지, NDK 의 보호가 빠지지 않았는지
+python3 scripts/npu/check_apk.py <APK>             # 다 만든 앱에 든 라이브러리가 고정한 것과 같은지, NDK 의 보호가 빠지지 않았는지, 이 컴퓨터의 경로가 남지 않았는지
 ```
 
 ## 시험과 실측
