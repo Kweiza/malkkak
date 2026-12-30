@@ -18,6 +18,8 @@ import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.database.model.RunStage
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.ModelRole
+import app.malgyeol.core.inference.NpuCheck
+import app.malgyeol.core.inference.NpuChecks
 import app.malgyeol.core.inference.VerifiedModel
 import app.malgyeol.core.inference.VerifiedModels
 import app.malgyeol.core.processing.ProcessingSettings
@@ -41,18 +43,24 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** 지금 이 순간의 기기. 메모리를 읽지 못했으면 null, 엔진이 꺼져 있으면 [engineMemory] 가 null. */
 internal data class LiveValues(val appMemory: Long?, val engineMemory: Long?, val thermal: Int)
+
+/** NPU 가 맞는 답을 내는지. 쓸 모델이 없으면 [check] 는 틀려서 못 쓰게 된 까닭이거나 null 이다. */
+internal data class NpuFacts(val hasModel: Boolean, val check: NpuCheck?)
 
 /** 단계 하나에서 쓰는 모델과 마지막으로 잰 값. 설치하지 않았거나 돌린 적이 없으면 null. */
 internal data class StageFacts(val model: VerifiedModel?, val last: EngineMeasurement?)
@@ -63,6 +71,7 @@ internal class DiagnosticsViewModel @Inject constructor(
     transcriber: Transcriber,
     private val diagnostics: EngineDiagnostics,
     private val models: VerifiedModels,
+    npuChecks: NpuChecks,
     probe: DeviceProbe,
     @IoDispatcher io: CoroutineDispatcher,
     engines: EngineSupport,
@@ -78,6 +87,13 @@ internal class DiagnosticsViewModel @Inject constructor(
             delay(LIVE_EVERY)
         }
     }.flowOn(io).shown()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val npu: StateFlow<NpuFacts?> =
+        models.observe(ModelRole.NPU_ENCODER).flatMapLatest { model ->
+            if (model != null) npuChecks.observe(model).map { NpuFacts(hasModel = true, it) }
+            else npuChecks.latest.map { check -> NpuFacts(hasModel = false, check?.takeUnless(NpuCheck::isRight)) }
+        }.shown()
 
     val transcription: StateFlow<StageFacts?> = facts(RunStage.TRANSCRIBE, ModelRole.TRANSCRIPTION)
     val diarization: StateFlow<StageFacts?> = facts(RunStage.DIARIZE, ModelRole.DIARIZATION)
@@ -102,6 +118,7 @@ fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
     val viewModel = hiltViewModel<DiagnosticsViewModel>()
     val devices by viewModel.devices.collectAsStateWithLifecycle()
     val live by viewModel.live.collectAsStateWithLifecycle()
+    val npu by viewModel.npu.collectAsStateWithLifecycle()
     val transcription by viewModel.transcription.collectAsStateWithLifecycle()
     val diarization by viewModel.diarization.collectAsStateWithLifecycle()
     SettingsPage(stringResource(R.string.diag_title), onClose) {
@@ -122,7 +139,7 @@ fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
         }
         SelectionContainer {
             Column {
-                live?.let { Live(it) }
+                live?.let { Live(it, npu) }
                 Stage(stringResource(R.string.diag_section_transcription), transcription)
                 Stage(stringResource(R.string.diag_section_diarization), diarization)
                 Note(stringResource(R.string.diag_note))
@@ -132,7 +149,7 @@ fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
 }
 
 @Composable
-private fun Live(live: LiveValues) {
+private fun Live(live: LiveValues, npu: NpuFacts?) {
     val resources = LocalResources.current
     SectionTitle(stringResource(R.string.diag_section_now))
     Panel(Modifier) {
@@ -140,8 +157,16 @@ private fun Live(live: LiveValues) {
             ValueRow(R.string.diag_app_memory, live.appMemory?.let(resources::sizeText))
             ValueRow(R.string.diag_engine_memory, live.engineMemory?.let(resources::sizeText) ?: stringResource(R.string.diag_engine_off))
             ValueRow(R.string.diag_thermal, thermalText(live.thermal))
+            if (npu != null && (npu.hasModel || npu.check != null)) ValueRow(R.string.diag_npu_check, npuCheckText(npu.check))
         }
     }
+}
+
+@Composable
+private fun npuCheckText(check: NpuCheck?): String = when (check?.isRight) {
+    null -> stringResource(R.string.diag_npu_check_never)
+    true -> stringResource(R.string.diag_npu_check_right, check.detail)
+    false -> stringResource(R.string.diag_npu_check_wrong, check.detail)
 }
 
 @Composable

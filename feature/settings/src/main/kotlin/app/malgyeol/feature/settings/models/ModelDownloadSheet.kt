@@ -100,7 +100,7 @@ private fun DownloadOffer.title(): Int = when {
     isHeldUp -> R.string.models_offer_title_held_up
     isUnderWay -> R.string.models_offer_title_busy
     models.all(ModelStatus::hasUpdate) -> R.string.models_offer_title_update
-    isExtraOnly -> R.string.models_offer_title_extra
+    isExtraOnly -> if (isMeasured) R.string.models_offer_title_extra else R.string.models_offer_title_extra_unmeasured
     models.any { it.isMissing && it.spec.id.task == ModelTask.TRANSCRIPTION } -> R.string.models_offer_title_transcription
     else -> R.string.models_offer_title_diarization
 }
@@ -109,7 +109,7 @@ private fun DownloadOffer.title(): Int = when {
 private fun DownloadOffer.body(): Int = when {
     isHeldUp -> R.string.models_offer_body_held_up
     isUnderWay -> R.string.models_offer_body_busy
-    isExtraOnly -> R.string.models_offer_body_extra
+    isExtraOnly -> if (isMeasured) R.string.models_offer_body_extra else R.string.models_offer_body_extra_unmeasured
     else -> R.string.models_offer_body
 }
 
@@ -136,7 +136,7 @@ private fun ExtraModel(status: ModelStatus, isChosen: Boolean, reach: Reach, onC
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                stringResource(R.string.models_offer_extra), Modifier.weight(1f),
+                stringResource(if (status.spec.isMeasured) R.string.models_offer_extra else R.string.models_offer_extra_unmeasured), Modifier.weight(1f),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             )
             Checkbox(isChosen, onCheckedChange = null)

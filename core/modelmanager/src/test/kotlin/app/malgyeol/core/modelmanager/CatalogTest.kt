@@ -13,6 +13,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.Base64
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,6 +24,12 @@ class CatalogTest {
     private val catalog = ModelCatalog.bundled("SM8650", canTranscribe = true)
 
     private fun lock(path: String): JsonObject = Json.parseToJsonElement(File("../../scripts/$path").readText()).jsonObject
+
+    private val contexts = lock("npu/context.lock.json")
+
+    /** 받을 수 있는 것만. 만들기만 하고 올리지 않은 칩은 revision 이 비어 있다. */
+    private val uploadedChips = contexts.getValue("chips").jsonObject.mapValues { it.value.jsonObject }
+        .filterValues { it.getValue("revision") !is JsonNull }
 
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
@@ -55,25 +62,30 @@ class CatalogTest {
 
     @Test
     fun `NPU 모델은 올린 파일 하나를 받아 고정한 파일들로 나눠 둔다`() {
-        val pinned = lock("npu/context.lock.json")
-        val model = catalog.find(ModelId.NPU_ENCODER)
-        assertThat("https://huggingface.co/${model.repository}").isEqualTo(pinned.text("url"))
-        assertThat(model.revision).isEqualTo(pinned.text("revision"))
-        assertThat(model.license).isEqualTo(pinned.text("license"))
-        assertThat(model.soc).isEqualTo(pinned.text("soc"))
-        val bundle = pinned.getValue("bundle").jsonObject
-        assertThat(model.file.name).isEqualTo(bundle.text("name"))
-        assertThat(model.file.sha256).isEqualTo(bundle.text("sha256"))
-        assertThat(model.parts.map { it.name }).containsExactlyElementsIn(pinned.getValue("files").jsonObject.keys).inOrder()
-        // 엔진이 찾는 이름이다(native/npu 의 find_parts).
-        assertThat(model.parts.map { it.name }.toSet())
-            .isEqualTo((0..7).flatMap { listOf("part${it}_ctx.onnx", "part${it}_ctx_qnn.bin") }.toSet())
+        for ((soc, pinned) in uploadedChips) {
+            val model = ModelCatalog.bundled(soc, canTranscribe = true).find(ModelId.NPU_ENCODER)
+            assertThat("https://huggingface.co/${model.repository}").isEqualTo(pinned.text("url"))
+            assertThat(model.revision).isEqualTo(pinned.text("revision"))
+            assertThat(model.license).isEqualTo(contexts.text("license"))
+            assertThat(model.soc).isEqualTo(soc)
+            assertThat(model.isMeasured).isEqualTo(pinned.text("measured").toBooleanStrict())
+            val bundle = pinned.getValue("bundle").jsonObject
+            assertThat(model.file.name).isEqualTo(bundle.text("name"))
+            assertThat(model.file.sha256).isEqualTo(bundle.text("sha256"))
+            assertThat(model.parts.map { it.name }).containsExactlyElementsIn(pinned.getValue("files").jsonObject.keys).inOrder()
+            // 엔진이 찾는 이름이다(native/npu 의 find_parts).
+            assertThat(model.parts.map { it.name }.toSet())
+                .isEqualTo((0..7).flatMap { listOf("part${it}_ctx.onnx", "part${it}_ctx_qnn.bin") }.toSet())
+        }
+        assertThat(uploadedChips.keys).contains("SM8650")
     }
 
     @Test
-    fun `이 칩에서 돌지 않는 모델은 목록에 없다`() {
-        assertThat(ModelCatalog.bundled("SM8750", canTranscribe = true).models.map(ModelSpec::id))
-            .containsExactlyElementsIn(ModelId.entries - ModelId.NPU_ENCODER)
+    fun `맞는 NPU 모델이 없거나 아직 올리지 않은 칩에는 나머지만 보인다`() {
+        for (soc in contexts.getValue("chips").jsonObject.keys - uploadedChips.keys + "MT6989" + "unknown") {
+            assertThat(ModelCatalog.bundled(soc, canTranscribe = true).models.map(ModelSpec::id))
+                .containsExactlyElementsIn(ModelId.entries - ModelId.NPU_ENCODER)
+        }
     }
 
     @Test

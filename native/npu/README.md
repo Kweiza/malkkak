@@ -6,6 +6,7 @@
 | 자리 | 하는 일 |
 |---|---|
 | `include/malgyeol_npu_encoder.h`, `src/encoder.cpp` | 엔진에 넘길 encoder. 부르는 차례는 헤더 앞머리에 있다 |
+| `include/malgyeol_npu_check.h`, `src/check.cpp` | 처음 쓸 때 짧은 시험 입력으로 encoder 의 답을 공식 출력과 견준다. `mg_asr_encoder` 만 알아 다른 회사의 NPU 에도 쓸 수 있다 |
 | `include/malgyeol_npu.h`, `src/npu.cpp` | 그 아래의 C ABI. 문맥 바이너리를 열고 돌린다. CPU 로 넘어가는 그래프는 열리지 않는다 |
 | `src/relay.*` | 조각을 하나씩 올려 음성 조각들을 통과시키는 차례. encoder 와 재는 도구가 함께 쓴다 |
 | `cli/` | encoder 만 재는 `mg-npu` |
@@ -19,9 +20,10 @@ python3 scripts/npu/fetch_assets.py          # QNN 라이브러리와 컴파일�
 scripts/npu/build_onnxruntime.sh             # ONNX Runtime 을 원격 측정을 뺀 채 소스에서 빌드한다
 scripts/npu/build_image.sh                   # 문맥 바이너리를 만드는 x86-64 컨테이너
 uv run --project reference/npu reference/npu/probe_graph.py ~/Developments/malgyeol/models/npu/probe
-scripts/npu/compile_context.sh ~/Developments/malgyeol/models/npu/probe probe
-scripts/npu/build_encoder.sh w8 --bits 8     # 공식 encoder 전체, 8비트 가중치 + FP16 연산, 8조각
-scripts/npu/build_encoder.sh fp16            # 견줄 때만. FP16 8조각
+scripts/npu/compile_context.sh SM8650 ~/Developments/malgyeol/models/npu/probe probe
+scripts/npu/build_encoder.sh SM8650 w8 --bits 8           # 공식 encoder 전체, 8비트 가중치 + FP16 연산, 8조각
+scripts/npu/build_encoder.sh SM8750 w8-sm8750 --bits 8    # 다른 칩은 폴더를 따로 둔다. 자리는 context.lock.json 의 dest 다
+scripts/npu/build_encoder.sh SM8650 fp16                  # 견줄 때만. FP16 8조각
 scripts/npu/build_android.sh                 # 라이브러리, mg-npu, mg-asr, npuprobe.apk 를 native/npu/build/device 와 그 옆에
 ```
 
@@ -31,7 +33,7 @@ ONNX Runtime 을 바꿀 때는 `build_onnxruntime.sh` 의 `revision` 을 올리�
 다른 라이브러리의 해시가 달라졌으면 그 목록을, 문맥 바이너리가 달라졌으면 `context.lock.json` 을 고치고 `scripts/models/make_catalog.py` 로 앱의 목록을 다시 만든다.
 
 ```sh
-python3 scripts/npu/pack_context.py                # 앱에 파일로 설치할 「빠른 전사」 모델
+python3 scripts/npu/pack_context.py SM8650         # 앱에 파일로 설치할 「빠른 전사」 모델. 새로 컴파일했으면 --pin 을 붙인다
 python3 scripts/npu/check_apk.py <APK>             # 다 만든 앱에 든 라이브러리가 고정한 것과 같은지, NDK 의 보호가 빠지지 않았는지, 이 컴퓨터의 경로가 남지 않았는지
 ```
 

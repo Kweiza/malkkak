@@ -1,33 +1,99 @@
 {
   "license": "Apache-2.0",
-  "url": "https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8650",
-  "revision": "6995629d2fe087c3ec74d45fe4132e9ce9085965",
   "base": {
     "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
     "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201"
   },
-  "soc": "SM8650",
-  "dest": "models/npu/w8",
-  "bundle": {
-    "name": "cohere-transcribe-2.0-encoder-w8-sm8650.bin",
-    "sha256": "fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78"
-  },
-  "files": {
-    "part0_ctx.onnx": "ba0e729361228a7827c125685b9e149144374d0e7cea3cdfb79e20ea9d65e28d",
-    "part0_ctx_qnn.bin": "7f6ab74f28c1446500804529447efb326fcce46c44be886a7ae85e804d36869f",
-    "part1_ctx.onnx": "3e03e69d16a0abc22c5494a02de863e70b21302e97ea9a2d95632eae162563a1",
-    "part1_ctx_qnn.bin": "27652a000710cca26f6b39abc3eef9766f2ace271897dc7de22ac0d02f632b69",
-    "part2_ctx.onnx": "e69aa070cdeecc28b2a72b0efb6d1c827eaca699de44633c2e368c4c42db80a8",
-    "part2_ctx_qnn.bin": "9947108d5a37d9cce7ed743a5aa40460fbe3db8f396764e6e0ed2ea85309d23d",
-    "part3_ctx.onnx": "615a7449599a6d8e1e15d86957c6a41ed9d4bdcfc87aacf1e281c2b692788c7f",
-    "part3_ctx_qnn.bin": "0b68b3efb8261afb17e4a6363f3acaca4462b2a21243306e74b1bcb5facd3270",
-    "part4_ctx.onnx": "1b0020ae6e3cd5375cfbaaa12f936914c7cb697e8de52bb240e7d1aed887d4eb",
-    "part4_ctx_qnn.bin": "8b263d95f6a172ca2b8454f0f93069c151b5e13d5789b7574fd7f15a92e0ebb6",
-    "part5_ctx.onnx": "f60c9939a8d5ab6a95ffc38ab926e888cc14a14c5fc1a435dda49ede53fbb13b",
-    "part5_ctx_qnn.bin": "8b5a2de38a45223c9321df664d0b3367dfedbec64d9ccda228d4d365b9c2f2f1",
-    "part6_ctx.onnx": "f5f589e2dc11f6be16082b1416676f77e85408f6b35134360c368b8a40158949",
-    "part6_ctx_qnn.bin": "faaa0ba8db9786eae4cee54d6693a170b11ed023e2e2ce9c4ea438e610e9608a",
-    "part7_ctx.onnx": "5de73d5f32bff1d5e89911a9d76baf2400abad9aa26ef567407580eee6f3d8ac",
-    "part7_ctx_qnn.bin": "4f7059a8a9f377912e2922c22b046e7f4d487b786cd8c60741d227afd34c05b8"
+  "chips": {
+    "SM8650": {
+      "soc_model": 57,
+      "htp_arch": 75,
+      "measured": true,
+      "url": "https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8650",
+      "revision": "6995629d2fe087c3ec74d45fe4132e9ce9085965",
+      "dest": "models/npu/w8",
+      "bundle": {
+        "name": "cohere-transcribe-2.0-encoder-w8-sm8650.bin",
+        "sha256": "fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78"
+      },
+      "files": {
+        "part0_ctx.onnx": "ba0e729361228a7827c125685b9e149144374d0e7cea3cdfb79e20ea9d65e28d",
+        "part0_ctx_qnn.bin": "7f6ab74f28c1446500804529447efb326fcce46c44be886a7ae85e804d36869f",
+        "part1_ctx.onnx": "3e03e69d16a0abc22c5494a02de863e70b21302e97ea9a2d95632eae162563a1",
+        "part1_ctx_qnn.bin": "27652a000710cca26f6b39abc3eef9766f2ace271897dc7de22ac0d02f632b69",
+        "part2_ctx.onnx": "e69aa070cdeecc28b2a72b0efb6d1c827eaca699de44633c2e368c4c42db80a8",
+        "part2_ctx_qnn.bin": "9947108d5a37d9cce7ed743a5aa40460fbe3db8f396764e6e0ed2ea85309d23d",
+        "part3_ctx.onnx": "615a7449599a6d8e1e15d86957c6a41ed9d4bdcfc87aacf1e281c2b692788c7f",
+        "part3_ctx_qnn.bin": "0b68b3efb8261afb17e4a6363f3acaca4462b2a21243306e74b1bcb5facd3270",
+        "part4_ctx.onnx": "1b0020ae6e3cd5375cfbaaa12f936914c7cb697e8de52bb240e7d1aed887d4eb",
+        "part4_ctx_qnn.bin": "8b263d95f6a172ca2b8454f0f93069c151b5e13d5789b7574fd7f15a92e0ebb6",
+        "part5_ctx.onnx": "f60c9939a8d5ab6a95ffc38ab926e888cc14a14c5fc1a435dda49ede53fbb13b",
+        "part5_ctx_qnn.bin": "8b5a2de38a45223c9321df664d0b3367dfedbec64d9ccda228d4d365b9c2f2f1",
+        "part6_ctx.onnx": "f5f589e2dc11f6be16082b1416676f77e85408f6b35134360c368b8a40158949",
+        "part6_ctx_qnn.bin": "faaa0ba8db9786eae4cee54d6693a170b11ed023e2e2ce9c4ea438e610e9608a",
+        "part7_ctx.onnx": "5de73d5f32bff1d5e89911a9d76baf2400abad9aa26ef567407580eee6f3d8ac",
+        "part7_ctx_qnn.bin": "4f7059a8a9f377912e2922c22b046e7f4d487b786cd8c60741d227afd34c05b8"
+      }
+    },
+    "SM8750": {
+      "soc_model": 69,
+      "htp_arch": 79,
+      "measured": false,
+      "url": "https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8750",
+      "revision": "737b6b016c895b330eb0a062f1fe8b0fd115e66b",
+      "dest": "models/npu/w8-sm8750",
+      "bundle": {
+        "name": "cohere-transcribe-2.0-encoder-w8-sm8750.bin",
+        "sha256": "f2a936f422fa52eb6016b40fa213ebec4b792e391d489657ffbf64f21a507662"
+      },
+      "files": {
+        "part0_ctx.onnx": "9499dec9d80535b82dd17cd248a6c9790cf1b1e0dbe8e4f107ef615de30637c3",
+        "part0_ctx_qnn.bin": "c82950a304c5b8c08bce4757cd09d65e08541c2c2d6bd991b1fd8e5f952a41f2",
+        "part1_ctx.onnx": "1067a90e3e63df690d4eb238aa7d7f807493652545503154a180c6c72e012f40",
+        "part1_ctx_qnn.bin": "90e9351c35216105d5f8f07216043c6b01f2e3340ee91d13140155c1ae1d9182",
+        "part2_ctx.onnx": "1035bbd397d26567bd6b4d821bfb33eb881944e44a91435a86fa9155dc6c4832",
+        "part2_ctx_qnn.bin": "75f1e32986e045ec8af5ca58c54f6c1f72b013eea2df6c5a2497830ebf8f40c5",
+        "part3_ctx.onnx": "cd1f96cf5a6def30b40e136971c4d454ed47e1f6c6f7798f18c4f0b30646ab76",
+        "part3_ctx_qnn.bin": "6a1130775c18a8a7680ba1e6748e1fc1695bbee1ca275705400669f617c8c87a",
+        "part4_ctx.onnx": "648d42be1026b3d32da24fec18b0baaaeb287c74fd4b9cee2060db537b544777",
+        "part4_ctx_qnn.bin": "cf2884b907e1050b3bc82f9d0882e8d405ecfc56821e8ac23a57f1dd51479517",
+        "part5_ctx.onnx": "dc6c9d4dd68989499af4f85b13f8f7a731f58c4d077834004b32bfafdb9c54a7",
+        "part5_ctx_qnn.bin": "7d6b2db9c31f2da72d31a06b8692cc06ef75e10f61ae7db0817575e5d677253d",
+        "part6_ctx.onnx": "cf9b52a711a4d67aa650df40ff5b2a3b74efb12bbf5ef62dd417dc970a803564",
+        "part6_ctx_qnn.bin": "bb38950510daae6394b4f9e8cec151dc190c5600a1931a946179564003bf261b",
+        "part7_ctx.onnx": "f7be1a7c031d4725c5d3f84e239a7b1998433d64637385cdcaa86c33416253ae",
+        "part7_ctx_qnn.bin": "3c3b15945b8d49adf25f1703bc65492878edba51d266ae25465984387b98025e"
+      }
+    },
+    "SM8850": {
+      "soc_model": 87,
+      "htp_arch": 81,
+      "measured": false,
+      "url": "https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8850",
+      "revision": "1e3b0b76afb03f7c1c2e069b07505f0bf07d48c5",
+      "dest": "models/npu/w8-sm8850",
+      "bundle": {
+        "name": "cohere-transcribe-2.0-encoder-w8-sm8850.bin",
+        "sha256": "cf2cb73fb527b0ebd922870715be6201e87c344f75b4e3e92f31c965b5020572"
+      },
+      "files": {
+        "part0_ctx.onnx": "20f16f51ba09abff6b67d4058b3049d729f9be2b6358f27a0f436708ff4448c4",
+        "part0_ctx_qnn.bin": "1384a79af1b0dc5034c002c76c9fc73baeb19035041b271390d40358b962afd3",
+        "part1_ctx.onnx": "b9e5b1ce5550b51d82b0e734ae44f1827cc11d5677f7e83976350140380bf715",
+        "part1_ctx_qnn.bin": "6fe7fda49eb074630fa8b47a02c09caebb6830ef3192fced164799b802381f27",
+        "part2_ctx.onnx": "dcfcb51f3a07361905e28ba9ae35033a73ef82cf04e71fa51a80a706e3ac6050",
+        "part2_ctx_qnn.bin": "0e1e9ea021288d8412715c3b7327c03bae8db9286cec2540c8e29f76d099d589",
+        "part3_ctx.onnx": "db5cbe57952dcd08aea26b64318429b3aca9bbc0cefe6664bb070ae2a9801032",
+        "part3_ctx_qnn.bin": "8ea8e426887b80cd5b130b00d4cddcfc540127e886bf5cb1afe4f62c79ffe444",
+        "part4_ctx.onnx": "af2c4d82981b15fc21f8685734a5c59ca96dc578730ce8bcdce3f6a8870113a1",
+        "part4_ctx_qnn.bin": "1becd5f998f47283ff9d41f5adb102080321efeb17894eaab460b62792d61e3d",
+        "part5_ctx.onnx": "3d8a6e58562cabf994326e2b0728dac0db85342bbf6f2db9673eba8fd64c55f2",
+        "part5_ctx_qnn.bin": "b740d348b695da70e70afc1e7a74afc18d25d0ad42728191efc3b1f3b19520c3",
+        "part6_ctx.onnx": "11c7cf24117253e9505ed73561a45652200110b64e5291e0dce2e671060a5d41",
+        "part6_ctx_qnn.bin": "cd5a6851ff256504c77448822af995b4569e72e1a5572f8c8005c2c8dd68b6ca",
+        "part7_ctx.onnx": "9cda4c7a7314b73b121905449441b0c5120fa7594c9493f70be995ed75088687",
+        "part7_ctx_qnn.bin": "c84b145b22681d65bfa011539aae017a2cc774a2ee6b01f491aa76e28dd9a385"
+      }
+    }
   }
 }

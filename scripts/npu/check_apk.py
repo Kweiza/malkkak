@@ -16,9 +16,12 @@ import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
+ON_DSP = "휴대폰의 DSP 에서 돈다. NDK 로 만드는 것이 아니다"
 # 스택 보호가 없는 채로 받아 쓰는 것. 우리가 만드는 것은 여기에 넣지 않는다.
 UNPROTECTED = {
-    "libQnnHtpV75Skel.so": "휴대폰의 DSP 에서 돈다. NDK 로 만드는 것이 아니다",
+    "libQnnHtpV75Skel.so": ON_DSP,
+    "libQnnHtpV79Skel.so": ON_DSP,
+    "libQnnHtpV81Skel.so": ON_DSP,
     "libsqliteJni.so": "AndroidX SQLite 2.7.1 의 배포본이 이렇게 나온다. 2.8.0-rc01 에는 들어 있다",
 }
 # 우리가 만들고 _FORTIFY_SOURCE 의 흔적(__memcpy_chk 따위)이 있어야 하는 것. 우리의 나머지는 그것으로 바뀔 함수를 부르지 않는다.

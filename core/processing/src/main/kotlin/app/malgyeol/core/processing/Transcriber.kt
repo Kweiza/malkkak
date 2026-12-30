@@ -65,10 +65,14 @@ class Transcriber @Inject constructor(
         emitAll(engine.transcribe(onCpu))
     }
 
-    /** NPU 로 연 것에는 거기에 올린 모델을 붙여 알린다. */
+    /** NPU 로 연 것에는 거기에 올린 모델을 붙여 알린다. 실패한 것이 파일이 상해서일 수도 있어 다시 확인하게 한다. */
     private fun openOnNpu(request: TranscriptionRequest, encoder: VerifiedModel): Flow<EngineEvent<List<TranscriptPiece>>> =
         engine.transcribe(request.copy(device = ComputeDevice.NPU, npuEncoder = encoder))
             .map { if (it is EngineEvent.Started) it.copy(npuEncoder = encoder) else it }
+            .catch { cause ->
+                if ((cause as? EngineException)?.failure == EngineFailure.NPU_FAILED) models.reportUnusable(ModelRole.NPU_ENCODER, encoder)
+                throw cause
+            }
 
     /** @return 끝까지 갔으면 null, NPU 가 실패했으면 CPU 로 이어서 할 것. */
     private suspend fun onNpu(
@@ -87,8 +91,6 @@ class Transcriber @Inject constructor(
             }
             .collect(emit)
         val cause = failure ?: return null
-        // 파일이 상해서일 수도 있다. 다시 확인해 상했으면 다음부터는 쓰지 않는다.
-        if (cause.failure == EngineFailure.NPU_FAILED) models.reportUnusable(ModelRole.NPU_ENCODER, encoder)
         emit(EngineEvent.NpuFailed(cause))
         return request.copy(startSample = next)
     }

@@ -138,6 +138,16 @@ class TranscriberTest {
     }
 
     @Test
+    fun `녹음하는 동안 NPU 가 실패하면 CPU 로 잇지 않고, 모델은 다시 확인하게 한다`() {
+        engine.npuFailsAfter = 2
+        val growing = TranscriptionRequest(speech, SpeechAudio(File("없음"), seconds(20), isGrowing = true))
+        val thrown = assertThrows(EngineException::class.java) { runBlocking { transcriber.transcribe(growing).toList() } }
+        assertThat(thrown.failure).isEqualTo(EngineFailure.NPU_FAILED)
+        assertThat(engine.requests).hasSize(1)
+        assertThat(unusable).containsExactly("npu")
+    }
+
+    @Test
     fun `CPU 로 해도 같을 실패와 CPU 의 실패는 그대로 알린다`() {
         for (failure in listOf(EngineFailure.MODEL_MISSING, EngineFailure.MODEL_UNUSABLE, EngineFailure.AUDIO_UNREADABLE)) {
             engine.requests.clear()

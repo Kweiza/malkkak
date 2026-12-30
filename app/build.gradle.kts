@@ -53,7 +53,7 @@ android {
     // MergedManifestTest 가 합쳐진 manifest 의 자리를 여기서 만들어지는 파일로 안다.
     testOptions.unitTests.isIncludeAndroidResources = true
     buildFeatures { buildConfig = true }
-    // DSP 는 제 라이브러리(libQnnHtpV75Skel.so)를 APK 안에서 읽지 못한다. 깔 때 파일로 풀어 둔다.
+    // DSP 는 제 라이브러리(libQnnHtpV*Skel.so)를 APK 안에서 읽지 못한다. 깔 때 파일로 풀어 둔다.
     packaging.jniLibs {
         useLegacyPackaging = true
         // NPU 라이브러리는 확인한 바이트 그대로 싣는다. 다 만든 APK 는 scripts/npu/check_apk.py 로 견준다.

@@ -26,7 +26,7 @@ set_target_properties(onnxruntime PROPERTIES
     IMPORTED_LOCATION "${MG_NPU_ORT}/lib/libonnxruntime.so"
     INTERFACE_INCLUDE_DIRECTORIES "${MG_NPU_ORT}/include/onnxruntime")
 
-add_library(malgyeol_npu SHARED src/npu.cpp src/relay.cpp src/encoder.cpp)
+add_library(malgyeol_npu SHARED src/npu.cpp src/relay.cpp src/encoder.cpp src/check.cpp)
 target_include_directories(malgyeol_npu PUBLIC include "${MG_ASR_INCLUDE}")
 target_link_libraries(malgyeol_npu PRIVATE onnxruntime)
 target_compile_options(malgyeol_npu PRIVATE -Wall -Wextra)

@@ -25,6 +25,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
@@ -92,6 +93,7 @@ public final class Driver extends Instrumentation {
             case "count": return database("count");
             case "break": return breakNpuModel();
             case "digest": return digest();
+            case "npucheck": return npuCheck();
             default: throw new IllegalArgumentException(action);
         }
     }
@@ -134,6 +136,12 @@ public final class Driver extends Instrumentation {
             }
         }
         throw new IOException("설치된 NPU 모델이 없다");
+    }
+
+    /** 앱이 NPU 를 확인해 적어 둔 설정 파일과 적은 때. 처음 NPU 로 전사하기 전에는 없다. */
+    private String npuCheck() throws IOException {
+        File file = new File(app().getFilesDir(), "datastore/npu_check.preferences_pb");
+        return file.exists() ? file.lastModified() + " " + Base64.getEncoder().encodeToString(Files.readAllBytes(file.toPath())) : "";
     }
 
     private static void list(File folder, String prefix, StringBuilder out) {

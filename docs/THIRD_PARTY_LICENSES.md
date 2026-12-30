@@ -9,7 +9,7 @@
 | 모델 | 라이선스 | 고친 점 |
 |---|---|---|
 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Apache-2.0 | [handy-computer 의 GGUF 변환](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)을 고치지 않고 그대로 씁니다 |
-| 위 모델의 encoder 를 NPU 에서 돌게 바꾼 [kweiza/cohere-transcribe-2.0-encoder-w8-sm8650](https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8650)(「빠른 전사」) | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 Snapdragon 8 Gen 3 의 NPU 형식(QNN 문맥 바이너리)으로 컴파일했습니다. 같은 라이선스로 공개해 두었습니다 |
+| 위 모델의 encoder 를 NPU 에서 돌게 바꾼 「빠른 전사」. 칩마다 하나씩이고 휴대폰에는 맞는 것 하나만 설치됩니다: [kweiza/cohere-transcribe-2.0-encoder-w8-sm8650](https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8650), [kweiza/cohere-transcribe-2.0-encoder-w8-sm8750](https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8750), [kweiza/cohere-transcribe-2.0-encoder-w8-sm8850](https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8850) | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 칩에 맞는 NPU 형식(QNN 문맥 바이너리)으로 컴파일했습니다. 셋 다 같은 라이선스로 공개해 두었습니다 |
 | [nvidia/Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | OpenMDW-1.1 | 공식 파일을 휴대폰에서 GGUF 로 바꿉니다. 값은 바꾸지 않습니다 |
 
 OpenMDW-1.1 은 SPDX 목록 3.29.0 에 아직 없습니다. 그래서 이름만 적지 않고 전문을 앱에 넣었습니다.
@@ -33,13 +33,13 @@ OpenMDW-1.1 은 SPDX 목록 3.29.0 에 아직 없습니다. 그래서 이름만 
 
 ## NPU 로 전사하는 라이브러리
 
-앱에 따로 실리는 여섯 파일입니다. 저장소에는 넣지 않고, 자리와 SHA-256 만 `scripts/npu/libraries.lock.json` 에 고정합니다.
+앱에 따로 실리는 열 파일입니다. 저장소에는 넣지 않고, 자리와 SHA-256 만 `scripts/npu/libraries.lock.json` 에 고정합니다.
 
 | 이름 | 판 | 라이선스 | 저작권자 | 쓰임 |
 |---|---|---|---|---|
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | 1.30.0 (f2c39fe) | MIT | Microsoft Corporation | 그래프 실행. 공식 배포본에는 원격 측정이 켜져 있어 빼고 직접 만들었습니다(`scripts/npu/build_onnxruntime.sh`) |
 | [ONNX Runtime QNN Execution Provider](https://github.com/onnxruntime/onnxruntime-qnn) | 2.9.0 | MIT | Qualcomm Technologies, Inc., Microsoft Corporation | ONNX Runtime 과 QNN 을 잇는 것 |
-| Qualcomm AI Engine Direct(QNN) `libQnnHtp`, `libQnnSystem`, `libQnnHtpV75Stub`, `libQnnHtpV75Skel` | 2.53.0 | Qualcomm AI Stack License | Qualcomm Technologies, Inc. | NPU 를 부르는 것. **앱에 넣은 채로만 나눠 줄 수 있고**, 라이브러리만 따로 내보내지 못합니다 |
+| Qualcomm AI Engine Direct(QNN) `libQnnHtp`, `libQnnSystem`, `libQnnHtpV75`, `V79`, `V81` 의 `Stub` 과 `Skel` | 2.53.0 | Qualcomm AI Stack License | Qualcomm Technologies, Inc. | NPU 를 부르는 것. **앱에 넣은 채로만 나눠 줄 수 있고**, 라이브러리만 따로 내보내지 못합니다 |
 
 ONNX Runtime 에 링크된 것입니다. 만들 때 실제로 링크한 목록에서 옮겼습니다.
 

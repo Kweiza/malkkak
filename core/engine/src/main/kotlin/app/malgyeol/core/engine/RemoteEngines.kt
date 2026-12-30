@@ -17,6 +17,7 @@ import app.malgyeol.core.inference.EngineEvent
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.inference.EngineFailure
 import app.malgyeol.core.inference.EngineReport
+import app.malgyeol.core.inference.NpuCheck
 import app.malgyeol.core.inference.Placement
 import app.malgyeol.core.inference.RecognizedWord
 import app.malgyeol.core.inference.ResumePoint
@@ -40,13 +41,24 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal class RemoteTranscriptionEngine @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val npuChecks: NpuCheckBook,
 ) : TranscriptionEngine {
-    override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> = remote(context, patienceFor(request.device)) { engine, handoff ->
+    override fun transcribe(request: TranscriptionRequest): Flow<EngineEvent<List<TranscriptPiece>>> {
+        val encoder = request.npuEncoder ?: return open(request, onNpuChecked = null)
+        return npuChecks.checked(encoder) { open(request, it) }
+    }
+
+    /** @param onNpuChecked 있으면 전사하기 전에 NPU 를 확인하고 부른다. */
+    private fun open(
+        request: TranscriptionRequest,
+        onNpuChecked: ((NpuCheck) -> Unit)?,
+    ): Flow<EngineEvent<List<TranscriptPiece>>> = remote(context, patienceFor(request.device)) { engine, handoff ->
         val words = request.words.takeIf { it.isNotEmpty() }?.toLines()?.encodeToByteArray()?.toSharedMemory("asr-words")
         val call = TranscribeCall().also {
             it.modelPath = request.model.file.path
             it.useGpu = request.device == ComputeDevice.GPU
             it.npuEncoderPath = request.npuEncoder?.file?.path
+            it.checksNpu = onNpuChecked != null
             it.audioPath = request.audio.file.path
             it.language = request.language ?: "auto"
             it.isCleanStyle = request.style == TranscriptStyle.CLEAN
@@ -57,6 +69,8 @@ internal class RemoteTranscriptionEngine @Inject constructor(
         }
         words.use {
             engine.transcribe(call, object : EngineCallback<List<TranscriptPiece>>(handoff) {
+                override fun onNpuChecked(isRight: Boolean, detail: String) = checkNotNull(onNpuChecked)(NpuCheck(isRight, detail))
+
                 // 뒤가 더 오면 달라질 조각은 버린다. 다음에 그 자리부터 다시 푼다.
                 override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage) =
                     !request.audio.settles(nextSample) ||
@@ -131,8 +145,10 @@ internal fun sampleAt(decoded: Int, count: Int, start: Long, total: Long): Long 
     if (count > 0) start + (total - start) * decoded / count else start
 
 private abstract class EngineCallback<T>(private val handoff: Handoff<T>) : IEngineCallback.Stub() {
+    override fun onNpuChecked(isRight: Boolean, detail: String): Unit = error("전사가 아니다")
+
     override fun onStarted(message: StartedMessage): Boolean = handoff.deliver(
-        EngineEvent.Started(EngineReport(message.precision, message.runtime, message.settings, message.deviceName)),
+        EngineEvent.Started(EngineReport(message.precision, message.runtime, message.settings, message.deviceName, message.npuCheckMillis)),
     )
 
     override fun onPieces(pieces: Array<PieceMessage>, nextSample: Long, placement: PlacementMessage): Boolean = error("전사가 아니다")

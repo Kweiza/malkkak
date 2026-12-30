@@ -129,5 +129,7 @@ private fun ModelSection(
             ModelRow(status, reach, status.actions(canDownload), onAction = { onAction(status.spec.id, it) })
         }
     }
-    if (task == ModelTask.NPU_ENCODER) Note(stringResource(R.string.models_note_npu_encoder))
+    if (task == ModelTask.NPU_ENCODER) {
+        Note(stringResource(if (rows.all { it.spec.isMeasured }) R.string.models_note_npu_encoder else R.string.models_note_npu_unmeasured))
+    }
 }

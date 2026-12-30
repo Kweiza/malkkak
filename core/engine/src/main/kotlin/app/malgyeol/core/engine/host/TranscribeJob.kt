@@ -17,15 +17,18 @@ import app.malgyeol.core.engine.readBytes
 import app.malgyeol.core.inference.ComputeDevice
 import app.malgyeol.core.inference.Placement
 import java.io.File
+import kotlin.time.Duration
+import kotlin.time.measureTimedValue
 
 /** @param libraries 앱의 네이티브 라이브러리가 풀려 있는 폴더. */
 internal class TranscribeJob(private val call: TranscribeCall, private val libraries: File) : EngineJob {
     private var phase = Phase.OPENING_MODEL
     private val npuEncoder: String? = call.npuEncoderPath
+    private var checkTook = Duration.ZERO
     override val yieldsToRecording get() = call.isGrowing
 
     override fun run(callback: IEngineCallback): Outcome = try {
-        withEngine { engine ->
+        withEngine(callback) { engine ->
             phase = Phase.RUNNING
             val words = call.words?.use { AsrNative.newWordList(it.readBytes()) } ?: NO_WORDS
             try {
@@ -38,9 +41,10 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
         if (e.code == ASR_CANCELLED) Outcome.Cancelled else Outcome.Failed(asrFailure(e.code, phase), "asr ${e.code}: ${e.message}")
     }
 
-    private fun withEngine(use: (engine: Long) -> Outcome): Outcome {
+    private fun withEngine(callback: IEngineCallback, use: (engine: Long) -> Outcome): Outcome {
         val npu = npuEncoder?.let(::openNpu) ?: NO_NPU
         try {
+            if (npu != NO_NPU && call.checksNpu) checkNpu(npu, callback)
             val engine = when {
                 npu != NO_NPU -> AsrNative.openWithEncoder(call.modelPath, NpuNative.encoder(npu), threads)
                 call.useGpu -> AsrNative.open(call.modelPath, AsrNative.BACKEND_VULKAN, threads)
@@ -62,6 +66,18 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
         throw NativeEngineException(ASR_ENCODER_FAILED, "라이브러리를 올리지 못했다: ${e.message}")
     }
 
+    /** 틀린 답을 내는 NPU 로는 전사를 시작하지 않는다. */
+    private fun checkNpu(npu: Long, callback: IEngineCallback) {
+        val reference = checkNotNull(javaClass.getResourceAsStream(NPU_CHECK)) { "앱에 $NPU_CHECK 이 없다" }.use { it.readBytes() }
+        val (answer, took) = measureTimedValue { NpuNative.check(npu, reference) }
+        checkTook = took
+        val (verdict, compared) = answer
+        val isRight = verdict == NpuNative.RIGHT
+        val detail = "$compared, ${took.inWholeMilliseconds} ms"
+        callback.onNpuChecked(isRight, detail)
+        if (!isRight) throw NativeEngineException(ASR_ENCODER_FAILED, "NPU 가 틀린 답을 냈다: $detail")
+    }
+
     private fun transcribe(engine: Long, words: Long, callback: IEngineCallback): Outcome {
         val (_, deviceName, precision, runtime) = AsrNative.describe(engine)
         val started = StartedMessage().also {
@@ -71,6 +87,7 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
                 call.language, call.isCleanStyle, call.rehearsMissed, if (words != NO_WORDS) AsrNative.fingerprint(words) else null,
             )
             it.deviceName = if (npuEncoder != null) "$NPU_NAME + $deviceName" else deviceName
+            it.npuCheckMillis = checkTook.inWholeMilliseconds
         }
         if (!callback.onStarted(started)) return Outcome.Cancelled
 
@@ -88,6 +105,9 @@ internal class TranscribeJob(private val call: TranscribeCall, private val libra
     private companion object {
         const val NO_WORDS = 0L
         const val NO_NPU = 0L
+
+        /** 소리를 흉내 낸 짧은 입력과 공식 encoder 의 답. `reference/npu/make_check.py` 가 만든다. */
+        const val NPU_CHECK = "/npu/check.bin"
 
         /** 실행기가 스스로 밝히지 않아 여기 적는다. QNN 은 Hexagon NPU 를 이렇게 부른다. */
         const val NPU_NAME = "QNN HTP"

@@ -7,6 +7,8 @@ parcelable TranscribeCall {
     boolean useGpu;
     /** NPU 에서 돌릴 encoder 가 든 폴더. NPU 를 쓰지 않으면 null. 있으면 useGpu 는 false 다. */
     @nullable String npuEncoderPath;
+    /** 전사하기 전에 NPU 가 맞는 답을 내는지 본다. 결과는 onNpuChecked 로 온다. */
+    boolean checksNpu;
     String audioPath;
     /** 언어 코드 또는 "auto". */
     String language;

@@ -34,7 +34,7 @@ typedef struct mg_npu_placement {
 // 실패하면 NULL 이고 mg_npu_last_error 가 까닭을 말한다(스레드마다 따로).
 MG_NPU_API const char *mg_npu_last_error(void);
 
-// library_dir: libQnnHtp.so, libQnnHtpV75Stub.so, libQnnHtpV75Skel.so, libonnxruntime_providers_qnn.so 가 있는 폴더.
+// library_dir: libQnnHtp.so, 칩의 HTP 판에 맞는 libQnnHtpV*Stub.so 와 libQnnHtpV*Skel.so, libonnxruntime_providers_qnn.so 가 있는 폴더.
 // 프로세스에 하나만 만든다(DSP 가 Skel 을 찾는 환경 변수를 정한다).
 MG_NPU_API mg_npu *mg_npu_open(const char *library_dir);
 MG_NPU_API void mg_npu_close(mg_npu *npu);

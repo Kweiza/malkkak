@@ -21,6 +21,8 @@ data class EngineReport(
     /** 결과를 바꾸는 설정. 이어서 하려면 이것도 같아야 한다. */
     val settings: String,
     val deviceName: String,
+    /** 모델을 여는 사이에 NPU 를 확인하느라 쓴 시간. 처음 한 번만 들므로 여는 시간으로 치지 않는다. */
+    val npuCheckMillis: Long = 0,
 )
 
 /**

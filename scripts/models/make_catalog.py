@@ -208,18 +208,25 @@ def main() -> None:
                 "precision": precision,
             }
             jobs.append((entry, pool.submit(pinned, [HOME / lock["dest"] / file_name], file_name, [sha])))
-        contexts = [HOME / npu["dest"] / file for file in npu["files"]]
-        entry = {
-            "id": "asr-npu-w8",
-            "repository": npu["url"].removeprefix("https://huggingface.co/"),
-            "revision": npu["revision"],
-            "license": npu["license"],
-            "precision": "INT8+FP16",
-            "soc": npu["soc"],
-            "parts": [{"name": path.name, "size": path.stat().st_size} for path in contexts],
-        }
-        bundle = pool.submit(pinned, contexts, npu["bundle"]["name"], list(npu["files"].values()))
-        jobs.append((entry, bundle))
+        # 칩마다 하나씩. 아직 올리지 않은 것은 받을 수 없으므로 앱의 목록에 넣지 않는다.
+        bundles = {}
+        for soc, chip in npu["chips"].items():
+            if chip["revision"] is None:
+                print(f"{soc} 용은 아직 올리지 않아 뺀다")
+                continue
+            contexts = [HOME / chip["dest"] / file for file in chip["files"]]
+            entry = {
+                "id": "asr-npu-w8",
+                "repository": chip["url"].removeprefix("https://huggingface.co/"),
+                "revision": chip["revision"],
+                "license": npu["license"],
+                "precision": "INT8+FP16",
+                "soc": soc,
+                "isMeasured": chip["measured"],
+                "parts": [{"name": path.name, "size": path.stat().st_size} for path in contexts],
+            }
+            bundles[soc] = pool.submit(pinned, contexts, chip["bundle"]["name"], list(chip["files"].values()))
+            jobs.append((entry, bundles[soc]))
         source = pool.submit(pinned, [nemo], name, [diar["files"][name]])
         entry = {
             "id": "diar-bf16",
@@ -232,8 +239,9 @@ def main() -> None:
         assembled = assemble(steps, nemo)
         models = [{**entry, "file": job.result()} for entry, job in jobs]
 
-    if bundle.result()["sha256"] != npu["bundle"]["sha256"]:
-        raise SystemExit("이어 붙인 문맥 바이너리가 올린 파일과 다르다")
+    for soc, bundle in bundles.items():
+        if bundle.result()["sha256"] != npu["chips"][soc]["bundle"]["sha256"]:
+            raise SystemExit(f"이어 붙인 {soc} 용 문맥 바이너리가 올린 파일과 다르다")
     if assembled != models[-1]["file"]["sha256"]:
         raise SystemExit("조립한 결과가 convert_gguf.py 의 GGUF 와 다르다")
     models[-1]["recipe"] = {

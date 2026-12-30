@@ -29,8 +29,8 @@ NPU 를 못 쓰는 기기와 실패했을 때의 대비책으로 남긴다.
 
 치르는 값
 - 모델 **2.33 GB 를 더 내려받아야** 한다(문맥 바이너리). 대비책인 Q8_0 GGUF 2.35 GB 와 별개다.
-- 이 파일은 **Snapdragon 8 Gen 3(SM8650, HTP v75) 전용**이다. 다른 칩은 칩마다 다시 만들어야 한다.
-- APK 에 라이브러리 69 MB(압축하면 23 MB)가 더해진다. QNN 라이브러리는 Qualcomm 의 약관을 따르고, 앱에 넣은 채로만 배포할 수 있다.
+- 이 파일은 **Snapdragon 8 Gen 3(SM8650, HTP v75) 전용**이다. 다른 칩은 칩마다 다시 만들어야 한다. 8 Elite 와 8 Elite Gen 5 용은 만들었지만 휴대폰에서 재지 못했다([NPU_DEVICES.md](NPU_DEVICES.md)).
+- APK 에 라이브러리 69 MB(압축하면 23 MB)가 더해진다. 세 칩의 것을 모두 실으면 더 커진다([NPU_DEVICES.md](NPU_DEVICES.md) 의 「APK」). QNN 라이브러리는 Qualcomm 의 약관을 따르고, 앱에 넣은 채로만 배포할 수 있다.
 - transcribe.cpp 에 encoder 결과를 밖에서 받는 패치(0007)가 하나 늘었다. 판을 올릴 때 함께 옮겨야 한다.
 - ONNX Runtime 의 공식 배포본은 사용 기록을 Microsoft 로 보내는 기능이 켜져 있어, 이것을 뺀 판을 직접 빌드해 쓴다(아래 「개인정보」).
 - 조각을 갈아 끼우는 데 8초쯤 들어, 음성 조각을 모아서 돌려야만 이득이다(아래 「묶음 크기」).
@@ -490,16 +490,16 @@ QNN 의 컴파일러는 x86-64 Linux 용만 있다. Apple Silicon 맥의 Docker(
 
 1. **부르기**: `native/jni/npu_jni.cpp` 가 `mg_npu_encoder_open` -> `mg_npu_encoder_for_asr` 로 encoder 를 만들고 `mg_asr_open_with_encoder` 에 넘긴다. 그 뒤는 CPU 엔진과 같은 코드다.
    닫을 때는 엔진, encoder 차례다. NPU 라이브러리는 NPU 로 전사할 때만 `:engine` 프로세스에 올라온다.
-2. **고르기**: 모델은 `Build.SOC_MODEL` 이 `SM8650` 인 기기에만 보이고 그 기기에서만 받으라고 권한다. 녹음이 13초보다 길 때만 NPU 로 한다(위의 「짧은 녹음」). 이어서 할 때도 남은 길이로 보지 않는다. 끊겼는지에 따라 끝부분의 글이 달라지면 안 된다.
+2. **고르기**: 모델은 칩마다 하나씩 있고, `Build.SOC_MODEL` 이 같은 것 하나만 보이고 그것만 받으라고 권한다. 맞는 것이 없는 기기에는 나오지 않는다. 처음 쓸 때 맞는 답을 내는지 확인한다([NPU_DEVICES.md](NPU_DEVICES.md) 의 「자기 확인」). 녹음이 13초보다 길 때만 NPU 로 한다(위의 「짧은 녹음」). 이어서 할 때도 남은 길이로 보지 않는다. 끊겼는지에 따라 끝부분의 글이 달라지면 안 된다.
 3. **쉬기**: Thermal Status 3 을 기다리지 않고 `getThermalHeadroom(0)` 이 0.93(표면 43도쯤)을 넘으면 쉬고 0.90(42도쯤) 아래로 내려오면 잇는다. CPU 전사와 화자 분리도 같은 규칙이다.
    쉬는 자리는 조각 하나를 풀 때마다 불리는 `on_step` 이다. 거기서 돌아가지 않으면 돌던 묶음까지만 끝나고 새 묶음은 시작하지 않는다. `on_piece` 는 빠진 말 다시 듣기를 켜면 구간이 돌아온 뒤에 몰려 오므로 쉴 자리로 쓰지 않는다. 진행률도 `on_step` 이 알린 수로 낸다.
    headroom 은 1.0 이 Status 3 의 문턱이고 30도에 1.0 이 오르내린다. 이 폰의 문턱(45도)에서 셈한 값이라 다른 기기에서는 온도가 다를 수 있다. headroom 을 주지 않는 기기는 Status 3 에서 쉰다.
 4. **대비책**: 여는 데 실패하거나 도중에 실패하면 끝난 조각을 저장하고 그 자리부터 CPU 엔진으로 잇는다. 조각마다 실제로 돈 장치를 DB 에 남긴다.
 5. **모델**: 문맥 바이너리 8쌍을 이어 붙인 파일 하나로 다룬다([MODEL_SETUP.md](MODEL_SETUP.md) 「빠른 전사」). 앱이 Hugging Face 에서 받는다.
    NPU 만 쓰는 동안에는 GGUF 에서 decoder 만 뽑은 248 MB 파일로도 되는 것을 PC 에서 확인했지만, 대비책으로 Q8_0 GGUF 가 어차피 있어야 해 쓰지 않는다.
-6. **빌드**: `build-logic` 의 `malgyeol.npu.libraries` 가 라이브러리 여섯의 SHA-256 을 확인하고 싣는다. 없거나 다르면 까닭과 만드는 스크립트를 말하고 멈춘다. ONNX Runtime 은 빌드마다 폴더가 다르고, 링크할 것도 같은 목록에서 고른다. 다 만든 APK 는 `scripts/npu/check_apk.py` 로 견준다.
+6. **빌드**: `build-logic` 의 `malgyeol.npu.libraries` 가 라이브러리 열의 SHA-256 을 확인하고 싣는다. 없거나 다르면 까닭과 만드는 스크립트를 말하고 멈춘다. ONNX Runtime 은 빌드마다 폴더가 다르고, 링크할 것도 같은 목록에서 고른다. 다 만든 APK 는 `scripts/npu/check_apk.py` 로 견준다.
 7. **매니페스트**: `extractNativeLibs="true"`(DSP 가 파일 경로로 Skel 을 읽는다), `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`. 권한은 늘지 않았다.
-   ARM 쪽 라이브러리는 모두 16 KB 정렬이다. `libQnnHtpV75Skel.so` 는 DSP 용 32비트 파일이라 4 KB 정렬인데, Play 의 검사가 이것을 문제 삼는지는 미검증이다.
+   ARM 쪽 라이브러리는 모두 16 KB 정렬이다. `libQnnHtpV75Skel.so` 같은 Skel 셋은 DSP 용 32비트 파일이라 4 KB 정렬인데, Play 의 검사가 이것을 문제 삼는지는 미검증이다.
 
 문맥 바이너리를 읽는 함수를 넘기는 ORT 의 API 는 실험용으로 표시돼 있어 ORT 를 올릴 때 확인해야 한다.
 
@@ -510,7 +510,8 @@ QNN 의 컴파일러는 x86-64 Linux 용만 있다. Apple Silicon 맥의 Docker(
 - 회의 음성, 먼 거리, 잡음, 한영 혼용의 정확도.
 - 빠진 말 다시 듣기를 켠 30분 이상의 녹음과 실제 회의, 켠 CPU 전사의 시간.
 - 보호 옵션을 되살린 ONNX Runtime(`1.30.0-2`)으로 폰의 NPU 에서 전사하기. 앞 빌드와 글, 단어, 시각이 같은지 새 판을 깐 뒤에 본다.
-- w8 을 모두 올려 두고 쓰기(약 2.3 GB). 다른 칩(HTP v79 이후)과 S24 Ultra 가 아닌 기기.
+- w8 을 모두 올려 두고 쓰기(약 2.3 GB). S24 Ultra 가 아닌 기기. 8 Elite(HTP v79)와 8 Elite Gen 5(v81)의 모델은 만들었지만 휴대폰에서 돌린 적이 없다([NPU_DEVICES.md](NPU_DEVICES.md)).
+- **폰 미검증**: 처음 쓸 때의 자기 확인에 이은 전사와 화자 나누기, 두 번째 전사에서 다시 확인하지 않는 것. S24 Ultra 의 앱에서 확인은 통과했고 그 뒤의 전사는 안전선에 멈췄다([NPU_DEVICES.md](NPU_DEVICES.md) 의 「자기 확인」).
 - 라이브러리와 Skel 을 넣은 앱의 Play 심사.
 
 ## 다시 만들기

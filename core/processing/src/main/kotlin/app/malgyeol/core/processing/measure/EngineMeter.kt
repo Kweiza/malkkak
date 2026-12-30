@@ -57,7 +57,7 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
                         report = event.report
                         sample() // 짧은 처리는 다음 차례가 오기 전에 끝난다.
                         event.npuEncoder?.let { npuModel = MeasuredModel(it.id, it.revision, it.sha256) }
-                        openMillis += engineMillis
+                        openMillis += engineMillis - event.report.npuCheckMillis
                     }
                     is EngineEvent.Chunk -> {
                         computeMillis += engineMillis

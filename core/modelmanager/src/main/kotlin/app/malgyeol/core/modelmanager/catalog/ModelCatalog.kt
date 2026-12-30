@@ -73,6 +73,7 @@ data class FilePart(val name: String, val size: Long)
  * @property file 엔진이 읽는 파일. [parts] 가 있으면 그것들을 차례로 이어 붙인 것이다
  * @property parts 엔진이 여러 파일로 나눠 읽는 모델에만 있다. 설치하면서 이 차례와 크기대로 나눈다
  * @property soc 이 칩에서만 도는 모델이면 그 이름(`Build.SOC_MODEL`)
+ * @property isMeasured 거짓이면 그 칩의 휴대폰에서 정확도와 빠르기를 재 보지 못했다. 처음 쓸 때 답이 맞는지 보는 것은 어느 칩이나 같다
  * @property isUsable 거짓이면 설치를 권하지 않고 엔진에 내주지도 않는다. 전에 설치한 것은 지울 수 있다
  * @property recipe null 이면 [file] 을 그대로 받는다. 있으면 공식 파일을 받으면서 [file] 로 옮겨 적는다
  */
@@ -87,6 +88,7 @@ data class ModelSpec(
     val recipe: Recipe? = null,
     val parts: List<FilePart> = emptyList(),
     val soc: String? = null,
+    val isMeasured: Boolean = true,
     @Transient val isUsable: Boolean = !id.isRetired,
 ) {
     init {

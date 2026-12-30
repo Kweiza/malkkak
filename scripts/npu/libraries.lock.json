@@ -4,5 +4,9 @@
   "aar/runtime/jni/arm64-v8a/libQnnHtp.so": "327c4d8d0fde344f179e01a45d5f1a87ceb8b2781dc832ee40a16b00ad6354a3",
   "aar/runtime/jni/arm64-v8a/libQnnSystem.so": "edb7a38e50fb1351aa45a21150bf7b21f04ee9ff1276d4e420c23d5462141de3",
   "aar/runtime/jni/arm64-v8a/libQnnHtpV75Stub.so": "843537f1c80c42beecc02df1102a80cd5e6be33cf72383d85035fd9127fbf771",
-  "aar/runtime/jni/arm64-v8a/libQnnHtpV75Skel.so": "5400214425fae9881fb1e482f9c237c2a354c228d72faf43331fd670b5decf6e"
+  "aar/runtime/jni/arm64-v8a/libQnnHtpV75Skel.so": "5400214425fae9881fb1e482f9c237c2a354c228d72faf43331fd670b5decf6e",
+  "aar/runtime/jni/arm64-v8a/libQnnHtpV79Stub.so": "857c2ee1ffc341c92284a4247f0259b1a6179fd6cc62d680266368c49589ed7e",
+  "aar/runtime/jni/arm64-v8a/libQnnHtpV79Skel.so": "d367934aa9342ac617e2b7d835be60fd24c5742d8a33dca4e5405260577600d4",
+  "aar/runtime/jni/arm64-v8a/libQnnHtpV81Stub.so": "867dc9c397f974fa7d1d52d055d47bc9aaf6cf81ba0d6ba685d230c94323bb9e",
+  "aar/runtime/jni/arm64-v8a/libQnnHtpV81Skel.so": "a1e4523c02da0b8eb8e7052d10e1fd9821d4ab9a91e841ff3ed35624e5c2f449"
 }

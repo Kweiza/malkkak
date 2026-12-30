@@ -10,9 +10,11 @@
 | 전사 F16 | `cohere-transcribe-2.0-F16.gguf` | `handy-computer/cohere-transcribe-2.0-gguf` `c5ee570b152bafdede71a08da15a10526d889209` | 4,343,263,616 | Apache-2.0 |
 | 전사 Q8_0 | `cohere-transcribe-2.0-Q8_0.gguf` | 위와 같음 | 2,352,361,856 | Apache-2.0 |
 | 화자 분리 BF16 | `Nemotron-3-Diarization.nemo` | `nvidia/Nemotron-3-Diarization` `52a432672732425e4c19765b9fec9b5810e6f4ba` | 198,676,480 | OpenMDW-1.1 |
-| 빠른 전사 (없어도 된다) | `cohere-transcribe-2.0-encoder-w8-sm8650.bin` | `kweiza/cohere-transcribe-2.0-encoder-w8-sm8650` `6995629d2fe087c3ec74d45fe4132e9ce9085965` | 2,332,126,281 | Apache-2.0 |
+| 빠른 전사, SM8650 용 (없어도 된다) | `cohere-transcribe-2.0-encoder-w8-sm8650.bin` | `kweiza/cohere-transcribe-2.0-encoder-w8-sm8650` `6995629d2fe087c3ec74d45fe4132e9ce9085965` | 2,332,126,281 | Apache-2.0 |
+| 빠른 전사, SM8750 용 | `cohere-transcribe-2.0-encoder-w8-sm8750.bin` | `kweiza/cohere-transcribe-2.0-encoder-w8-sm8750` `737b6b016c895b330eb0a062f1fe8b0fd115e66b` | 2,319,948,873 | Apache-2.0 |
+| 빠른 전사, SM8850 용 | `cohere-transcribe-2.0-encoder-w8-sm8850.bin` | `kweiza/cohere-transcribe-2.0-encoder-w8-sm8850` `1e3b0b76afb03f7c1c2e069b07505f0bf07d48c5` | 2,347,277,385 | Apache-2.0 |
 
-네 저장소 모두 공개라 로그인도 토큰도 약관 동의 단추도 없다(앞의 셋은 2026-12-29, 「빠른 전사」는 2026-12-30 에 Hugging Face API 의 `gated: false` 로 확인).
+저장소는 모두 공개라 로그인도 토큰도 약관 동의 단추도 없다(앞의 셋은 2026-12-29, 「빠른 전사」는 2026-12-30 에 Hugging Face API 의 `gated: false` 로 확인).
 
 설치된 파일의 SHA-256:
 
@@ -22,6 +24,8 @@
 | `cohere-transcribe-2.0-Q8_0.gguf` | `5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca` |
 | `nemotron3-diar-bf16.gguf` (기기에서 만듦, 198,540,544 바이트) | `724dfd7f502e04a36b1db55bf84c88b2e5f61bf17a035e646e09b131b967e421` |
 | `cohere-transcribe-2.0-encoder-w8-sm8650.bin` (기기에서 16개로 나눔. 이어 붙인 것의 값) | `fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78` |
+| `cohere-transcribe-2.0-encoder-w8-sm8750.bin` (위와 같다) | `f2a936f422fa52eb6016b40fa213ebec4b792e391d489657ffbf64f21a507662` |
+| `cohere-transcribe-2.0-encoder-w8-sm8850.bin` (위와 같다) | `cf2cb73fb527b0ebd922870715be6201e87c344f75b4e3e92f31c965b5020572` |
 
 전사에는 **Q8_0 을 쓴다.** S24 Ultra 에서 잰 결과로 정했다([ACCURACY_REPORT.md](ACCURACY_REPORT.md) 「S24 Ultra 실측」).
 F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메모리를 4.3GB 잡아 다른 앱이 무더기로 끝났고, CPU 에서는 약 13GB 가 든다.
@@ -40,13 +44,14 @@ F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메
 
 ### 빠른 전사
 
-전사 모델의 encoder 를 Snapdragon 8 Gen 3(`Build.SOC_MODEL` 이 `SM8650`)의 NPU 에서 돌게 바꾼 것이다. 이 칩이 아닌 기기에서는 목록(`ModelCatalog.bundled`)에서 빠져, 안내에도 모델 관리에도 나오지 않는다.
-글을 적는 decoder 와, NPU 가 멈췄을 때의 대비책으로 전사 Q8_0 도 있어야 한다. 12분 녹음의 전사가 9~11분에서 2분 남짓으로 준다([PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) 의 「NPU 로 전사」).
+전사 모델의 encoder 를 휴대폰의 NPU 에서 돌게 바꾼 것이다. 칩마다 파일이 다르고, 앱은 `Build.SOC_MODEL` 이 같은 것 하나만 목록(`ModelCatalog.bundled`)에 넣는다. 맞는 것이 없는 기기에서는 안내에도 모델 관리에도 나오지 않는다. 어느 칩을 어디까지 확인했는지는 [NPU_DEVICES.md](NPU_DEVICES.md) 에 있다.
+글을 적는 decoder 와, NPU 가 멈췄을 때의 대비책으로 전사 Q8_0 도 있어야 한다. S24 Ultra 에서 12분 녹음의 전사가 9~11분에서 2분 남짓으로 준다([PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) 의 「NPU 로 전사」).
 
 - 설치하면 따로 고르지 않아도 다음 전사부터 NPU 를 먼저 쓴다. CPU 로 돌던 전사는 끊기지 않으면 CPU 로 끝낸다. 멈췄다가 이어서 하면 남은 부분은 NPU 로 한다. 설정 > 고급 설정과 진단에서 CPU 를 골라 두었으면 그대로 CPU 로 한다. 13초가 안 되는 녹음과 NPU 가 멈춘 때에도 CPU 로 한다.
+- 처음 쓸 때 NPU 가 맞는 답을 내는지 확인하고, 아니면 CPU 로 한다. 결과는 고급 설정과 진단의 「NPU 확인」에 나온다.
 - 문맥 바이너리 8쌍(`part0_ctx.onnx`, `part0_ctx_qnn.bin` ...)을 정한 차례로 이어 붙인 파일이다. 앱은 설치하면서 다시 16개로 나눠 두고, 확인, 복구, 삭제, 저장공간은 다른 모델과 똑같이 다룬다. 차례와 해시는 `scripts/npu/context.lock.json` 에 있다.
 - 받는 길은 다른 모델과 같다. 이어받기, 블록과 전체 해시, 연결 고르기, 파일로 설치가 모두 한 벌이다.
-- 올린 것을 컴퓨터에서 받기: `python3 scripts/npu/pack_context.py --fetch`. 직접 만들기: `python3 scripts/npu/pack_context.py`. 둘은 바이트까지 같다. 문맥 바이너리부터 만드는 법은 [native/npu/README.md](../native/npu/README.md).
+- 올린 것을 컴퓨터에서 받기: `python3 scripts/npu/pack_context.py SM8650 --fetch`. 직접 만들기: `python3 scripts/npu/pack_context.py SM8650`. 둘은 바이트까지 같다. 문맥 바이너리부터 만드는 법은 [native/npu/README.md](../native/npu/README.md).
 
 ## 앱에서 받기 (online 판)
 
@@ -89,8 +94,8 @@ M=~/Developments/malgyeol/models
 adb push $M/cohere-transcribe-2.0/gguf/cohere-transcribe-2.0-Q8_0.gguf /sdcard/Download/
 adb push $M/nemotron-3-diarization/Nemotron-3-Diarization.nemo /sdcard/Download/
 
-# 빠른 전사(NPU). 없어도 되고, Snapdragon 8 Gen 3 휴대폰에서만 쓴다
-python3 scripts/npu/pack_context.py --fetch
+# 빠른 전사(NPU). 없어도 되고, 휴대폰의 칩에 맞는 것이어야 한다(adb shell getprop ro.soc.model)
+python3 scripts/npu/pack_context.py SM8650 --fetch
 adb push $M/npu/cohere-transcribe-2.0-encoder-w8-sm8650.bin /sdcard/Download/
 ```
 
@@ -127,7 +132,7 @@ adb push $M/npu/cohere-transcribe-2.0-encoder-w8-sm8650.bin /sdcard/Download/
 
 1. `scripts/asr/assets.lock.json` 이나 `scripts/diar/assets.lock.json` 의 revision 과 SHA-256 을 바꾸고 받는다.
 2. 화자 분리는 `scripts/diar/convert_gguf.py` 로 GGUF 를 만들고 정확도를 다시 잰다.
-   「빠른 전사」는 문맥 바이너리를 새로 만들어 정확도를 다시 재고 `scripts/npu/context.lock.json` 의 파일별 해시를 바꾼다. `pack_context.py` 가 이어 붙인 것의 새 해시를 알리며 멈추면 그 값을 `bundle` 에 적고 다시 돌린다. 나온 파일을 올리고 `revision` 을 바꾼다.
+   「빠른 전사」는 칩마다 문맥 바이너리를 새로 만들어 정확도를 다시 재고 `python3 scripts/npu/pack_context.py <칩> --pin` 으로 묶는다. 해시가 `scripts/npu/context.lock.json` 에 적히고, 내용이 바뀌었으면 `revision` 이 비워진다. 나온 파일을 올리고 그 commit 을 `revision` 에 적는다. 비어 있는 칩은 앱의 목록에 들어가지 않는다.
 3. 목록과 조립법을 새로 만든다. 결과가 2 의 GGUF 나 올린 파일과 바이트까지 같지 않으면 아무것도 쓰지 않는다.
 
 ```sh
@@ -153,7 +158,7 @@ scripts/android/verify_emulator.sh 37.0 --models
 | 모델 | 만든 곳 | 라이선스 | 고친 점 |
 |---|---|---|---|
 | Cohere Transcribe 2.0 | Cohere. GGUF 변환은 handy-computer | Apache-2.0 | 우리가 고친 것 없음 |
-| 빠른 전사 | Cohere. 변환은 우리가 했다 | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 Snapdragon 8 Gen 3 의 NPU 형식으로 컴파일 |
+| 빠른 전사 | Cohere. 변환은 우리가 했다 | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 칩에 맞는 NPU 형식으로 컴파일 |
 | Nemotron 3 Diarization | NVIDIA | OpenMDW-1.1 | 파일 형식만 GGUF 로. 값은 그대로. 학습용 머리 두 개는 옮기지 않음 |
 
 전문의 출처: `https://www.apache.org/licenses/LICENSE-2.0.txt`, `https://github.com/OpenMDW/OpenMDW` `1.1/LICENSE.OpenMDW-1.1` (`b26b32b34ad2edcc29a7707abb68dcfb25a538c1`).

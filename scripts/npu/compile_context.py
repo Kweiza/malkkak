@@ -1,27 +1,33 @@
 #!/usr/bin/env python3
-"""컨테이너 안에서 돈다. ONNX 를 SM8650(HTP v75) 용 문맥 바이너리로 바꾼다. compile_context.sh 가 부른다.
+"""컨테이너 안에서 돈다. ONNX 를 칩 하나에서 도는 문맥 바이너리로 바꾼다. compile_context.sh 가 부른다.
 
-  python compile_context.py <입력.onnx> <출력_ctx.onnx> [EP 옵션=값 ...]
+  python compile_context.py <칩> <입력.onnx> <출력_ctx.onnx> [EP 옵션=값 ...]
 
 QNN 이 받지 못하는 연산이 하나라도 있으면 실패한다(session.disable_cpu_ep_fallback).
 """
 
+import json
 import resource
 import sys
 import time
+from pathlib import Path
 
 import onnxruntime as ort
 import onnxruntime_qnn
 
-SM8650 = {"soc_model": "57", "htp_arch": "75"}
+LOCK = Path(__file__).with_name("context.lock.json")
 EP = "QNNExecutionProvider"
 
 
 def main() -> None:
-    source, target, *extra = sys.argv[1:]
+    name, source, target, *extra = sys.argv[1:]
+    chips = json.loads(LOCK.read_text())["chips"]
+    if name not in chips:
+        sys.exit(f"모르는 칩: {name}. 아는 것은 {', '.join(chips)}")
     options = {
         "backend_path": onnxruntime_qnn.get_qnn_htp_path(),
-        **SM8650,
+        "soc_model": str(chips[name]["soc_model"]),
+        "htp_arch": str(chips[name]["htp_arch"]),
         "vtcm_mb": "8",
         "htp_graph_finalization_optimization_mode": "3",
         "enable_htp_prepare_only": "1",

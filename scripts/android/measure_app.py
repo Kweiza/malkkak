@@ -26,6 +26,7 @@ run 은 끊겨도 된다. 처리와 측정은 기기에서 이어지고, 같은 
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import hashlib
 import json
@@ -191,6 +192,43 @@ def check_model(device: Device, spec: dict) -> None:
     if found != spec["file"]["sha256"]:
         sys.exit(f"{spec['id']}: 앱 안의 파일이 고정한 것과 다르다: {found}")
     print(f"{spec['id']}: 앱 안의 파일이 고정한 SHA-256 과 같다 {found}")
+
+
+def read_fields(data: bytes) -> list[tuple[int, int | bytes]]:
+    """protobuf 한 덩이의 칸 번호와 값. DataStore 의 설정 파일에 나오는 두 가지 꼴(수, 길이가 앞에 붙은 것)만 읽는다."""
+    fields, at = [], 0
+
+    def number() -> int:
+        nonlocal at
+        value = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                return value
+
+    while at < len(data):
+        key = number()
+        value: int | bytes = number()
+        if key & 7 == 2:
+            value, at = data[at : at + value], at + value
+        fields.append((key >> 3, value))
+    return fields
+
+
+def npu_check(device: Device) -> dict[str, object]:
+    """앱이 NPU 를 확인하고 적어 둔 것(NpuCheckBook). [written] 이 그대로면 그사이에 다시 확인하지 않았다."""
+    written, _, encoded = ask(device, "npucheck").partition(" ")
+    if not written:
+        return {}
+    found: dict[str, object] = {"written": int(written)}
+    for _, entry in read_fields(base64.b64decode(encoded)):
+        name, value = (field for _, field in read_fields(entry))
+        ((kind, held),) = read_fields(value)
+        found[name.decode()] = bool(held) if kind == 1 else held.decode() if kind == 5 else held
+    return found
 
 
 # ---- 재기 ----
@@ -387,6 +425,7 @@ def measure(device: Device, out: Path, sources: list[Path], language: str, keep:
     ask(device, "export", id=name)
     device.pull(f"{OUTSIDE}/{name}.db", out / "result.db")
     device.pull(f"{OUTSIDE}/{name}.tsv", out / "progress.tsv")
+    (out / "npu-check.json").write_text(json.dumps(npu_check(device), ensure_ascii=False) + "\n")
     if ended == "끝" and not keep:
         forget(device, out.name)
     unlock_device(lock)
@@ -483,6 +522,8 @@ def report(out: Path) -> None:
     evictions = [line.split("\t") for line in (out / "evictions.tsv").read_text().splitlines()] if (out / "evictions.tsv").exists() else []
     lowest = min((int(cells[2]) for cells in evictions), default=None)
     seconds = float(rows[-1]["uptime"]) - float(rows[0]["uptime"])
+    if (out / "npu-check.json").exists():
+        print_npu_check(json.loads((out / "npu-check.json").read_text()))
     began = [line for line in (out / "conditions.txt").read_text().splitlines() if line.startswith("시작")]
     if len(began) > 1:
         print(f"재는 쪽만 {len(began) - 1}번 새로 시작했다(adbd 가 다시 뜨면 함께 죽는다)")
@@ -532,6 +573,14 @@ def report_stage(out: Path, stage: str, parts: list[Span], progress: list, rows:
         print_devices(out / "result.db")
     print_course(stage, progress, during)
     return None
+
+
+def print_npu_check(check: dict[str, object]) -> None:
+    if not check:
+        return print("NPU 확인: 한 적이 없다")
+    verdict = {True: "맞는 답을 냈다", False: "틀린 답을 냈다"}.get(check.get("is_right"), f"답을 보지 못했다(실패 {check.get('failures', 0)}번)")
+    written = time.strftime("%m-%d %H:%M:%S", time.localtime(int(check["written"]) / 1000))
+    return print(f"NPU 확인: {verdict}. {check.get('detail', '')} ({written} 에 적음)")
 
 
 def print_devices(path: Path) -> None:

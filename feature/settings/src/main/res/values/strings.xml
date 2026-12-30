@@ -94,7 +94,7 @@
     <string name="licenses_note">라이브러리 목록은 앱을 만들 때 실제로 들어간 것에서 뽑았어요.</string>
 
     <string name="settings_device_title">연산 장치</string>
-    <string name="settings_device_body">NPU가 가장 빨라요. Snapdragon 8 Gen 3 휴대폰에서 모델 관리의 ‘빠른 전사’를 설치하면 고를 수 있어요. 골라도 13초가 안 되는 녹음은 CPU로 하고, NPU가 멈추면 그 자리부터 CPU로 이어요. GPU는 메모리를 너무 많이 써서 다른 앱이 꺼지거나 CPU보다 느려서 고를 수 없어요. 화자 나누기는 늘 CPU에서 해요.</string>
+    <string name="settings_device_body">Galaxy S24 Ultra에서는 NPU가 가장 빨랐어요. 모델 관리에 ‘빠른 전사’가 보이는 휴대폰이면 설치해서 고를 수 있어요. 처음 쓸 때 NPU가 맞는 답을 내는지 확인하고, 아니면 CPU로 해요. 골라도 13초가 안 되는 녹음은 CPU로 하고, NPU가 멈추면 그 자리부터 CPU로 이어요. GPU는 메모리를 너무 많이 써서 다른 앱이 꺼지거나 CPU보다 느려서 고를 수 없어요. 화자 나누기는 늘 CPU에서 해요.</string>
     <string name="diag_title">고급 설정과 진단</string>
     <string name="diag_device_choice">전사를 돌릴 곳</string>
     <string name="diag_section_benchmark">속도 재기</string>
@@ -127,6 +127,10 @@
     <string name="diag_peak">엔진 최고 메모리</string>
     <string name="diag_thermal_change">발열 상태 변화</string>
     <string name="diag_model">모델</string>
+    <string name="diag_npu_check">NPU 확인</string>
+    <string name="diag_npu_check_right">맞는 답을 냈어요. %1$s</string>
+    <string name="diag_npu_check_wrong">맞는 답을 내지 못해 CPU로 해요. %1$s</string>
+    <string name="diag_npu_check_never">처음 쓸 때 확인해요.</string>
     <string name="diag_npu_model">NPU 모델</string>
     <string name="diag_revision">Revision</string>
     <string name="diag_sha256">SHA-256</string>
@@ -175,7 +179,8 @@
     <string name="models_unusable">이 앱에서는 쓰지 않아요. 휴대폰의 GPU로 돌리면 메모리를 4.3 GB나 잡아 다른 앱이 꺼져요.</string>
     <string name="models_unusable_here">이 휴대폰에서는 쓸 수 없어요. 지우면 그만큼 공간이 비어요.</string>
     <string name="models_section_npu_encoder">전사를 빠르게 하는 모델</string>
-    <string name="models_note_npu_encoder">이 휴대폰의 NPU로 전사해 훨씬 빨리 끝나요. 설치하면 다음 전사부터 저절로 써요. ‘고급 설정과 진단’에서 CPU를 골라 두었으면 그대로 CPU로 해요. 없어도 전사할 수 있고, 설치해도 위의 전사 모델은 있어야 해요.</string>
+    <string name="models_note_npu_unmeasured">이 휴대폰의 NPU로 전사해요. 이 칩에서 얼마나 빠르고 정확한지는 재 보지 못했어요. 처음 쓸 때 맞는 답을 내는지 확인하고, 아니면 CPU로 해요. 설치하면 다음 전사부터 저절로 써요. 없어도 전사할 수 있고, 설치해도 위의 전사 모델은 있어야 해요.</string>
+    <string name="models_note_npu_encoder">이 휴대폰의 NPU로 전사해 훨씬 빨리 끝나요. 처음 쓸 때 맞는 답을 내는지 확인하고, 아니면 CPU로 해요. 설치하면 다음 전사부터 저절로 써요. ‘고급 설정과 진단’에서 CPU를 골라 두었으면 그대로 CPU로 해요. 없어도 전사할 수 있고, 설치해도 위의 전사 모델은 있어야 해요.</string>
     <string name="models_section_diarization">누가 말했는지 가르는 모델</string>
     <string name="models_section_install">설치 방법</string>
     <string name="models_note_online">앱을 닫아도 계속 받고, 끊기면 받은 데서 이어 가요. 다 받으면 원본과 똑같은지 확인해요. 한 번 설치하면 인터넷 없이 쓸 수 있어요.</string>
@@ -235,7 +240,7 @@
 
 huggingface.co/%1$s
 %2$s</string>
-    <string name="models_notice_npu_encoder_source">Cohere가 만든 Cohere Transcribe 2.0에서 소리를 알아듣는 부분(encoder)만 떼어 고친 것이에요. 가중치를 8비트로 줄이고, Snapdragon 8 Gen 3의 NPU에서 도는 형식으로 바꿨어요. 원본은 huggingface.co/CohereLabs/cohere-transcribe-2.0에 있어요.
+    <string name="models_notice_npu_encoder_source">Cohere가 만든 Cohere Transcribe 2.0에서 소리를 알아듣는 부분(encoder)만 떼어 고친 것이에요. 가중치를 8비트로 줄이고, 휴대폰의 NPU에서 도는 형식으로 바꿨어요. 원본은 huggingface.co/CohereLabs/cohere-transcribe-2.0에 있어요.
 
 huggingface.co/%1$s
 %2$s</string>
@@ -253,12 +258,15 @@ huggingface.co/%1$s
     <string name="models_offer_title_transcription">글로 옮기려면 모델을 받아야 해요</string>
     <string name="models_offer_title_diarization">누가 말했는지 가르려면 모델을 받아야 해요</string>
     <string name="models_offer_title_extra">전사를 더 빨리 끝낼 수 있어요</string>
+    <string name="models_offer_title_extra_unmeasured">NPU로 전사하는 모델을 받을 수 있어요</string>
     <string name="models_offer_title_update">새 버전을 받을까요?</string>
     <string name="models_offer_title_busy">모델을 받고 있어요</string>
     <string name="models_offer_title_held_up">연결되면 모델을 받을게요</string>
     <string name="models_offer_body">녹음은 모델 없이도 할 수 있어요. 한 번 받아 두면 인터넷 없이 휴대폰 안에서만 돌아가요.</string>
     <string name="models_offer_body_extra">이 휴대폰의 NPU로 전사하는 모델이에요. 없어도 전사할 수 있고, 나중에 설정의 모델 관리에서 받아도 돼요.</string>
+    <string name="models_offer_body_extra_unmeasured">이 휴대폰의 NPU로 전사하는 모델이에요. 이 칩에서 얼마나 빠르고 정확한지는 재 보지 못했어요. 없어도 전사할 수 있고, 나중에 설정의 모델 관리에서 받아도 돼요.</string>
     <string name="models_offer_extra">이 휴대폰의 NPU로 전사해 훨씬 빨리 끝나요. 없어도 전사할 수 있어요.</string>
+    <string name="models_offer_extra_unmeasured">이 휴대폰의 NPU로 전사해요. 이 칩에서 얼마나 빠르고 정확한지는 재 보지 못했어요. 없어도 전사할 수 있어요.</string>
     <string name="models_offer_body_held_up">앱을 닫아도 연결되면 저절로 받아요. 받는 방법을 바꾸면 받은 데서 이어 가요.</string>
     <string name="models_offer_body_busy">앱을 닫아도 계속 받아요. 받는 방법을 바꾸면 받은 데서 이어 가요.</string>
     <string name="models_offer_total">받을 크기</string>

@@ -6,6 +6,9 @@ package app.malgyeol.core.engine.jni
  * 처음 부를 때 ONNX Runtime 이 함께 올라온다. 올리지 못하는 기기에서는 [LinkageError] 가 난다.
  */
 internal object NpuNative {
+    /** [check] 가 맞았다고 할 때의 첫 글. */
+    const val RIGHT = "right"
+
     init {
         System.loadLibrary("malgyeol_npu_jni")
     }
@@ -19,6 +22,13 @@ internal object NpuNative {
 
     /** [AsrNative.openWithEncoder] 에 넘길 것. [npu] 를 닫을 때까지만 쓴다. */
     external fun encoder(npu: Long): Long
+
+    /**
+     * 시험 입력을 한 번 돌려 함께 든 공식 출력과 견준다. 돌리지 못하면 [NativeEngineException] 이다.
+     *
+     * @return 맞았으면 [RIGHT], 틀렸으면 다른 글. 이어서 견준 값.
+     */
+    external fun check(npu: Long, reference: ByteArray): Array<String>
 
     /** 이 encoder 를 쓰는 전사 엔진을 먼저 닫는다. */
     external fun close(npu: Long)

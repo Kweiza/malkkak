@@ -3,6 +3,7 @@
 // 라이브러리를 따로 둔다. ONNX Runtime 과 QNN 은 여기에만 걸려 있어, CPU 로 전사할 때는 메모리에 올라오지 않고
 // 그것들을 올리지 못하는 기기에서도 CPU 전사는 된다.
 #include "jni_util.h"
+#include "malgyeol_npu_check.h"
 #include "malgyeol_npu_encoder.h"
 
 #include <memory>
@@ -38,6 +39,25 @@ jlong encoder(JNIEnv *, jobject, jlong npu) {
     return to_handle(&from_handle<Npu>(npu)->host);
 }
 
+// 맞았는지("right", "wrong")와 견준 값. 돌리지 못했으면 예외다.
+jobjectArray check(JNIEnv * env, jobject, jlong npu, jbyteArray reference) {
+    jbyte * bytes = env->GetByteArrayElements(reference, nullptr);
+    if (bytes == nullptr) {
+        return nullptr;
+    }
+    char       detail[512];
+    const auto result = mg_npu_check(&from_handle<Npu>(npu)->host, bytes, static_cast<size_t>(env->GetArrayLength(reference)), detail, sizeof detail);
+    env->ReleaseByteArrayElements(reference, bytes, JNI_ABORT);
+    if (result == MG_NPU_CHECK_FAILED) {
+        throw_engine(env, MG_ASR_ENCODER_FAILED, detail);
+        return nullptr;
+    }
+    jobjectArray made = env->NewObjectArray(2, env->FindClass("java/lang/String"), nullptr);
+    env->SetObjectArrayElement(made, 0, new_string(env, result == MG_NPU_CHECK_RIGHT ? "right" : "wrong"));
+    env->SetObjectArrayElement(made, 1, new_string(env, detail));
+    return made;
+}
+
 void close(JNIEnv *, jobject, jlong npu) {
     delete from_handle<Npu>(npu);
 }
@@ -56,6 +76,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM * vm, void *) {
                                      {
                                          { "open", "(Ljava/lang/String;Ljava/lang/String;)J", reinterpret_cast<void *>(open) },
                                          { "encoder", "(J)J", reinterpret_cast<void *>(encoder) },
+                                         { "check", "(J[B)[Ljava/lang/String;", reinterpret_cast<void *>(check) },
                                          { "close", "(J)V", reinterpret_cast<void *>(close) },
                                      });
     return ok ? JNI_VERSION_1_6 : JNI_ERR;

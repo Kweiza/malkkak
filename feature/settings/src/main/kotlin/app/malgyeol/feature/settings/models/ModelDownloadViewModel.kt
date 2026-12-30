@@ -62,6 +62,9 @@ internal data class DownloadOffer(
     /** 없어도 되는 모델만 권한다. */
     val isExtraOnly: Boolean get() = models.all { it.spec.id.isOptional }
 
+    /** 이 휴대폰의 칩에서 재 보았는가. 재지 않은 칩에는 얼마나 빠른지 말하지 않는다. */
+    val isMeasured: Boolean get() = models.all { it.spec.isMeasured }
+
     /** [wifiOnly] 로 받기를 누를 수 있는가. 이미 그렇게 받고 있으면 막고, 끊겨서 쉬는 중이면 바로 다시 해 볼 수 있게 한다. */
     fun canChoose(wifiOnly: Boolean): Boolean = shortBytes == 0L && (isWifiOnly != wifiOnly || chosen.any(ModelStatus::isRetrying))
 }

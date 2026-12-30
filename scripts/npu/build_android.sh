@@ -33,7 +33,8 @@ extra=$("$nm" -D --defined-only "$build/libmalgyeol_npu.so" | awk '{ print $NF }
 mkdir -p "$device"
 for file in mg-npu libmalgyeol_npu.so libnpuprobe.so; do "$strip" -o "$device/$file" "$build/$file"; done
 cp "$ort/lib/libonnxruntime.so" "$aar/ep/jni/arm64-v8a/libonnxruntime_providers_qnn.so" "$device/"
-for name in Htp System HtpV75Stub HtpV75Skel; do cp "$aar/runtime/jni/arm64-v8a/libQnn$name.so" "$device/"; done
+# 앱에 싣는 것과 같은 QNN 라이브러리. 칩마다 다른 것(Stub, Skel)은 QNN 이 휴대폰을 보고 고른다.
+grep -o 'aar/runtime/[^"]*' "$root/scripts/npu/libraries.lock.json" | while read -r path; do cp "$(dirname "$aar")/$path" "$device/"; done
 
 "$root/scripts/asr/build_android.sh" cpu
 for file in mg-asr libmalgyeol_asr.so; do "$strip" -o "$device/$file" "$root/native/asr/build/android-cpu/$file"; done
