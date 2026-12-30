@@ -37,6 +37,8 @@ evictions() {
         echo "$count ${lowest:-없음}"
     }
 }
+# 바로 앞 2분에 끝난 것
+recent_evictions() { evictions "$(date -d @$(($(date +%s) - 120)) '+%m-%d %H:%M:%S.000')"; }
 conditions() {
     read_thermal
     echo "$1 $(date +%T): 배터리 $(battery level)% ($(power)), $(battery temperature) (0.1도), Thermal Status $heat, 표면 $skin도, GPU $(gpu_value temp) (0.001도), 여유 메모리 $(field MemAvailable /proc/meminfo) MB" >>conditions.txt

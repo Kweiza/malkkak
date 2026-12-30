@@ -7,7 +7,7 @@
 #   samples.tsv   1초 남짓마다. 칸의 이름은 아래 columns
 #   cores.tsv     엔진이 쓸 수 있는 코어가 바뀔 때마다: 허락된 코어, cpuset
 #   memory.tsv    30초 남짓마다 dumpsys meminfo: PSS 합, native heap PSS, swap PSS (kB)
-#   evictions.tsv 15초 남짓마다 그사이 시스템이 메모리 때문에 끝낸 프로세스 수와 가장 낮은 adj
+#   evictions.tsv 15초 남짓마다 그사이 시스템이 메모리 때문에 끝낸 프로세스 수와 가장 낮은 adj. measure_app.py 가 since 에 적은 때(앱에 시킨 때)부터 센다
 #   conditions.txt 시작과 끝의 배터리와 온도, 커널 OOM 킬
 #
 # 안전선: 배터리 30% 아래, Thermal Status 3 이상, 여유 메모리 FLOOR_MB(기본 1200) 아래, 시스템이 끝낸 프로세스가
@@ -48,6 +48,8 @@ memory() {
     }
 }
 count_evictions() {
+    [ -f since ] || return 0 # 아직 시키지 않았다. 측정 도구를 깔고 앱을 깨우는 동안 끝난 것은 시험이 끝낸 것이 아니다
+    since=$(cat since)
     until=$(date '+%m-%d %H:%M:%S.000')
     set -- $(evictions "$since")
     if [ "$1" != 0 ]; then
@@ -56,8 +58,7 @@ count_evictions() {
         [ "$2" -ge 900 ] || danger="adj $2 인 프로세스가 끝났다"
     fi
     [ "$evicted" -le "${KILL_LIMIT:-25}" ] || danger="시스템이 프로세스 $evicted개를 끝냈다"
-    since=$until
-    echo "$since" >since # 다시 떠도 빈틈에서 끝난 것까지 센다
+    echo "$until" >since # 다시 떠도 빈틈에서 끝난 것까지 센다
 }
 # 사용자가 이 앱을 보고 있거나 녹음하고 있다. 다른 앱이 떠 있는지는 보지 않는다
 owner_is_here() {
@@ -74,8 +75,6 @@ look_for_danger() {
 
 [ -f samples.tsv ] || echo "$columns" | tr ' ' '\t' >samples.tsv
 [ -f kills ] || oom_kills >kills
-[ -f since ] || date '+%m-%d %H:%M:%S.000' >since
-since=$(cat since)
 conditions "시작"
 turn=0 cores= danger= evicted=0
 [ ! -f evictions.tsv ] || while read -r _ count _; do evicted=$((evicted + count)); done <evictions.tsv

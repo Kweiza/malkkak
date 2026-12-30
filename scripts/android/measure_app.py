@@ -20,7 +20,7 @@
 시작하고 빠지면, 나머지는 앱이 평소처럼 혼자 한다. 마이크와 화면은 쓰지 않는다. 이름이 measure- 로 시작하는 녹음만 만들고 지운다.
 
 run 은 끊겨도 된다. 처리와 측정은 기기에서 이어지고, 같은 명령을 다시 돌리면 기다리던 데서 잇는다. 앱이 죽으면 그때를
-적고 저장한 자리부터 다시 시킨다. 안전선(sample_app.sh)에 멈추면 그 시험은 거기서 끝난다. 이어서 재지 않는다. 결과 폴더의 이름이 녹음의 이름이 된다(영문 소문자와 숫자).
+적고 저장한 자리부터 다시 시킨다. 안전선(sample_app.sh)에 멈추면 그 시험은 거기서 끝난다. 이어서 재지 않는다. 끝까지 했을 때만 0 으로 끝난다. 결과 폴더의 이름이 녹음의 이름이 된다(영문 소문자와 숫자).
 """
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ WAKE = (
     " -a androidx.profileinstaller.action.SKIP_FILE >/dev/null"
 )
 MODELS = {"asr-q8_0": 2, "diar-bf16": 3, "asr-npu-w8": 4}  # 앱의 설치 작업 번호
+NPU_CHECK = "npu-check.json"  # 결과 폴더에 마지막으로 적는 파일
 SAMPLED = ["samples.tsv", "cores.tsv", "memory.tsv", "evictions.tsv", "conditions.txt"]
 STOPPED = ("FAILED", "CANCELLED")
 PATIENCE_SECONDS = 600  # 이만큼 닿지 않으면 기다리기를 그만둔다. 기기의 처리는 계속된다
@@ -262,6 +263,14 @@ def start_sampler(device: Device, run: str) -> None:
         device.start(f"sh {FOLDER}/sample_app.sh {run}")
 
 
+def count_from_now(device: Device, run: str) -> None:
+    """시스템이 끝낸 앱을 지금부터 세게 한다. 이미 세고 있으면 그대로 둔다. 앞의 준비에서 끝난 것은 적어만 둔다."""
+    device.shell(
+        f"cd {run} && [ ! -f since ] && date '+%m-%d %H:%M:%S.000' >since && . {FOLDER}/device_state.sh && set -- $(recent_evictions)"
+        ' && echo "세기 앞 2분: 시스템이 프로세스 $1개를 끝냈다. 가장 낮은 adj $2" >>conditions.txt'
+    )
+
+
 def wait_until_ready(device: Device, need_mb: int) -> None:
     """시작해도 되는 때를 기다린다. 잠금도 측정 도구도 없이 기다린다. 도는 동안의 안전선은 sample_app.sh 가 지킨다.
 
@@ -273,7 +282,7 @@ def wait_until_ready(device: Device, need_mb: int) -> None:
     while True:
         try:
             available, level, heat, evicted, screen = device.shell(
-                f". {FOLDER}/device_state.sh; read_thermal; set -- $(evictions \"$(date -d @$(($(date +%s) - 120)) '+%m-%d %H:%M:%S.000')\");"
+                f". {FOLDER}/device_state.sh; read_thermal; set -- $(recent_evictions);"
                 " echo $(field MemAvailable /proc/meminfo) $(battery level) $heat $1 $(cmd deviceidle get screen)"
             ).split()
             busy = in_use(device)
@@ -299,9 +308,10 @@ def wait_until_ready(device: Device, need_mb: int) -> None:
         time.sleep(20)
 
 
-def begin(device: Device, name: str, remote: str, recording: Path, language: str) -> str:
+def begin(device: Device, name: str, run: str, remote: str, recording: Path, language: str) -> str:
     """녹음을 앱에 두고 처리를 시킨다. 이미 두었으면 저장한 자리부터 잇는다."""
     wake(device)
+    count_from_now(device, run)
     try:
         return ask(device, "start", id=name, language=language)
     except RuntimeError as error:
@@ -401,13 +411,19 @@ def collect(device: Device, run: str, out: Path) -> None:
             device.pull(f"{run}/{file}", out / file)
 
 
-def measure(device: Device, out: Path, sources: list[Path], language: str, keep: bool, breaks: bool) -> None:
+def is_over(out: Path) -> bool:
+    """결과를 다 가져왔다. 녹음은 지웠으므로 같은 명령이 새 시험을 시작하고 옛 값과 섞인다."""
+    return (out / NPU_CHECK).exists()
+
+
+def measure(device: Device, out: Path, sources: list[Path], language: str, keep: bool, breaks: bool) -> str:
+    """어떻게 끝났는지 돌려준다. 끝까지 했을 때만 「끝」이다."""
     out.mkdir(parents=True, exist_ok=True)
     name = f"measure-{out.name}"
     remote = send(device, out, sources)
-    start = partial(begin, device, name, remote, out / "recording48k.wav", language)
     lock = lock_device(OWNER)
     run = prepare_run(device, out.name)
+    start = partial(begin, device, name, run, remote, out / "recording48k.wav", language)
     if not states(device, name):
         start_sampler(device, run)
         time.sleep(15)  # 시작하기 전의 모습을 함께 남긴다
@@ -415,6 +431,8 @@ def measure(device: Device, out: Path, sources: list[Path], language: str, keep:
             unlock_device(lock)
             sys.exit("시키기 전에 안전선에 걸렸다. 시험하지 않았다")
         print(start(), flush=True)
+    else:
+        count_from_now(device, run)  # 기기의 폴더를 그사이 지웠어도 세지 않고 두지 않는다
     if breaks:
         break_npu_model(device, name)
     note_speech(device, name, out / "speech16k.sha256")
@@ -425,11 +443,12 @@ def measure(device: Device, out: Path, sources: list[Path], language: str, keep:
     ask(device, "export", id=name)
     device.pull(f"{OUTSIDE}/{name}.db", out / "result.db")
     device.pull(f"{OUTSIDE}/{name}.tsv", out / "progress.tsv")
-    (out / "npu-check.json").write_text(json.dumps(npu_check(device), ensure_ascii=False) + "\n")
-    if ended == "끝" and not keep:
+    (out / NPU_CHECK).write_text(json.dumps(npu_check(device), ensure_ascii=False) + "\n")
+    if not keep:
         forget(device, out.name)
     unlock_device(lock)
     report(out)
+    return ended
 
 
 def forget(device: Device, name: str) -> None:
@@ -443,6 +462,7 @@ def idle(device: Device, out: Path, minutes: float) -> None:
     lock = lock_device(OWNER)
     refuse_if_in_use(device)
     run = prepare_run(device, out.name)
+    count_from_now(device, run)
     start_sampler(device, run)
     deadline = time.monotonic() + minutes * 60
     while time.monotonic() < deadline:
@@ -521,13 +541,12 @@ def report(out: Path) -> None:
     report_memory(out, rows)
     evictions = [line.split("\t") for line in (out / "evictions.tsv").read_text().splitlines()] if (out / "evictions.tsv").exists() else []
     lowest = min((int(cells[2]) for cells in evictions), default=None)
-    seconds = float(rows[-1]["uptime"]) - float(rows[0]["uptime"])
-    if (out / "npu-check.json").exists():
-        print_npu_check(json.loads((out / "npu-check.json").read_text()))
+    if (out / NPU_CHECK).exists():
+        print_npu_check(json.loads((out / NPU_CHECK).read_text()))
     began = [line for line in (out / "conditions.txt").read_text().splitlines() if line.startswith("시작")]
     if len(began) > 1:
         print(f"재는 쪽만 {len(began) - 1}번 새로 시작했다(adbd 가 다시 뜨면 함께 죽는다)")
-    print(f"다른 프로세스: {seconds:.0f}초 동안 시스템이 {sum(int(c[1]) for c in evictions)}건 끝냄, 가장 낮은 adj {lowest}")
+    print(f"다른 프로세스: 세는 동안 시스템이 {sum(int(c[1]) for c in evictions)}건 끝냄, 가장 낮은 adj {lowest}")
 
 
 def report_stage(out: Path, stage: str, parts: list[Span], progress: list, rows: list[dict[str, str]]) -> None:
@@ -689,13 +708,17 @@ def main() -> None:
             case "idle": idle(device, args.out, args.minutes)
             case "clean": clean(device)
             case _:
+                if args.command == "run" and is_over(args.out):
+                    sys.exit("이미 끝난 시험이다. report 로 보거나, 새로 하려면 다른 결과 폴더를 준다")
                 if args.command == "run" and not states(device, f"measure-{args.out.name}"):
                     wait_until_ready(device, args.need_mb)
                 with driver(device):
                     match args.command:
                         case "models": install_models(device, args.files)
-                        case "run": measure(device, args.out, args.audio, args.language, args.keep, args.break_npu)
+                        case "run": ended = measure(device, args.out, args.audio, args.language, args.keep, args.break_npu)
                         case "count": print(ask(device, "count"))
+                if args.command == "run" and ended != "끝":
+                    sys.exit("끝까지 하지 못했다. 통과가 아니다")
     except Disconnected as error:
         print(f"연결이 끊겼다. 기기의 처리는 계속된다. 다시 붙은 뒤 같은 명령을 돌린다: {error}", file=sys.stderr)
         sys.exit(DISCONNECTED)
