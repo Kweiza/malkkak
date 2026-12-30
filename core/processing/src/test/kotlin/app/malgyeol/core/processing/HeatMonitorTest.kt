@@ -15,18 +15,18 @@ class HeatMonitorTest {
     fun `발열 단계가 3 이면 쉬고, 여유가 쉴 만큼이 아니었으면 단계가 내려가는 대로 잇는다`() = runBlocking<Unit> {
         val status = MutableStateFlow(0)
         val next = ArrayDeque(listOf(3, 2))
-        // 에뮬레이터의 여유는 늘 이 값이다. 42도와 43도 사이라, 단계 때문에 쉰 것까지 여유로 풀면 영영 잇지 못한다.
-        val said = isHot(status, flowOf(0.9033f)).onEach { next.removeFirstOrNull()?.let { status.value = it } }.take(3).toList()
+        // 쉬는 자리와 잇는 자리 사이에 머무는 기기다. 단계 때문에 쉰 것까지 여유로 풀면 영영 잇지 못한다.
+        val said = isHot(status, flowOf(0.95f)).onEach { next.removeFirstOrNull()?.let { status.value = it } }.take(3).toList()
         assertThat(said).containsExactly(false, true, false).inOrder()
     }
 
     @Test
-    fun `여유로는 43도쯤에서 쉬고, 조금 식은 뒤에 잇는다`() = runBlocking<Unit> {
-        // 같은 0.91 이어도 오르는 길이면 하고 내려오는 길이면 쉰다.
-        val headrooms = flowOf(0.80f, 0.91f, 0.93f, 0.95f, 0.91f, 0.90f, 0.89f, 0.91f)
+    fun `여유로는 단계 3 보다 1도쯤 아래에서 쉬고, 1도쯤 식은 뒤에 잇는다`() = runBlocking<Unit> {
+        // 같은 0.95 여도 오르는 길이면 하고 내려오는 길이면 쉰다.
+        val headrooms = flowOf(0.84f, 0.95f, 0.97f, 0.99f, 0.95f, 0.94f, 0.93f, 0.95f)
         assertThat(headrooms.isWarm().toList()).containsExactly(false, false, true, true, true, true, false, false).inOrder()
         // 여유를 알려 주지 않으면 이것으로는 쉬지 않는다.
-        assertThat(flowOf(0.95f, null, 0.91f).isWarm().toList()).containsExactly(true, false, false).inOrder()
+        assertThat(flowOf(0.99f, null, 0.95f).isWarm().toList()).containsExactly(true, false, false).inOrder()
     }
 
     @Test

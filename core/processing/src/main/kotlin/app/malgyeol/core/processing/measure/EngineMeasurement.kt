@@ -31,7 +31,7 @@ data class EngineMeasurement(
     val openMillis: Long,
     /** 연 뒤로 마지막 조각까지 엔진이 쓴 시간. 결과를 저장하거나 쉰 시간은 뺀다. */
     val computeMillis: Long,
-    /** 조각을 저장하고, 뜨거워서 쉰 시간. 그동안 엔진은 기다렸다. */
+    /** 조각을 저장하고, 뜨거워서 쉰 시간. 그동안 엔진은 기다렸다. 쉰 것만은 [rests] 에 있다. */
     val restMillis: Long,
     /** 그동안 새로 처리한 소리의 길이. 이어서 했으면 앞부분은 들어가지 않는다. */
     val audioMillis: Long,
@@ -41,10 +41,15 @@ data class EngineMeasurement(
     val thermalBefore: Int,
     val thermalAfter: Int,
     val finishedAtMillis: Long,
+    /** [restMillis] 가운데 조각 사이에서 쉰 것. 끊겼다 이었으면 마지막에 이은 뒤의 것만이다. 이것을 세지 않던 판이 잰 값에서는 null. */
+    val rests: Rests? = null,
 ) {
     /** 1초 분량을 처리하는 데 든 초. 1 보다 작으면 실시간보다 빠르다. */
     val realTimeFactor: Double? get() = if (audioMillis > 0) computeMillis.toDouble() / audioMillis else null
 }
+
+@Serializable
+data class Rests(val count: Int, val millis: Long)
 
 @Serializable
 data class MeasuredModel(val id: String, val revision: String, val sha256: String)

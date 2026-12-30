@@ -18,7 +18,7 @@
     <string name="processing_cancelled">전사 멈춤</string>
     <string name="processing_transcribe_failed">전사 실패</string>
     <string name="processing_diarize_failed">화자 나누기 실패</string>
-    <string name="processing_paused_heat">기기가 뜨거워서 식을 때까지 쉬고 있어요. 식으면 저절로 이어져요.</string>
+    <string name="processing_paused_heat">기기가 뜨거워서 식히고 있어요. 식으면 저절로 이어져요.</string>
     <string name="processing_paused_recording">녹음하는 동안에는 쉬고 있어요. 녹음이 끝나면 저절로 이어져요.</string>
     <string name="processing_paused_time_limit">뒤에서 돌 수 있는 하루 6시간을 다 썼어요. 앱을 열어 두면 이어져요.</string>
     <string name="processing_paused_interrupted">전사하는 동안 앱이 여러 번 꺼졌어요. 이어서 하기를 누르면 저장한 곳부터 다시 해 볼게요.</string>

@@ -50,6 +50,9 @@ import app.malgyeol.core.processing.measure.EngineMeter
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -120,15 +123,21 @@ class RecordingProcessorTest {
         }
     }
 
-    /** 앱을 새로 켠 것과 같다. 상태는 DB 와 파일에만 있다. */
-    private fun processor() = RecordingProcessor(
+    private val deviceGate = object : ProcessingGate {
+        override val blockedBy: Flow<PauseReason?> = gate
+    }
+
+    /**
+     * 앱을 새로 켠 것과 같다. 상태는 DB 와 파일에만 있다.
+     *
+     * @param quietFor 뜨거워 쉬는 것을 이만큼은 적지 않는다.
+     */
+    private fun processor(quietFor: Duration = Duration.ZERO) = RecordingProcessor(
         processing, models,
         StageRunner(processing, dictionary, Transcriber(transcriber, models, settings), diarizer, EngineMeter(FakeProbe { transcriber.isOpen || diarizer.isOpen }), diagnostics),
         FakeAttributor, maker, files,
         LeftBehind(processing, files, maker, Dispatchers.IO),
-        object : ProcessingGate {
-            override val blockedBy: Flow<PauseReason?> = gate
-        },
+        deviceGate, RestStop(processing, deviceGate, quietFor),
         object : ChargerWait {
             override fun schedule() {
                 log += "충전 기다림"
@@ -154,6 +163,12 @@ class RecordingProcessorTest {
 
     private suspend fun awaitStatus(id: String, wanted: (ProcessingStatus) -> Boolean) =
         withTimeout(20_000) { processing.observeStatus(id).first(wanted) }
+
+    /** [progress] 까지 풀고 쉬기 시작했는데 「전사 중」으로 적혀 있을 때까지 기다린다. 녹음을 지켜보는 것 말고 하나가 더 문을 보고 있으면 쉬는 것이다. */
+    private suspend fun awaitQuietRest(id: String, progress: Float) {
+        awaitStatus(id) { it == ProcessingStatus.Running(RunStage.TRANSCRIBE, progress) }
+        withTimeout(20_000) { gate.subscriptionCount.first { it == 2 } }
+    }
 
     /** 견줄 수 있도록 DB 번호를 뺀 결과 전부. */
     private suspend fun result(id: String): List<Any> {
@@ -241,6 +256,70 @@ class RecordingProcessorTest {
         withTimeout(20_000) { process.join() }
         assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
         assertThat(log.count { it.startsWith("전사 열기") }).isEqualTo(1) // 잠깐 쉬는 것이라 모델을 내리지 않는다
+    }
+
+    @Test
+    fun `하던 중에 잠깐 쉬는 것은 쉬되 쉰다고 적지 않는다`() = runBlocking<Unit> {
+        enqueue("a")
+        val seen = CopyOnWriteArrayList<ProcessingStatus>()
+        val watching = launch(Dispatchers.Default) { processing.observeStatus("a").collect { seen += it } }
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        val process = launch(Dispatchers.Default) { processor(quietFor = 1.minutes).drain() }
+        awaitQuietRest("a", 0.4f)
+        delay(300)
+        assertThat(transcriber.made).isEqualTo(2)
+        gate.value = null
+        withTimeout(20_000) { process.join() }
+        watching.cancelAndJoin()
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
+        assertThat(seen.filterIsInstance<ProcessingStatus.Paused>()).isEmpty()
+    }
+
+    @Test
+    fun `하던 중에 오래 쉬면 그때 적고, 이으면 되돌린다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        transcriber.hangAfter = 2
+        val process = launch(Dispatchers.Default) { processor(quietFor = 200.milliseconds).drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.4f, PauseReason.HEAT) }
+        gate.value = null
+        withTimeout(20_000) { transcriber.hung.await() }
+        awaitStatus("a") { it == ProcessingStatus.Running(RunStage.TRANSCRIBE, 0.4f) }
+        process.cancelAndJoin()
+    }
+
+    @Test
+    fun `조용히 쉬는 중에도 녹음이 끼어들거나 배터리가 모자라면 바로 물러난다`() = runBlocking<Unit> {
+        enqueue("a")
+        transcriber.onChunk = { if (it == 1) gate.value = PauseReason.HEAT }
+        val processor = processor(quietFor = 1.minutes)
+        val process = launch(Dispatchers.Default) { processor.drain() }
+        awaitQuietRest("a", 0.4f)
+        gate.value = PauseReason.RECORDING
+        withTimeout(20_000) { while ("전사 닫기" !in log) delay(10) }
+        awaitStatus("a") { it is ProcessingStatus.Paused && it.reason == PauseReason.RECORDING }
+
+        // 녹음이 끝났는데 아직 뜨겁다. 「녹음하는 동안 쉰다」고 남겨 두지 않는다.
+        gate.value = PauseReason.HEAT
+        awaitStatus("a") { it is ProcessingStatus.Paused && it.reason == PauseReason.HEAT }
+        transcriber.onChunk = { if (it == 3) gate.value = PauseReason.HEAT }
+        gate.value = null
+        awaitQuietRest("a", 0.8f)
+        gate.value = PauseReason.CHARGER
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0.8f, PauseReason.CHARGER))
+    }
+
+    @Test
+    fun `시작하기 전부터 뜨거우면 쉰다고 바로 적는다`() = runBlocking<Unit> {
+        enqueue("a")
+        gate.value = PauseReason.HEAT
+        val process = launch(Dispatchers.Default) { processor(quietFor = 1.minutes).drain() }
+        awaitStatus("a") { it == ProcessingStatus.Paused(RunStage.TRANSCRIBE, 0f, PauseReason.HEAT) }
+        assertThat(log).isEmpty()
+        gate.value = null
+        withTimeout(20_000) { process.join() }
+        assertThat(status("a")).isEqualTo(ProcessingStatus.Done())
     }
 
     @Test

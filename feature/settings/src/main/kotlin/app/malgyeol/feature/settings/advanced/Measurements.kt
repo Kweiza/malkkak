@@ -47,6 +47,7 @@ internal fun MeasurementRows(measured: EngineMeasurement) {
     ValueRow(R.string.diag_compute, stringResource(R.string.diag_seconds, measured.computeMillis / 1000.0))
     ValueRow(R.string.diag_open, stringResource(R.string.diag_seconds, measured.openMillis / 1000.0))
     ValueRow(R.string.diag_rest, stringResource(R.string.diag_seconds, measured.restMillis / 1000.0))
+    ValueRow(R.string.diag_rests, measured.rests?.let { stringResource(R.string.diag_rests_value, it.count, it.millis / 1000.0) })
     ValueRow(R.string.diag_peak, measured.peakMemoryBytes?.let(resources::sizeText))
     ValueRow(R.string.diag_thermal_change, "${thermalText(measured.thermalBefore)} → ${thermalText(measured.thermalAfter)}")
     ModelRows(measured.modelId, measured.precision, measured.modelRevision, measured.modelSha256)

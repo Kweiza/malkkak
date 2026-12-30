@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import org.junit.Test
 
 class EngineMeterTest {
@@ -49,5 +54,41 @@ class EngineMeterTest {
         EngineMeter(Probe).measure(events, VerifiedModel(File("m"), "asr", "r1", "q8_0", "aaa"), startSample = 0) { measured = it }.collect()
         assertThat(measured!!.openMillis).isEqualTo(2_000)
         assertThat(measured!!.computeMillis).isEqualTo(700)
+    }
+
+    @Test
+    fun `조각 사이에서 쉰 횟수와 시간을 저장한 시간과 따로 센다`() = runBlocking<Unit> {
+        val events = flow {
+            emit(EngineEvent.Started(EngineReport("q8_0", "가짜", "설정", "CPU")))
+            for (second in 1..4) {
+                emit(EngineEvent.Chunk(Unit, ResumePoint(second * 16_000L), Placement(ComputeDevice.CPU, 0.0)))
+                emit(EngineEvent.Step(second * 16_000L))
+            }
+            emit(EngineEvent.Finished)
+        }
+        var measured: EngineMeasurement? = null
+        EngineMeter(Probe).measure(events, VerifiedModel(File("m"), "asr", "r1", "q8_0", "aaa"), startSample = 0) { measured = it }.collect {
+            Probe.clock += when {
+                it is EngineEvent.Chunk -> 2_000 // 저장이 오래 걸려도 쉰 것이 아니다.
+                it is EngineEvent.Step && it.reachedSample == 16_000L -> 30_000
+                it is EngineEvent.Step && it.reachedSample == 48_000L -> 12_000
+                it is EngineEvent.Step -> 5 // 쉬지 않고 진행률만 적었다.
+                else -> 0
+            }
+        }
+        assertThat(measured!!.rests).isEqualTo(Rests(count = 2, millis = 42_000))
+        assertThat(measured!!.restMillis).isEqualTo(4 * 2_000 + 42_000 + 2 * 5)
+        assertThat(measured!!.computeMillis).isEqualTo(0)
+    }
+
+    @Test
+    fun `쉰 횟수를 세지 않던 판이 남긴 값도 읽는다`() {
+        val now = EngineMeasurement(
+            "asr", "r1", "aaa", null, "q8_0", "가짜", "설정", "CPU", ComputeDevice.CPU, emptyMap(), 0.0, null,
+            openMillis = 1, computeMillis = 2, restMillis = 3, audioMillis = 4, peakMemoryBytes = 5, thermalBefore = 0, thermalAfter = 2,
+            finishedAtMillis = 6, rests = Rests(1, 3),
+        )
+        val old = Json.encodeToJsonElement(now).jsonObject.filterKeys { it != "rests" }
+        assertThat(Json.decodeFromJsonElement<EngineMeasurement>(JsonObject(old))).isEqualTo(now.copy(rests = null))
     }
 }

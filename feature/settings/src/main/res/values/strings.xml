@@ -123,6 +123,8 @@
     <string name="diag_compute">계산한 시간</string>
     <string name="diag_open">모델을 연 시간</string>
     <string name="diag_rest">저장하고 쉰 시간</string>
+    <string name="diag_rests">그중 식히느라 쉰 것</string>
+    <string name="diag_rests_value">%1$d번, %2$.1f초</string>
     <string name="diag_seconds">%1$.1f초</string>
     <string name="diag_peak">엔진 최고 메모리</string>
     <string name="diag_thermal_change">발열 상태 변화</string>

@@ -31,7 +31,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,6 +70,7 @@ class RecordingProcessor @Inject constructor(
     private val files: RecordingFiles,
     private val leftBehind: LeftBehind,
     private val gate: ProcessingGate,
+    private val restStop: RestStop,
     private val charger: ChargerWait,
     private val turn: EngineTurn,
     @param:IoDispatcher private val io: CoroutineDispatcher,
@@ -162,7 +162,7 @@ class RecordingProcessor @Inject constructor(
         if (!repository.begin(run.id, planned, now())) return
         var isInterrupted = false
         do {
-            rest(run.id, isInterrupted)
+            restStop.beforeOpening(run.id, mayBePaused = isInterrupted)
             isInterrupted = !runUntilRecording {
                 turn.mutex.withLock {
                     // 차례를 얻은 뒤에 읽는다. 앞서 엔진을 쓰던 미리 하기가 마지막으로 저장한 것까지 보아야 거기서 잇는다.
@@ -216,7 +216,7 @@ class RecordingProcessor @Inject constructor(
         )
         stages.run(run, model, audio, from) { reached ->
             repository.reach(run.id, reached)
-            rest(run.id)
+            restStop.betweenSteps(run.id)
         }
         when (run.stage) {
             RunStage.TRANSCRIBE ->
@@ -232,33 +232,12 @@ class RecordingProcessor @Inject constructor(
     private suspend fun attribute(run: ProcessingRunEntity, activity: Flow<SpeakerActivity> = emptyFlow()): Attribution =
         attributor.attribute(repository.words(run.recordingId), activity)
 
-    /**
-     * 뜨겁거나 녹음하는 동안 여기서 기다린다. 배터리가 모자라면 기다리지 않고 물러난다.
-     *
-     * @param mayBePaused 쉬다가 끊긴 뒤다. 쉴 까닭이 그새 사라졌어도 쉰다고 적어 둔 것을 되돌린다.
-     */
-    private suspend fun rest(runId: Long, mayBePaused: Boolean = false) {
-        var hasPaused = mayBePaused
-        gate.blockedBy.transformWhile { emit(it); it != null }.collect { reason ->
-            if (reason == PauseReason.CHARGER) throw NeedsChargerException()
-            if (reason != null) {
-                hasPaused = true
-                repository.pause(runId, reason, now())
-            } else if (hasPaused) {
-                repository.unpause(runId, now())
-            }
-        }
-    }
-
     private fun now() = System.currentTimeMillis()
 
     private companion object {
         const val TAG = "Processing"
     }
 }
-
-/** 배터리가 모자란다. 충전기를 꽂을 때까지 미룬다. */
-private class NeedsChargerException : Exception()
 
 /** [signal] 이 먼저 돌아오면 [work] 를 그 자리에서 버린다. [work] 를 끝까지 했으면 true. */
 internal suspend fun runUntil(signal: suspend () -> Unit, work: suspend () -> Unit): Boolean = coroutineScope {

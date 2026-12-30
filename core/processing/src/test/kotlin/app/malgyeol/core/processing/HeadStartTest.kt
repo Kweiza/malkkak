@@ -116,11 +116,12 @@ class HeadStartTest {
             processing, dictionary, picker, diarizer,
             EngineMeter(FakeProbe { transcriber.isOpen || diarizer.isOpen }), diagnostics,
         )
+        private val gate = object : ProcessingGate {
+            override val blockedBy: Flow<PauseReason?> = recordingGate
+        }
         val processor = RecordingProcessor(
             processing, models, stages, FakeAttributor, maker, files, leftBehind,
-            object : ProcessingGate {
-                override val blockedBy: Flow<PauseReason?> = recordingGate
-            },
+            gate, RestStop(processing, gate),
             object : ChargerWait {
                 override fun schedule() = Unit
             },

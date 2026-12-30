@@ -45,6 +45,7 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
             var openMillis = 0L
             var computeMillis = 0L
             var restMillis = 0L
+            var rests = Rests(0, 0)
             val devices = mutableMapOf<ComputeDevice, Long>()
             var reached = startSample
             var placement: Placement? = null
@@ -80,7 +81,7 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
                                 placement?.device, devices.mapValues { (_, samples) -> SpeechAudio.samplesToMillis(samples) },
                                 placement?.acceleratorShare, npuFailure,
                                 openMillis, computeMillis, restMillis, SpeechAudio.samplesToMillis(reached - startSample),
-                                peak, thermalBefore, probe.thermalStatus(), System.currentTimeMillis(),
+                                peak, thermalBefore, probe.thermalStatus(), System.currentTimeMillis(), rests,
                             ),
                         )
                     }
@@ -88,7 +89,10 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
                 val handed = probe.clockMillis()
                 emit(event)
                 handedBack = probe.clockMillis()
-                restMillis += handedBack - handed
+                val waited = handedBack - handed
+                restMillis += waited
+                // 저장은 조각을 받을 때 하고 쉬는 것은 걸음 사이에서만 한다.
+                if (event is EngineEvent.Step && waited >= SHORTEST_REST_MILLIS) rests = Rests(rests.count + 1, rests.millis + waited)
             }
             sampler.cancel()
         }
@@ -96,5 +100,8 @@ class EngineMeter @Inject constructor(private val probe: DeviceProbe) {
 
     private companion object {
         val SAMPLE_EVERY = 1.seconds
+
+        /** 쉬지 않는 걸음은 진행률만 적고 곧 돌아온다. 쉬는 것은 열을 다시 물을 때까지라 몇 초는 간다. */
+        const val SHORTEST_REST_MILLIS = 1_000
     }
 }

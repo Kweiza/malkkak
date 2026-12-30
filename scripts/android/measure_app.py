@@ -554,6 +554,7 @@ def report_stage(out: Path, stage: str, parts: list[Span], progress: list, rows:
     if not active:
         return print(f"{stage}: 돌지 않았다")
     begin, end, last = active[0].begin, active[-1].end, active[-1]
+    # 앱은 도는 중에 뜨거워 쉬는 것을 1분 넘게 이어질 때만 적는다. 짧은 것과 앞의 1분은 여기 없고 진단 화면에 있다.
     paused = sum(part.end - part.begin for part in active if part.state == "PAUSED")
     # 도중에 멈춘 것은 저장한 데까지만 센다.
     audio, wall = (last.total if parts[-1].state == "DONE" else last.samples) / 16_000, end - begin
@@ -562,8 +563,8 @@ def report_stage(out: Path, stage: str, parts: list[Span], progress: list, rows:
     during = [row for row in rows if begin <= float(row["uptime"]) <= end]
     opened = next((row[0] for row in progress if row[1] == stage and row[2] == "RUNNING" and row[6]), None)
     first = next((row[0] for row in progress if row[1] == stage and row[3] > 0), None)
-    print(f"{stage}: 음성 {audio:.1f}초, 걸린 시간 {wall:.0f}초(쉰 것 {paused:.0f}초), RTF {wall / audio:.3f}, {audio / wall:.2f}배"
-          + (f", 쉰 것을 빼면 {audio / (wall - paused):.2f}배" if paused else ""))
+    print(f"{stage}: 음성 {audio:.1f}초, 걸린 시간 {wall:.0f}초(쉰다고 적은 것 {paused:.0f}초), RTF {wall / audio:.3f}, {audio / wall:.2f}배"
+          + (f", 그것을 빼면 {audio / (wall - paused):.2f}배" if paused else ""))
     queued = next((part for part in parts if part.state == "QUEUED"), None)
     if stage == "TRANSCRIBE" and queued:
         print(f"  표본율 바꾸기 {begin - queued.begin:.1f}초")

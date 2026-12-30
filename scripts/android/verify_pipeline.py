@@ -659,7 +659,7 @@ def process_with_controls(device: Device, recording: Path, folder: Path, _choice
         device.shell("cmd thermalservice override-status 3")
         device.tap("전사 시작")
         expect("TRANSCRIBE", "PAUSED", "HEAT", "Thermal Status 3")
-        assert has_text(device, "식을 때까지"), "화면이 까닭을 말하지 않는다"
+        assert has_text(device, "식으면 저절로"), "화면이 까닭을 말하지 않는다"
         device.shell("cmd thermalservice override-status 0")
         expect("TRANSCRIBE", "RUNNING", "0", "식은 뒤")
 
