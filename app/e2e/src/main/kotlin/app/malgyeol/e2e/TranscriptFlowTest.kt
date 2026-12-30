@@ -244,7 +244,7 @@ class TranscriptFlowTest {
         app.tapText("단어 넣기")
         app.typeText("Figma", field = 0)
         app.typeText("피그마", field = 1)
-        app.seeText("‘피그마’처럼 들린 말은 모두 ‘Figma’ 꼴로 적어요.")
+        app.seeText("글에는 ‘피그마’ 대신 ‘Figma’ 꼴로 적어요.")
         app.tapText("저장")
         app.seeText("이 녹음에는 바꿀 곳이 없어요.")
         app.device.pressBack()

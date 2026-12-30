@@ -68,7 +68,9 @@ class ModelInstallTest {
         assertThat(app.isInForeground()).isFalse()
         server.reset()
         app.launch()
-        // 받는 중에 켜면 안내가 단추를 가리지 않는다.
+        // 보던 모델 관리로 돌아온다. 홈으로 나와도, 받는 중이면 안내가 단추를 가리지 않는다.
+        app.scrollToText(model)
+        repeat(2) { app.tapDescription("뒤로") }
         openModels()
         app.see(app.installedText)
         // 처음부터 다시 받지 않았다. 조립법이 머리와 꼬리를 먼저 읽으므로 앞자리 요청은 처음 한 번뿐이다.
