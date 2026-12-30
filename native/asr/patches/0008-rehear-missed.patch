@@ -20,7 +20,7 @@ where its own graph nodes ran.
 Builds on 0001, 0005, 0006 and 0007.
 
 diff --git a/include/transcribe.h b/include/transcribe.h
-index e7ba17c..fc07a80 100644
+index 1831dc41..75c9dada 100644
 --- a/include/transcribe.h
 +++ b/include/transcribe.h
 @@ -1944,6 +1944,17 @@ struct transcribe_change {
@@ -61,7 +61,7 @@ index e7ba17c..fc07a80 100644
  };
  
  typedef void (*transcribe_piece_callback)(const struct transcribe_piece * piece, void * user_data);
-@@ -2020,6 +2044,46 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
+@@ -2023,6 +2047,46 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
                                                           transcribe_alternatives_callback cb,
                                                           void *                           user_data);
  
@@ -108,7 +108,7 @@ index e7ba17c..fc07a80 100644
  /*
   * malgyeol patch: an encoder run by the host, on hardware the library does not
   * drive.
-@@ -2029,7 +2093,9 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
+@@ -2032,7 +2096,9 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
   * pieces into the encoder's outputs. It is called on a thread of its own, one
   * call at a time, for the batch after the one being decoded, so at most one
   * batch runs ahead of the piece callback. A piece that is decoded again in
@@ -119,7 +119,7 @@ index e7ba17c..fc07a80 100644
   *
   * Returning false fails the run with TRANSCRIBE_ERR_BACKEND, after the pieces
   * already encoded were decoded and reported. The callback should poll
-@@ -2061,7 +2127,7 @@ typedef bool (*transcribe_encoder_callback)(const struct transcribe_encoder_piec
+@@ -2064,7 +2130,7 @@ typedef bool (*transcribe_encoder_callback)(const struct transcribe_encoder_piec
  struct transcribe_encoder {
      transcribe_encoder_callback encode; /* NULL: the model's own encoder */
      void *                      user_data;
@@ -129,7 +129,7 @@ index e7ba17c..fc07a80 100644
  };
  
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 5dbbd83..b972dcd 100644
+index 5dbbd839..b972dcd5 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -60,6 +60,8 @@ add_library(transcribe
@@ -142,7 +142,7 @@ index 5dbbd83..b972dcd 100644
      arch/cohere_v2/align.cpp
      arch/canary/model.cpp
 diff --git a/src/arch/cohere_v2/host_encoder.cpp b/src/arch/cohere_v2/host_encoder.cpp
-index 8f800aa..59fc2bb 100644
+index 8f800aaa..59fc2bbe 100644
 --- a/src/arch/cohere_v2/host_encoder.cpp
 +++ b/src/arch/cohere_v2/host_encoder.cpp
 @@ -24,16 +24,20 @@ std::vector<float> HostEncoded::read(Tensor which, bool half) const {
@@ -295,7 +295,7 @@ index 8f800aa..59fc2bb 100644
              continue;
          }
 diff --git a/src/arch/cohere_v2/host_encoder.h b/src/arch/cohere_v2/host_encoder.h
-index 7c51a08..2f3a980 100644
+index 7c51a08e..2f3a980e 100644
 --- a/src/arch/cohere_v2/host_encoder.h
 +++ b/src/arch/cohere_v2/host_encoder.h
 @@ -5,11 +5,14 @@
@@ -402,7 +402,7 @@ index 7c51a08..2f3a980 100644
  }  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/missed.cpp b/src/arch/cohere_v2/missed.cpp
 new file mode 100644
-index 0000000..975ce4f
+index 00000000..975ce4f5
 --- /dev/null
 +++ b/src/arch/cohere_v2/missed.cpp
 @@ -0,0 +1,53 @@
@@ -461,7 +461,7 @@ index 0000000..975ce4f
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/missed.h b/src/arch/cohere_v2/missed.h
 new file mode 100644
-index 0000000..9a4250c
+index 00000000..9a4250cc
 --- /dev/null
 +++ b/src/arch/cohere_v2/missed.h
 @@ -0,0 +1,47 @@
@@ -513,7 +513,7 @@ index 0000000..9a4250c
 +
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index 998c3df..81e8b0e 100644
+index efff1585..be030cb0 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -15,6 +15,8 @@
@@ -575,7 +575,7 @@ index 998c3df..81e8b0e 100644
  void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
      const HParams &      hp = m->hparams;
      std::vector<CtcWord> words;
-@@ -1442,13 +1410,16 @@ std::vector<const Wording *> best_wordings(const std::vector<Wording> & wordings
+@@ -1451,13 +1419,16 @@ std::vector<const Wording *> best_wordings(const std::vector<Wording> & wordings
  }
  
  // Offers the words of `tokens` to the host and puts the wordings that win in
@@ -599,7 +599,7 @@ index 998c3df..81e8b0e 100644
      std::vector<const char *>     texts;
      for (const auto & w : words) {
          texts.push_back(w.text.c_str());
-@@ -1468,6 +1439,12 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
+@@ -1477,6 +1448,12 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
              log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: an alternative names words the text does not have", kTag);
              return TRANSCRIBE_ERR_INVALID_ARG;
          }
@@ -612,7 +612,7 @@ index 998c3df..81e8b0e 100644
          const size_t begin = words[static_cast<size_t>(a.first_word)].begin;
          const size_t end   = words[static_cast<size_t>(a.first_word + a.n_words - 1)].end;
          Wording      w;
-@@ -1530,43 +1507,44 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
+@@ -1539,43 +1516,44 @@ transcribe_status apply_alternatives(CohereV2Session *         s,
  // text), into places in the piece: bytes of its text and indices of its aligned
  // words, which leave out words without a sound.
  void locate_changes(const std::vector<WordTokens> & words, std::vector<TextChange> & changes, PieceResult & pr) {
@@ -685,7 +685,7 @@ index 998c3df..81e8b0e 100644
  template <typename Item>
  std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vector<Item> & items) {
      std::vector<std::string> texts;
-@@ -1577,19 +1555,10 @@ std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vect
+@@ -1586,19 +1564,10 @@ std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vect
              concat += p.text;
          }
      }
@@ -708,7 +708,7 @@ index 998c3df..81e8b0e 100644
      }
      return full;
  }
-@@ -1662,7 +1631,8 @@ void report_piece(CohereV2Session *              s,
+@@ -1671,7 +1640,8 @@ void report_piece(CohereV2Session *              s,
                    const std::vector<ChunkSpan> & spans,
                    size_t                         index,
                    int64_t                        offset_frames,
@@ -718,7 +718,7 @@ index 998c3df..81e8b0e 100644
      if (s->piece_cb == nullptr) {
          return;
      }
-@@ -1687,6 +1657,11 @@ void report_piece(CohereV2Session *              s,
+@@ -1696,6 +1666,11 @@ void report_piece(CohereV2Session *              s,
          changes.push_back({ c.first_word, c.n_words, static_cast<int32_t>(c.begin), static_cast<int32_t>(c.end),
                              c.original.c_str(), c.gain, c.tag });
      }
@@ -730,7 +730,7 @@ index 998c3df..81e8b0e 100644
      transcribe_piece out = {};
      out.index            = static_cast<int32_t>(index);
      out.n_pieces         = static_cast<int32_t>(spans.size());
-@@ -1706,6 +1681,13 @@ void report_piece(CohereV2Session *              s,
+@@ -1715,6 +1690,13 @@ void report_piece(CohereV2Session *              s,
          out.changes   = changes.data();
          out.n_changes = static_cast<int32_t>(changes.size());
      }
@@ -744,7 +744,7 @@ index 998c3df..81e8b0e 100644
      s->piece_cb(&out, s->piece_userdata);
  }
  
-@@ -1715,7 +1697,8 @@ struct SpanTimes {
+@@ -1724,7 +1706,8 @@ struct SpanTimes {
      int64_t dec_us = 0;
  };
  
@@ -754,7 +754,7 @@ index 998c3df..81e8b0e 100644
  struct SpanList {
      const float *                pcm;
      std::vector<ChunkSpan>       spans;
-@@ -1728,32 +1711,68 @@ struct SpanList {
+@@ -1737,32 +1720,68 @@ struct SpanList {
              return;
          }
          host = std::make_unique<HostEncoder>(
@@ -839,7 +839,7 @@ index 998c3df..81e8b0e 100644
      const ChunkSpan & sp = list.spans[index];
      pr.n_mel_valid       = static_cast<int>((sp.end - sp.start) / static_cast<size_t>(m->hparams.fe_hop_length));
      HostEncoded host;
-@@ -1785,24 +1804,185 @@ transcribe_status transcribe_span(CohereV2Session * s,
+@@ -1794,24 +1813,185 @@ transcribe_status transcribe_span(CohereV2Session * s,
      dr.dump      = dump;
      dr.long_form = long_form;
      st           = decode_streams(s, m, { &enc }, dr, outs);
@@ -1032,7 +1032,7 @@ index 998c3df..81e8b0e 100644
  // ---------------------------------------------------------------------------
  // malgyeol patch: truncated pieces
  //
-@@ -1829,95 +2009,171 @@ bool shorten_chunks(ChunkerParams & cp, size_t n_samples) {
+@@ -1838,95 +2018,171 @@ bool shorten_chunks(ChunkerParams & cp, size_t n_samples) {
  }
  
  // Decodes `span` again in chunks of `cp`, and each chunk that is truncated
@@ -1261,7 +1261,7 @@ index 998c3df..81e8b0e 100644
      return TRANSCRIBE_OK;
  }
  
-@@ -1934,12 +2190,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1943,12 +2199,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
                                   size_t            n_samples,
                                   const RunConfig & rc,
                                   bool              allow_dumps) {
@@ -1276,7 +1276,7 @@ index 998c3df..81e8b0e 100644
  
      std::vector<ChunkSpan> spans;
      bool                   long_form = false;
-@@ -1964,40 +2216,58 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1973,40 +2225,58 @@ transcribe_status transcribe_one(CohereV2Session * s,
      transcribe_status        err     = TRANSCRIBE_OK;
      SpanTimes                times;
      int64_t                  offset_frames = 0;
@@ -1350,7 +1350,7 @@ index 998c3df..81e8b0e 100644
          }
          if (st == TRANSCRIBE_ERR_ABORTED) {
              aborted = true;
-@@ -2091,12 +2361,8 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -2100,12 +2370,8 @@ transcribe_status run_batch(transcribe_session *          session,
      if (const auto st = make_run_config(s, m, params, rc); st != TRANSCRIBE_OK) {
          return st;
      }
@@ -1367,7 +1367,7 @@ index 998c3df..81e8b0e 100644
      std::vector<char>                          done(n, 0);
 diff --git a/src/arch/cohere_v2/piece.cpp b/src/arch/cohere_v2/piece.cpp
 new file mode 100644
-index 0000000..133dcb6
+index 00000000..133dcb6e
 --- /dev/null
 +++ b/src/arch/cohere_v2/piece.cpp
 @@ -0,0 +1,104 @@
@@ -1477,7 +1477,7 @@ index 0000000..133dcb6
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/piece.h b/src/arch/cohere_v2/piece.h
 new file mode 100644
-index 0000000..58ff305
+index 00000000..58ff305d
 --- /dev/null
 +++ b/src/arch/cohere_v2/piece.h
 @@ -0,0 +1,129 @@
@@ -1611,7 +1611,7 @@ index 0000000..58ff305
 +
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
-index 4c64316..36f4079 100644
+index 4c643163..36f40790 100644
 --- a/src/transcribe-asr.cpp
 +++ b/src/transcribe-asr.cpp
 @@ -923,6 +923,23 @@ extern "C" void transcribe_set_alternatives_callback(struct transcribe_session *
@@ -1639,7 +1639,7 @@ index 4c64316..36f4079 100644
      if (session == nullptr) {
          return;
 diff --git a/src/transcribe-session-core.h b/src/transcribe-session-core.h
-index 215e7a7..7b359d7 100644
+index 215e7a72..7b359d7b 100644
 --- a/src/transcribe-session-core.h
 +++ b/src/transcribe-session-core.h
 @@ -73,6 +73,13 @@ struct SessionCore {

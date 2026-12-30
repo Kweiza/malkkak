@@ -28,6 +28,9 @@ data class TermRefusal(val reason: Reason, /** 받지 못한 말. 단어이거�
         /** 한글, 로마자, 숫자로 된 소리가 둘이 안 된다. */
         TOO_SHORT,
 
+        /** 화살표가 들어 있다. 「A → B」 를 통째로 한 말로 들으면 어디에서도 찾지 못한다. */
+        HAS_ARROW,
+
         /** 발음이 [ListedWord.MAX_READINGS] 개를 넘는다. */
         TOO_MANY_READINGS,
 
@@ -46,9 +49,16 @@ fun String.toTermText(): String = Normalizer.normalize(this, Normalizer.Form.NFC
 
 private val INVISIBLE = setOf(CharCategory.CONTROL, CharCategory.FORMAT)
 
+// 자판이 「--」 를 긴 대시로 바꾸기도 하고, 그림 화살표에는 그림으로 그리라는 글자(FE0F)가 따라온다
+private val ARROW = Regex("[-=\\u2010-\\u2015\\u2212]+[>\\uFF1E]|[→⇒➔➡➜⟶]\\uFE0F?")
+
+/** 「잘못 적히는 말 → 바른 말」 처럼 적은 글을 화살표에서 나눈다. 화살표가 없으면 하나다. */
+fun String.splitAtArrows(): List<String> = split(ARROW)
+
 /** 이 말을 단어나 발음으로 받지 못하는 까닭. 받으면 null. */
 internal fun ListedWordCheck.refusalOf(text: String): TermRefusal? = when {
     text.encodeToByteArray().size > ListedWord.MAX_BYTES -> TermRefusal(TermRefusal.Reason.TOO_LONG, text)
+    ARROW in text -> TermRefusal(TermRefusal.Reason.HAS_ARROW, text)
     // 길이와 글자는 [toTermText] 와 위에서 보았다. 남은 규칙은 소리뿐이다.
     !isUsable(text) -> TermRefusal(TermRefusal.Reason.TOO_SHORT, text)
     else -> null
@@ -62,12 +72,12 @@ private fun List<Term>.usedIn(folderId: Long?): List<Term> =
 fun List<Term>.rulesFor(folderId: Long?): List<TermRule> =
     usedIn(folderId).flatMap { term -> term.heard.map { TermRule(it, term.text) } }
 
-/** 전사할 때 이 단어나 발음 가운데 하나가 쓰이지 않는 까닭. 모두 쓰이면 null. 한도가 없던 때에 넣은 것에만 있다. */
+/** 전사할 때 이 단어나 발음 가운데 하나가 쓰이지 않는 까닭. 모두 쓰이면 null. 지금의 규칙이 없던 때에 넣은 것에만 있다. */
 internal fun Term.whyUnlisted(check: ListedWordCheck): TermRefusal? = (listOf(text) + heard).firstNotNullOfOrNull(check::refusalOf)
     ?: TermRefusal(TermRefusal.Reason.TOO_MANY_READINGS, text).takeIf { heard.size > ListedWord.MAX_READINGS }
 
 /**
- * 이 폴더의 녹음을 받아 적을 때 엔진에 줄 단어. 한도가 없던 때에 넣어 엔진이 받지 않는 것은 뺀다([whyUnlisted]).
+ * 이 폴더의 녹음을 받아 적을 때 엔진에 줄 단어. 지금의 규칙이 없던 때에 넣어 받지 않는 것은 뺀다([whyUnlisted]).
  *
  * 엔진은 목록의 차례를 보지 않는다. 폴더에 정한 단어나 발음과 같은 말은 모든 녹음에 쓰는 쪽에서 빼야 폴더의 것이 이긴다.
  */

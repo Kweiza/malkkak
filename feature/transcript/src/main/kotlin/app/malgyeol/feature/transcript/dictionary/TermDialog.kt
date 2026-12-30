@@ -37,7 +37,7 @@ import app.malgyeol.feature.transcript.R
 import app.malgyeol.core.ui.R as UiR
 
 /**
- * 단어 하나를 넣거나 고친다.
+ * 단어 하나를 넣거나 고친다. 단어 칸에 「A → B」 로 적었으면 두 칸에 나눠 보여 주고, 사람이 보고 다시 저장한다.
  *
  * @param onSave 적었으면 true. 그때만 닫는다. 받지 않는 단어이면 `onRefused` 로 그 까닭을 준다.
  * @param onDelete null 이면 새 단어다.
@@ -51,8 +51,10 @@ internal fun TermDialog(
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    var text by rememberSaveable { mutableStateOf(term.text) }
-    var heard by rememberSaveable { mutableStateOf(term.heard.joinToString("\n")) }
+    val opened = remember { term.splitAtArrow() }  // 나눠 담지 않던 때에 넣은 단어
+    var text by rememberSaveable { mutableStateOf((opened ?: term).text) }
+    var heard by rememberSaveable { mutableStateOf((opened ?: term).heard.joinToString("\n")) }
+    var isSplit by rememberSaveable { mutableStateOf(opened != null) }
     var folderId by rememberSaveable { mutableStateOf(term.folderId) }
     var isDeleting by rememberSaveable { mutableStateOf(false) }
     var refusal by remember(text, heard) { mutableStateOf<TermRefusal?>(null) }
@@ -69,7 +71,15 @@ internal fun TermDialog(
     AppDialog(
         stringResource(if (onDelete == null) R.string.dictionary_add else R.string.dictionary_edit), onDismiss,
         confirm = DialogAction(stringResource(UiR.string.ui_save), text.isNotBlank()) {
-            saving.start(onDismiss) { onSave(Term(term.id, text, heardList, folderId)) { refusal = it } }
+            val edited = Term(term.id, text, heardList, folderId)
+            val split = edited.splitAtArrow()
+            if (split == null) {
+                saving.start(onDismiss) { onSave(edited) { refusal = it } }
+            } else {
+                text = split.text
+                heard = split.heard.joinToString("\n")
+                isSplit = true
+            }
         },
         dismiss = cancelAction(onDismiss),
     ) {
@@ -78,16 +88,19 @@ internal fun TermDialog(
             val isAboutHeard = refusal?.let { it.reason == TermRefusal.Reason.TOO_MANY_READINGS || it.text != text.toTermText() }
             AppTextField(
                 text, { text = it }, Modifier.fillMaxWidth(),
+                placeholder = stringResource(R.string.dictionary_term_example),
                 label = stringResource(R.string.dictionary_term),
+                help = stringResource(if (isSplit) R.string.dictionary_split else R.string.dictionary_term_help),
                 error = refusal?.takeIf { isAboutHeard == false }?.let { resources.whyRefused(it.reason) },
                 singleLine = true,
                 isLocked = saving.isLocked,
             )
             AppTextField(
                 heard, { heard = it }, Modifier.fillMaxWidth(),
+                placeholder = stringResource(R.string.dictionary_heard_example),
                 label = stringResource(R.string.dictionary_heard),
                 help = when {
-                    heardList.isNotEmpty() && text.isNotBlank() -> stringResource(R.string.dictionary_heard_effect, heardList.first().trim(), text.trim())
+                    heardList.isNotEmpty() && text.isNotBlank() -> resources.effectText(heardList.first(), text)
                     text.needsReading() -> stringResource(R.string.dictionary_heard_wanted)
                     else -> stringResource(R.string.dictionary_heard_help)
                 },

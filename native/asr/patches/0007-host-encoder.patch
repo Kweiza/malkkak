@@ -10,7 +10,7 @@ keeps the encoder's weights out of memory. Without either, every graph and every
 result is the same to the bit. Builds on 0001, 0005 and 0006.
 
 diff --git a/include/transcribe.h b/include/transcribe.h
-index 98c3b60..e7ba17c 100644
+index 03b8bceb..1831dc41 100644
 --- a/include/transcribe.h
 +++ b/include/transcribe.h
 @@ -1119,6 +1119,11 @@ TRANSCRIBE_API transcribe_device_t transcribe_model_device(const struct transcri
@@ -33,7 +33,7 @@ index 98c3b60..e7ba17c 100644
  };
  
  TRANSCRIBE_API void transcribe_model_load_params_init(struct transcribe_model_load_params * params);
-@@ -2014,6 +2020,53 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
+@@ -2017,6 +2023,53 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
                                                           transcribe_alternatives_callback cb,
                                                           void *                           user_data);
  
@@ -88,7 +88,7 @@ index 98c3b60..e7ba17c 100644
   * malgyeol patch: where the graph nodes of the last transcribe_run really ran,
   * read back from the ggml scheduler after each compute. "accel" is every
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 1cd1884..5dbbd83 100644
+index 1cd18848..5dbbd839 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -57,6 +57,7 @@ add_library(transcribe
@@ -100,7 +100,7 @@ index 1cd1884..5dbbd83 100644
      arch/cohere_v2/longform.cpp
      arch/cohere_v2/text.cpp
 diff --git a/src/arch/cohere_v2/cohere_v2.h b/src/arch/cohere_v2/cohere_v2.h
-index d171208..acbd3ac 100644
+index d171208f..acbd3ac3 100644
 --- a/src/arch/cohere_v2/cohere_v2.h
 +++ b/src/arch/cohere_v2/cohere_v2.h
 @@ -21,6 +21,7 @@
@@ -131,7 +131,7 @@ index d171208..acbd3ac 100644
      CohereV2Session() = default;
      ~CohereV2Session() override;
 diff --git a/src/arch/cohere_v2/encoder.cpp b/src/arch/cohere_v2/encoder.cpp
-index d5db1f3..2a79846 100644
+index d5db1f3b..2a798468 100644
 --- a/src/arch/cohere_v2/encoder.cpp
 +++ b/src/arch/cohere_v2/encoder.cpp
 @@ -197,6 +197,28 @@ struct Builder {
@@ -216,7 +216,7 @@ index d5db1f3..2a79846 100644
                           const HParams &      hp,
                           std::vector<float> * cos_keep,
 diff --git a/src/arch/cohere_v2/encoder.h b/src/arch/cohere_v2/encoder.h
-index 5c62c9f..a8422e2 100644
+index 5c62c9f9..a8422e28 100644
 --- a/src/arch/cohere_v2/encoder.h
 +++ b/src/arch/cohere_v2/encoder.h
 @@ -47,6 +47,9 @@ struct EncoderConfig {
@@ -242,7 +242,7 @@ index 5c62c9f..a8422e2 100644
      ggml_tensor * enc_dec_out = nullptr;  // [D, T_full]
 diff --git a/src/arch/cohere_v2/host_encoder.cpp b/src/arch/cohere_v2/host_encoder.cpp
 new file mode 100644
-index 0000000..8f800aa
+index 00000000..8f800aaa
 --- /dev/null
 +++ b/src/arch/cohere_v2/host_encoder.cpp
 @@ -0,0 +1,118 @@
@@ -366,7 +366,7 @@ index 0000000..8f800aa
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/host_encoder.h b/src/arch/cohere_v2/host_encoder.h
 new file mode 100644
-index 0000000..7c51a08
+index 00000000..7c51a08e
 --- /dev/null
 +++ b/src/arch/cohere_v2/host_encoder.h
 @@ -0,0 +1,83 @@
@@ -454,7 +454,7 @@ index 0000000..7c51a08
 +
 +}  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index 7218ad4..998c3df 100644
+index 26195acd..efff1585 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -14,6 +14,7 @@
@@ -648,7 +648,7 @@ index 7218ad4..998c3df 100644
          const long long shape[2] = { out.T_full, hp.enc_head_dim };
          transcribe::debug::dump_host_f32("enc.rope.cos", cos_tab.data(), static_cast<long long>(cos_tab.size()), shape,
                                           2, kTag);
-@@ -1647,26 +1715,61 @@ struct SpanTimes {
+@@ -1656,26 +1724,61 @@ struct SpanTimes {
      int64_t dec_us = 0;
  };
  
@@ -714,7 +714,7 @@ index 7218ad4..998c3df 100644
      if (st != TRANSCRIBE_OK) {
          return st;
      }
-@@ -1737,11 +1840,16 @@ transcribe_status redo_span(CohereV2Session *     s,
+@@ -1746,11 +1849,16 @@ transcribe_status redo_span(CohereV2Session *     s,
                              const RunConfig &     rc,
                              SpanTimes &           times,
                              PieceResult &         piece) {
@@ -734,7 +734,7 @@ index 7218ad4..998c3df 100644
              st != TRANSCRIBE_OK) {
              return st;
          }
-@@ -1849,6 +1957,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1858,6 +1966,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
      }
      const DumpLevel dump = allow_dumps ? rc.dump : DumpLevel::None;
  
@@ -743,7 +743,7 @@ index 7218ad4..998c3df 100644
      std::vector<PieceResult> pieces;
      bool                     aborted = false;
      transcribe_status        err     = TRANSCRIBE_OK;
-@@ -1866,7 +1976,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1875,7 +1985,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
              const std::string pfx = "chunk." + std::to_string(ci) + ".";
              transcribe::debug::push_name_prefix(pfx.c_str());
          }
@@ -752,7 +752,7 @@ index 7218ad4..998c3df 100644
          if (long_form && dump != DumpLevel::None) {
              transcribe::debug::pop_name_prefix();
          }
-@@ -1936,6 +2046,10 @@ transcribe_status run(transcribe_session *          session,
+@@ -1945,6 +2055,10 @@ transcribe_status run(transcribe_session *          session,
      if (m == nullptr || m->plan.scheduler_list.empty() || !m->mel.has_value()) {
          return TRANSCRIBE_ERR_INVALID_ARG;
      }
@@ -763,7 +763,7 @@ index 7218ad4..998c3df 100644
      if (s->poll_abort()) {
          return TRANSCRIBE_ERR_ABORTED;
      }
-@@ -1969,6 +2083,9 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -1978,6 +2092,9 @@ transcribe_status run_batch(transcribe_session *          session,
      if (m == nullptr || m->plan.scheduler_list.empty() || !m->mel.has_value()) {
          return TRANSCRIBE_ERR_INVALID_ARG;
      }
@@ -773,7 +773,7 @@ index 7218ad4..998c3df 100644
      transcribe::debug::init();
      RunConfig rc;
      if (const auto st = make_run_config(s, m, params, rc); st != TRANSCRIBE_OK) {
-@@ -2029,7 +2146,7 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -2038,7 +2155,7 @@ transcribe_status run_batch(transcribe_session *          session,
          eo.heads             = rc.want_words();
          const std::string sf = ".b" + std::to_string(b);
          eo.parity_suffix     = sf.c_str();
@@ -783,7 +783,7 @@ index 7218ad4..998c3df 100644
              results[b].status = st;
              done[b]           = 1;
 diff --git a/src/arch/cohere_v2/weights.cpp b/src/arch/cohere_v2/weights.cpp
-index 1535fae..415c10f 100644
+index 1535faed..415c10f1 100644
 --- a/src/arch/cohere_v2/weights.cpp
 +++ b/src/arch/cohere_v2/weights.cpp
 @@ -442,7 +442,11 @@ std::vector<ggml_tensor **> Weights::all_slots() {
@@ -836,7 +836,7 @@ index 1535fae..415c10f 100644
      // ----- decoder -----
      GET_LIN(w.enc_dec_proj, "enc_dec_proj.weight", d, D);
 diff --git a/src/arch/cohere_v2/weights.h b/src/arch/cohere_v2/weights.h
-index 4b60ccb..65fc87c 100644
+index 4b60ccba..65fc87cb 100644
 --- a/src/arch/cohere_v2/weights.h
 +++ b/src/arch/cohere_v2/weights.h
 @@ -238,6 +238,12 @@ struct Weights {
@@ -854,7 +854,7 @@ index 4b60ccb..65fc87c 100644
  
  }  // namespace transcribe::cohere_v2
 diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
-index d0984e1..4c64316 100644
+index d0984e1e..4c643163 100644
 --- a/src/transcribe-asr.cpp
 +++ b/src/transcribe-asr.cpp
 @@ -923,6 +923,13 @@ extern "C" void transcribe_set_alternatives_callback(struct transcribe_session *
@@ -872,7 +872,7 @@ index d0984e1..4c64316 100644
      if (session == nullptr || out == nullptr) {
          return;
 diff --git a/src/transcribe-session-core.h b/src/transcribe-session-core.h
-index 6cf0de4..215e7a7 100644
+index 6cf0de4b..215e7a72 100644
 --- a/src/transcribe-session-core.h
 +++ b/src/transcribe-session-core.h
 @@ -73,6 +73,9 @@ struct SessionCore {
@@ -886,7 +886,7 @@ index 6cf0de4..215e7a7 100644
      // releases it the same way and none can forget to: the backend
      // scheduler (whose graph allocator only ever grows) and the no_alloc
 diff --git a/src/transcribe.cpp b/src/transcribe.cpp
-index 4056786..60271c1 100644
+index 40567868..60271c19 100644
 --- a/src/transcribe.cpp
 +++ b/src/transcribe.cpp
 @@ -1082,7 +1082,7 @@ static transcribe_status transcribe_model_load_file_impl(const char *

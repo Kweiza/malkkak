@@ -7,7 +7,9 @@
 #include "test_pieces.h"
 #include "test_wav.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -100,6 +102,56 @@ void word_list_changes_only_what_it_reports(mg_asr_engine * engine, const std::v
     // 빈 목록은 없는 것과 같다.
     CHECK(mg_asr_word_list_new(nullptr, 0, &list) == MG_ASR_OK);
     check_unchanged(engine, pcm, list, plain);
+}
+
+// 발음 칸에 적은 말이 그대로 받아 적혔으면, 모델이 아무리 원래 글을 믿어도 모두 바뀐다. 되돌릴 수도 있다.
+void word_list_replaces_what_an_alias_spells_out(mg_asr_engine * engine, const std::vector<float> & pcm, const mg_asr_result * plain) {
+    constexpr size_t         four_syllables = 12;  // 바이트. 이보다 짧은 말은 점수로 정한다
+    const std::string        written        = "뒤바뀐 낱말";
+    std::vector<std::string> spelled;
+    for (int32_t i = 0; i < mg_asr_result_word_count(plain); ++i) {
+        const std::string word = hangul_only(mg_asr_result_word(plain, i)->text);
+        if (word.size() >= four_syllables) {
+            spelled.push_back(word);
+        }
+    }
+    CHECK(!spelled.empty());
+    mg_asr_word_list * list   = make_list(std::vector<std::string>(spelled.size(), written), spelled);
+    mg_asr_params      params = mg_asr_default_params();
+    params.word_list          = list;
+    mg_asr_result * listed    = nullptr;
+    CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), static_cast<int64_t>(pcm.size()), &params, &listed) == MG_ASR_OK);
+    int   changes = 0;
+    float worst   = 0.0f;
+    for (int32_t i = 0; i < mg_asr_result_piece_count(listed); ++i) {
+        const mg_asr_piece & piece = *mg_asr_result_piece(listed, i);
+        changes += check_changes(piece, *mg_asr_result_piece(plain, i), -INFINITY);
+        for (int32_t c = 0; c < piece.change_count; ++c) {
+            worst = std::min(worst, piece.changes[c].score_gap);
+        }
+    }
+    std::printf("발음 칸 그대로라 바뀐 자리 %d개, 가장 큰 점수 차이 %.1f\n", changes, static_cast<double>(worst));
+    CHECK(changes >= static_cast<int>(spelled.size()) && worst < -20.0f);
+    const auto none_left = [&](const mg_asr_result * result) {
+        for (int32_t i = 0; i < mg_asr_result_word_count(result); ++i) {
+            CHECK(std::count(spelled.begin(), spelled.end(), hangul_only(mg_asr_result_word(result, i)->text)) == 0);
+        }
+    };
+    none_left(listed);
+    mg_asr_result_free(listed);
+    mg_asr_word_list_free(list);
+
+    // 그 자리를 덮는 더 긴 말이 함께 걸려도, 긴 말이 점수로 이기거나 적어 준 대로 바뀐다. 원래 글로 남지는 않는다.
+    std::vector<std::string> texts(spelled.size(), written);
+    for (const std::string & pair : joined_pairs(plain)) {
+        texts.push_back(pair);
+        texts.push_back(slightly_off(pair));
+    }
+    params.word_list = list = make_list(texts, spelled);
+    CHECK(mg_asr_transcribe_pcm(engine, pcm.data(), static_cast<int64_t>(pcm.size()), &params, &listed) == MG_ASR_OK);
+    none_left(listed);
+    mg_asr_result_free(listed);
+    mg_asr_word_list_free(list);
 }
 
 // 파일로 주면 조각마다 그 자리만 읽는다. 답은 음성을 통째로 준 `full` 과 같다. 둘째 조각부터 이어 해도 같다.
@@ -262,6 +314,7 @@ int main() {
     file_equals_memory(engine, pcm, full);
     unreadable_audio_ends_the_run(engine, pcm);
     word_list_changes_only_what_it_reports(engine, pcm, full);
+    word_list_replaces_what_an_alias_spells_out(engine, pcm, full);
 
     // 취소 뒤에도 엔진은 멀쩡하고 결과가 그대로다.
     mg_asr_result * again = nullptr;

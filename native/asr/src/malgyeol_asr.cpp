@@ -231,7 +231,7 @@ int32_t offer_words(const char * const * words, int32_t n_words, const transcrib
     run.offered.clear();
     for (const mg::WordCandidate & c : run.candidates) {
         run.offered.push_back({ c.first_word, c.n_words, c.text.c_str(), c.spoken.empty() ? nullptr : c.spoken.c_str(),
-                                c.bonus, c.entry });
+                                c.bonus, c.required, c.entry });
     }
     *out = run.offered.data();
     return static_cast<int32_t>(run.offered.size());

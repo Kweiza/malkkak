@@ -16,7 +16,7 @@ be read ends the run with TRANSCRIBE_ERR_AUDIO_READ.
 Builds on 0001, 0005, 0006, 0007 and 0008.
 
 diff --git a/include/transcribe.h b/include/transcribe.h
-index fc07a80..957f6b1 100644
+index 75c9dada..89205dc1 100644
 --- a/include/transcribe.h
 +++ b/include/transcribe.h
 @@ -318,6 +318,8 @@ typedef enum {
@@ -62,7 +62,7 @@ index fc07a80..957f6b1 100644
  /* Batch run (offline)                                                     */
  /* ----------------------------------------------------------------------- */
 diff --git a/src/arch/cohere_v2/longform.cpp b/src/arch/cohere_v2/longform.cpp
-index 631b73c..c8e4e33 100644
+index 631b73cf..c8e4e33a 100644
 --- a/src/arch/cohere_v2/longform.cpp
 +++ b/src/arch/cohere_v2/longform.cpp
 @@ -15,8 +15,9 @@ size_t py_round(double v) {
@@ -139,7 +139,7 @@ index 631b73c..c8e4e33 100644
  
  }  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/longform.h b/src/arch/cohere_v2/longform.h
-index e631151..19e5dc9 100644
+index e6311510..19e5dc9b 100644
 --- a/src/arch/cohere_v2/longform.h
 +++ b/src/arch/cohere_v2/longform.h
 @@ -12,6 +12,8 @@
@@ -172,7 +172,7 @@ index e631151..19e5dc9 100644
  
  }  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index 81e8b0e..cf7a4da 100644
+index be030cb0..5a05b44f 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -20,6 +20,7 @@
@@ -244,7 +244,7 @@ index 81e8b0e..cf7a4da 100644
                 st != TRANSCRIBE_OK) {
          return st;
      }
-@@ -1697,23 +1705,23 @@ struct SpanTimes {
+@@ -1706,23 +1714,23 @@ struct SpanTimes {
      int64_t dec_us = 0;
  };
  
@@ -274,7 +274,7 @@ index 81e8b0e..cf7a4da 100644
                  out.n_mels = m->hparams.n_mels;
                  out.n_rows = subsample_length(out.n_valid + 1, m->hparams);
              },
-@@ -1787,8 +1795,7 @@ transcribe_status transcribe_span(CohereV2Session *        s,
+@@ -1796,8 +1804,7 @@ transcribe_status transcribe_span(CohereV2Session *        s,
      eo.dump          = dump;
      eo.long_form     = long_form;
      eo.parity_suffix = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
@@ -284,7 +284,7 @@ index 81e8b0e..cf7a4da 100644
      if (st != TRANSCRIBE_OK) {
          return st;
      }
-@@ -1880,17 +1887,21 @@ struct HeardSpan {
+@@ -1889,17 +1896,21 @@ struct HeardSpan {
  
  // Fills out.missed from `stretches`, in samples from the start of the span, and
  // adds the windows to `again`.
@@ -313,7 +313,7 @@ index 81e8b0e..cf7a4da 100644
              const size_t    begin = from + sub.start;
              const size_t    end   = from + sub.end;
              const ChunkSpan window{ out.span.start + begin - std::min(begin, margin),
-@@ -1901,6 +1912,7 @@ void plan_rehearing(const HParams &                hp,
+@@ -1910,6 +1921,7 @@ void plan_rehearing(const HParams &                hp,
              out.missed.push_back({ { begin, end }, again.add(window), k, sub.start == 0 });
          }
      }
@@ -321,7 +321,7 @@ index 81e8b0e..cf7a4da 100644
  }
  
  // One span of `list`: transcribe_span(), and what it missed, whose windows go
-@@ -1922,10 +1934,7 @@ transcribe_status hear_span(CohereV2Session * s,
+@@ -1931,10 +1943,7 @@ transcribe_status hear_span(CohereV2Session * s,
          st != TRANSCRIBE_OK) {
          return st;
      }
@@ -333,7 +333,7 @@ index 81e8b0e..cf7a4da 100644
  }
  
  // Hears what `heard` missed again and puts the words in their places. Waits for
-@@ -2019,12 +2028,15 @@ transcribe_status redo_span(CohereV2Session *        s,
+@@ -2028,12 +2037,15 @@ transcribe_status redo_span(CohereV2Session *        s,
                              SpanTimes &              times,
                              SpanList &               again,
                              std::vector<HeardSpan> & parts) {
@@ -351,7 +351,7 @@ index 81e8b0e..cf7a4da 100644
      for (size_t i = 0; i < list.spans.size(); ++i) {
          HeardSpan heard;
          if (const auto st = hear_span(s, m, list, i, rc, DumpLevel::None, true, times, again, heard);
-@@ -2186,12 +2198,12 @@ transcribe_status close_piece(CohereV2Session * s,
+@@ -2195,12 +2207,12 @@ transcribe_status close_piece(CohereV2Session * s,
  // kept), or an error.
  transcribe_status transcribe_one(CohereV2Session * s,
                                   CohereV2Model *   m,
@@ -368,7 +368,7 @@ index 81e8b0e..cf7a4da 100644
  
      std::vector<ChunkSpan> spans;
      bool                   long_form = false;
-@@ -2199,7 +2211,9 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -2208,7 +2220,9 @@ transcribe_status transcribe_one(CohereV2Session * s,
          spans.push_back({ 0, n_samples });
      } else {
          long_form = true;
@@ -379,7 +379,7 @@ index 81e8b0e..cf7a4da 100644
          std::string desc;
          for (const auto & sp : spans) {
              desc += " [" + std::to_string(sp.start) + ", " + std::to_string(sp.end) + ")";
-@@ -2210,7 +2224,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -2219,7 +2233,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
      const DumpLevel dump = allow_dumps ? rc.dump : DumpLevel::None;
  
      s->host_line.stop = false;
@@ -388,7 +388,7 @@ index 81e8b0e..cf7a4da 100644
      std::vector<PieceResult> pieces;
      bool                     aborted = false;
      transcribe_status        err     = TRANSCRIBE_OK;
-@@ -2304,11 +2318,10 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -2313,11 +2327,10 @@ transcribe_status transcribe_one(CohereV2Session * s,
      return s->truncation_status();
  }
  
@@ -404,7 +404,7 @@ index 81e8b0e..cf7a4da 100644
          return TRANSCRIBE_ERR_INVALID_ARG;
      }
      auto * s = static_cast<CohereV2Session *>(session);
-@@ -2329,7 +2342,14 @@ transcribe_status run(transcribe_session *          session,
+@@ -2338,7 +2351,14 @@ transcribe_status run(transcribe_session *          session,
          return st;
      }
      s->clear_result();
@@ -420,7 +420,7 @@ index 81e8b0e..cf7a4da 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2412,7 +2432,8 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -2421,7 +2441,8 @@ transcribe_status run_batch(transcribe_session *          session,
          eo.heads             = rc.want_words();
          const std::string sf = ".b" + std::to_string(b);
          eo.parity_suffix     = sf.c_str();
@@ -430,7 +430,7 @@ index 81e8b0e..cf7a4da 100644
          if (st != TRANSCRIBE_OK) {
              results[b].status = st;
              done[b]           = 1;
-@@ -2499,7 +2520,7 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -2508,7 +2529,7 @@ transcribe_status run_batch(transcribe_session *          session,
          s->clear_result();
          s->was_truncated         = false;
          s->stopped_on_repetition = false;
@@ -439,7 +439,7 @@ index 81e8b0e..cf7a4da 100644
          any_trunc     = any_trunc || st == TRANSCRIBE_ERR_OUTPUT_TRUNCATED;
          if (st == TRANSCRIBE_OK || s->has_result) {
              results[b] = s->capture_result(st);
-@@ -2536,6 +2557,12 @@ extern const Arch arch = {
+@@ -2545,6 +2566,12 @@ extern const Arch arch = {
      /* .stream_finalize  = */ nullptr,
      /* .stream_reset     = */ nullptr,
      /* .accepts_ext_kind = */ nullptr,
@@ -453,7 +453,7 @@ index 81e8b0e..cf7a4da 100644
  
  }  // namespace transcribe::cohere_v2
 diff --git a/src/transcribe-arch.h b/src/transcribe-arch.h
-index 0bab375..b9f2ecd 100644
+index 0bab3757..b9f2ecda 100644
 --- a/src/transcribe-arch.h
 +++ b/src/transcribe-arch.h
 @@ -31,6 +31,8 @@ struct TurnOps;
@@ -479,7 +479,7 @@ index 0bab375..b9f2ecd 100644
  
  // Look up an architecture by name. Returns nullptr if no registered
 diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
-index 36f4079..5741f3f 100644
+index 36f40790..5741f3f5 100644
 --- a/src/transcribe-asr.cpp
 +++ b/src/transcribe-asr.cpp
 @@ -18,6 +18,7 @@
@@ -594,7 +594,7 @@ index 36f4079..5741f3f 100644
                                                    const int *                          n_samples,
 diff --git a/src/transcribe-audio.h b/src/transcribe-audio.h
 new file mode 100644
-index 0000000..bc3ec27
+index 00000000..bc3ec27d
 --- /dev/null
 +++ b/src/transcribe-audio.h
 @@ -0,0 +1,55 @@
@@ -654,7 +654,7 @@ index 0000000..bc3ec27
 +
 +}  // namespace transcribe
 diff --git a/src/transcribe.cpp b/src/transcribe.cpp
-index 60271c1..237abb2 100644
+index 60271c19..237abb2e 100644
 --- a/src/transcribe.cpp
 +++ b/src/transcribe.cpp
 @@ -119,6 +119,8 @@ extern "C" const char * transcribe_status_string(int status) {

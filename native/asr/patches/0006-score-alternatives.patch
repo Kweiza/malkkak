@@ -4,14 +4,16 @@ The model takes no vocabulary hints. After a span is decoded, the host sees its
 words and may offer other wordings for some of them, each with a bonus. The
 decoder feeds the text with each wording back on the same audio (teacher
 forcing), and a wording is put in place only when its gain in log-probability
-plus its bonus is above 0. What was decoded, where it stood and the gain are
-handed to the piece callback, so every change can be undone. A wording is first
-bounded by its first differing token, so most cost nothing beyond one pass over
-the decoded text. Without a callback nothing is computed. Spans decoded again
-(0005) go the same way. Builds on 0001 and 0005.
+plus its bonus is above 0. One the host marks as required goes in whatever its
+gain; its score only settles which of several overlapping ones wins. What was
+decoded, where it stood and the gain are handed to the piece callback, so every
+change can be undone. A wording is first bounded by its first differing token, so
+most cost nothing beyond one pass over the decoded text. Without a callback
+nothing is computed. Spans decoded again (0005) go the same way. Builds on 0001
+and 0005.
 
 diff --git a/include/transcribe.h b/include/transcribe.h
-index be920003..98c3b609 100644
+index be920003..03b8bceb 100644
 --- a/include/transcribe.h
 +++ b/include/transcribe.h
 @@ -1924,6 +1924,20 @@ struct transcribe_piece_part {
@@ -46,7 +48,7 @@ index be920003..98c3b609 100644
  };
  
  typedef void (*transcribe_piece_callback)(const struct transcribe_piece * piece, void * user_data);
-@@ -1963,6 +1981,39 @@ TRANSCRIBE_API void transcribe_set_piece_callback(struct transcribe_session * se
+@@ -1963,6 +1981,42 @@ TRANSCRIBE_API void transcribe_set_piece_callback(struct transcribe_session * se
                                                    transcribe_piece_callback   cb,
                                                    void *                      user_data);
  
@@ -57,8 +59,10 @@ index be920003..98c3b609 100644
 + * (its runs between spaces). The host answers with other wordings of some of
 + * them. The decoder scores the text with each wording on the same audio, and
 + * the set of non-overlapping wordings with the highest sum of gain + bonus is
-+ * put in place; one whose own sum is not above 0 is never taken. Words are timed
-+ * on the final text. A span that hit the token cap is not offered.
++ * put in place; one whose own sum is not above 0 is not taken. A `required` one is
++ * taken whatever its sum, unless an overlapping one that is not required has a sum
++ * above 0; of overlapping required ones the higher sum wins. Words are timed on the
++ * final text. A span that hit the token cap is not offered.
 + *
 + * Without a callback, or when it returns 0, nothing else is computed and the
 + * result is the same to the bit. The returned array must stay valid until the
@@ -68,10 +72,11 @@ index be920003..98c3b609 100644
 +struct transcribe_alternative {
 +    int32_t      first_word;
 +    int32_t      n_words;
-+    const char * text;   /* what stands there instead; may hold spaces */
-+    const char * scored; /* scored in place of `text` when not NULL: how it was said, where `text` is how to write it */
-+    float        bonus;  /* nats */
-+    int64_t      tag;    /* handed back in transcribe_change */
++    const char * text;     /* what stands there instead; may hold spaces */
++    const char * scored;   /* scored in place of `text` when not NULL: how it was said, where `text` is how to write it */
++    float        bonus;    /* nats */
++    bool         required; /* the host knows it is wanted: scores only settle overlaps */
++    int64_t      tag;      /* handed back in transcribe_change */
 +};
 +
 +typedef int32_t (*transcribe_alternatives_callback)(const char * const *                   words,
@@ -87,7 +92,7 @@ index be920003..98c3b609 100644
   * malgyeol patch: where the graph nodes of the last transcribe_run really ran,
   * read back from the ggml scheduler after each compute. "accel" is every
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index 11b219d2..7218ad43 100644
+index 11b219d2..26195acd 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -38,7 +38,9 @@
@@ -138,7 +143,7 @@ index 11b219d2..7218ad43 100644
  };
  
  void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
-@@ -1145,6 +1161,342 @@ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, boo
+@@ -1145,6 +1161,351 @@ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, boo
      }
  }
  
@@ -156,6 +161,9 @@ index 11b219d2..7218ad43 100644
 +constexpr size_t k_score_horizon = 8;
 +// Tokens fed per graph; bounds the logits held at once (vocab floats each).
 +constexpr size_t k_score_rows = 64;
++// About what a required wording adds to the sum that is looked for, in nats: too
++// little to win over any wording that has a sum of its own.
++constexpr double k_required_total = 1e-6;
 +// Begins every token that begins a word.
 +constexpr std::string_view k_word_start = "\xE2\x96\x81";
 +
@@ -259,7 +267,13 @@ index 11b219d2..7218ad43 100644
 +    size_t                         until = 0;    // the decoded text is compared up to here
 +    double                         gain  = 0.0;
 +
-+    double total() const { return gain + alt->bonus; }
++    // What it adds to the sum best_wordings() looks for. Never taken when not above 0.
++    // A required one adds next to nothing, but always something: it goes in unless it
++    // overlaps one that earned its place, and required ones still rank by their score.
++    double total() const {
++        const double sum = gain + alt->bonus;
++        return alt->required ? k_required_total * (2.0 + std::atan(sum)) : sum;
++    }
 +};
 +
 +// Scores every wording. Drops those that cannot reach a total above 0.
@@ -481,7 +495,7 @@ index 11b219d2..7218ad43 100644
  // P _reassemble_chunk_texts: skips empty texts; no separator in the languages
  // written without spaces. `Item` is anything with a `text`.
  template <typename Item>
-@@ -1261,6 +1613,12 @@ void report_piece(CohereV2Session *              s,
+@@ -1261,6 +1622,12 @@ void report_piece(CohereV2Session *              s,
          parts.push_back({ static_cast<int64_t>(p.span.start), static_cast<int64_t>(p.span.end), p.text.c_str(),
                            static_cast<int32_t>(p.n_words), p.truncated });
      }
@@ -494,7 +508,7 @@ index 11b219d2..7218ad43 100644
      transcribe_piece out = {};
      out.index            = static_cast<int32_t>(index);
      out.n_pieces         = static_cast<int32_t>(spans.size());
-@@ -1276,6 +1634,10 @@ void report_piece(CohereV2Session *              s,
+@@ -1276,6 +1643,10 @@ void report_piece(CohereV2Session *              s,
          out.parts      = parts.data();
          out.n_parts    = static_cast<int32_t>(parts.size());
      }
@@ -505,7 +519,7 @@ index 11b219d2..7218ad43 100644
      s->piece_cb(&out, s->piece_userdata);
  }
  
-@@ -1320,6 +1682,10 @@ transcribe_status transcribe_span(CohereV2Session * s,
+@@ -1320,6 +1691,10 @@ transcribe_status transcribe_span(CohereV2Session * s,
      dr.dump      = dump;
      dr.long_form = long_form;
      st           = decode_streams(s, m, { &enc }, dr, outs);
@@ -516,7 +530,7 @@ index 11b219d2..7218ad43 100644
      if (!outs.empty()) {
          pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
          pr.truncated = outs[0].truncated;
-@@ -1327,6 +1693,9 @@ transcribe_status transcribe_span(CohereV2Session * s,
+@@ -1327,6 +1702,9 @@ transcribe_status transcribe_span(CohereV2Session * s,
      if (st == TRANSCRIBE_OK && rc.want_words()) {
          align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
      }
@@ -526,7 +540,7 @@ index 11b219d2..7218ad43 100644
      times.dec_us += ggml_time_us() - t_dec0;
      return st;
  }
-@@ -1397,7 +1766,7 @@ transcribe_status redo_span(CohereV2Session *     s,
+@@ -1397,7 +1775,7 @@ transcribe_status redo_span(CohereV2Session *     s,
                  piece.align_error = pr.align_error;
              }
          }
@@ -535,7 +549,7 @@ index 11b219d2..7218ad43 100644
      }
      return TRANSCRIBE_OK;
  }
-@@ -1416,7 +1785,7 @@ transcribe_status redo_truncated(CohereV2Session * s,
+@@ -1416,7 +1794,7 @@ transcribe_status redo_truncated(CohereV2Session * s,
      piece.words.clear();
      piece.align_error.clear();
      if (!shorten_chunks(cp, span.end - span.start)) {
@@ -544,7 +558,7 @@ index 11b219d2..7218ad43 100644
      } else if (const auto st = redo_span(s, m, pcm, span, span, cp, rc, times, piece); st != TRANSCRIBE_OK) {
          return st;
      }
-@@ -1425,6 +1794,19 @@ transcribe_status redo_truncated(CohereV2Session * s,
+@@ -1425,6 +1803,19 @@ transcribe_status redo_truncated(CohereV2Session * s,
                   [](const PiecePart & p) { return !p.truncated; });
      piece.text      = join_texts(m->hparams, rc, good);
      piece.truncated = good.size() < piece.parts.size();

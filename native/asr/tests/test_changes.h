@@ -73,8 +73,9 @@ inline mg_asr_word_list * make_list(const std::vector<std::string> & texts, cons
 }
 
 // 바뀐 자리의 글, 단어, 시각이 서로 맞고, 모두 되돌리면 등록하지 않았을 때의 글이다.
-// 바뀐 자리의 수를 돌려준다.
-inline int check_changes(const mg_asr_piece & piece, const mg_asr_piece & plain) {
+// 바뀐 자리의 수를 돌려준다. min_gap 은 원래 글보다 점수가 이만큼은 모자라지 않는다는 뜻이다.
+// 발음 칸에 적은 그대로 받아 적힌 자리에는 그런 한도가 없다.
+inline int check_changes(const mg_asr_piece & piece, const mg_asr_piece & plain, float min_gap = -20.0f) {
     CHECK(piece.begin_sample == plain.begin_sample && piece.end_sample == plain.end_sample);
     CHECK((piece.change_count == 0) == (piece.changes == nullptr));
     CHECK(plain.change_count == 0 && plain.changes == nullptr);
@@ -89,7 +90,7 @@ inline int check_changes(const mg_asr_piece & piece, const mg_asr_piece & plain)
         undone += text.substr(static_cast<size_t>(at), static_cast<size_t>(c.text_begin - at)) + c.original;
         at = c.text_end;
 
-        CHECK(c.list_index >= 0 && now != c.original && c.score_gap > -20.0f);
+        CHECK(c.list_index >= 0 && now != c.original && c.score_gap > min_gap);
         CHECK(c.first_word >= next_word && c.word_count > 0 && c.first_word + c.word_count <= piece.word_count);
         next_word = c.first_word + c.word_count;
         std::string joined;

@@ -77,6 +77,8 @@ class DictionaryTest {
         assertThat(save("ㅋ")).isEqualTo(TermRefusal(Reason.TOO_SHORT, "ㅋ"))
         assertThat(save(" ")).isEqualTo(TermRefusal(Reason.TOO_SHORT, ""))
         assertThat(save("Figma", "피그마", "!")).isEqualTo(TermRefusal(Reason.TOO_SHORT, "!"))
+        assertThat(save("김민중 → 김민준")).isEqualTo(TermRefusal(Reason.HAS_ARROW, "김민중 → 김민준"))
+        assertThat(save("김민준", "김민중->김민준")).isEqualTo(TermRefusal(Reason.HAS_ARROW, "김민중->김민준"))
         assertThat(save("가".repeat(40))).isNull() // 한글 40자가 120바이트다.
         assertThat(save("가".repeat(41))).isEqualTo(TermRefusal(Reason.TOO_LONG, "가".repeat(41)))
         assertThat(save("Figma", *Array(9) { "피그마$it" })).isEqualTo(TermRefusal(Reason.TOO_MANY_READINGS, "Figma"))
@@ -163,9 +165,11 @@ class DictionaryTest {
         val dao = database.dictionary()
         dao.insertAliases(List(10) { DictionaryAliasEntity(dao.insert(DictionaryTermEntity(text = "옛말", folderId = null)), "예말$it") })
         dao.insert(DictionaryTermEntity(text = "ㅋ", folderId = null))
+        dao.insert(DictionaryTermEntity(text = "김민중 → 김민준", folderId = null))
         assertThat(terms().map { it.text }).containsAtLeast("옛말", "ㅋ")
         assertThat(dictionary.listedFor("메모").map { it.text }.toSet()).containsExactly("RAG", "옛말")
-        assertThat(dictionary.observeUnlisted().first().values).containsExactly(TermRefusal(Reason.TOO_SHORT, "ㅋ"))
+        assertThat(dictionary.observeUnlisted().first().values)
+            .containsExactly(TermRefusal(Reason.TOO_SHORT, "ㅋ"), TermRefusal(Reason.HAS_ARROW, "김민중 → 김민준"))
     }
 
     @Test

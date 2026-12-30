@@ -197,6 +197,8 @@ typedef void (*mg_asr_step_callback)(int32_t decoded, int32_t piece_count, void 
  * 새로 끼워 넣지 않는다. 그래도 소리가 비슷한 다른 말을 바꾸는 일이 드물게 있으니 화면은
  * 바뀐 자리(mg_asr_change)를 보이고 되돌릴 수 있게 한다.
  *
+ *   - readings 에는 글에 잘못 적히는 말도 넣는다. 그 글자 그대로 받아 적혔으면 점수와 상관없이
+ *     바꾼다. 소리 넷보다 짧은 말과 다른 낱말의 앞부분일 수 있는 자리는 점수로 정한다.
  *   - 「피그마」 로 들리는 말을 「Figma」 로 적으려면 readings 에 「피그마」 를 넣는다. 로마자로
  *     된 단어는 철자로 소리를 어림하지만 자주 틀린다. 읽는 법을 넣어야 잘 맞는다.
  *   - 조사와 문장부호는 그대로 둔다. 받침이 달라지면 조사를 맞춘다(은/는, 이/가 등).
@@ -207,7 +209,7 @@ typedef struct mg_asr_word_list mg_asr_word_list;
 
 typedef struct mg_asr_list_word {
     const char *         text;     /* 적을 꼴. 낱말 사이는 빈칸 하나 */
-    const char * const * readings; /* 발음 별칭. 없으면 NULL, 0 */
+    const char * const * readings; /* 발음이나 잘못 적히는 말. 없으면 NULL, 0 */
     int32_t              reading_count;
 } mg_asr_list_word;
 

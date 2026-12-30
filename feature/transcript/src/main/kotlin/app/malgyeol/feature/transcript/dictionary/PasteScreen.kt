@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.malgyeol.core.database.model.PortableTerm
@@ -36,15 +37,16 @@ internal fun PasteScreen(text: String, onChange: (String) -> Unit, onImport: sus
     val saving = rememberSaving()
     val terms = remember(text) { text.toPastedTerms() }
     val scroll = rememberScrollState()
+    val resources = LocalResources.current
     PageFrame(
         stringResource(R.string.dictionary_paste), isScrolled = scroll.canScrollBackward, onClose,
         bottomBar = {
-            Button(
-                { saving.start(onClose) { onImport(terms) } },
-                Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(ScreenPadding).heightIn(min = 52.dp),
-                enabled = terms.isNotEmpty(),
-            ) {
-                Text(if (terms.isEmpty()) stringResource(R.string.dictionary_add) else stringResource(R.string.dictionary_paste_action, terms.size))
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(ScreenPadding)) {
+                // 자판이 열려 있어도 보이는 자리다. 거꾸로 적었으면 넣기 전에 알아본다.
+                remember(text, resources) { resources.arrowText(text) }?.let { Note(it) }
+                Button({ saving.start(onClose) { onImport(terms) } }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = terms.isNotEmpty()) {
+                    Text(if (terms.isEmpty()) stringResource(R.string.dictionary_add) else stringResource(R.string.dictionary_paste_action, terms.size))
+                }
             }
         },
     ) { insets ->

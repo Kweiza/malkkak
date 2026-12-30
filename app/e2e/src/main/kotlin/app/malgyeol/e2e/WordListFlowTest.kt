@@ -113,7 +113,7 @@ class WordListFlowTest {
     fun 받지_않는_말은_그_칸에서_까닭을_알린다() {
         openFromSettings()
         app.tapText("단어 넣기")
-        app.seeText("소리 나는 대로 한 줄에 하나씩 적으세요. 없어도 돼요.")
+        app.seeText("소리 나는 대로, 또는 글에 잘못 적힌 그대로 한 줄에 하나씩 적으세요. 없어도 돼요.")
         app.typeText("system", field = 0)
         app.seeText("영어 단어는 발음도 적어야 잘 알아들어요. 한 줄에 하나씩 적으세요.")
         app.typeText("아", field = 1)
@@ -136,6 +136,33 @@ class WordListFlowTest {
         app.seeText("시스템")
         app.device.pressBack()
         app.scrollToText("넣어 둔 단어 1개")
+    }
+
+    @Test
+    fun 화살표로_적으면_두_칸에_나눠_보여_주고_다시_저장할_때_넣는다() {
+        open()
+        app.tapText("단어 넣기")
+        app.typeText("김민중 팀장 -> 김민준 팀장", field = 0)
+        app.tapText("저장")
+        app.seeText("화살표 앞뒤를 두 칸에 나눠 넣었어요. 맞으면 저장하세요.")
+        app.see(By.clazz("android.widget.EditText").text("김민준 팀장"))
+        app.see(By.clazz("android.widget.EditText").text("김민중 팀장"))
+        app.seeText("글에는 ‘김민중 팀장’ 대신 ‘김민준 팀장’ 꼴로 적어요.")
+        app.tapText("저장")
+        app.seeText("단어 1개")
+        app.seeText("김민준 팀장")
+        app.seeText("김민중 팀장")
+
+        app.tapDescription("더 보기")
+        app.tapText("여러 개 붙여 넣기")
+        app.typeText("QRMS → QRMT\n클로바노트 →")
+        app.seeText("글에는 ‘QRMS’ 대신 ‘QRMT’ 꼴로 적어요.")
+        app.tapText("단어 2개 넣기")
+        app.see(By.textContains("‘클로바노트 →’: 화살표는 빼고 적어 주세요."))
+        app.tapText("확인")
+        app.device.pressBack()
+        app.seeText("단어 2개")
+        app.seeText("QRMS")
     }
 
     @Test

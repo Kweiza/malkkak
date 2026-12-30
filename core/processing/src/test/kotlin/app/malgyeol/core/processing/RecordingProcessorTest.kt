@@ -931,6 +931,24 @@ class RecordingProcessorTest {
     }
 
     @Test
+    fun `이미 전사한 녹음을 다시 전사하면 그때의 단어장을 그 폴더의 단어까지 엔진에 준다`() = runBlocking<Unit> {
+        register("윤아 그룹장")
+        enqueue("a")
+        processor().drain()
+        val (work, home) = listOf("회사", "집").map { recordings.createFolder(it, now = 0) }
+        recordings.moveToFolder("a", work)
+        register("윤아 그룹장", "유남국장")
+        dictionary.save(Term(0, "QRMT", listOf("QRMS"), work))
+        dictionary.save(Term(0, "Figma", emptyList(), home))
+        processing.enqueue("a", TranscriptOptions(), now = 1)
+        processor().drain()
+        assertThat(transcriber.words.map { it.toSet() }).containsExactly(
+            setOf(ListedWord("윤아 그룹장", emptyList())),
+            setOf(ListedWord("윤아 그룹장", listOf("유남국장")), ListedWord("QRMT", listOf("QRMS"))),
+        ).inOrder()
+    }
+
+    @Test
     fun `빠진 말을 다시 듣기로 한 전사는 어디서 끊겨도 끝까지 다시 듣고, 되찾은 단어를 그대로 적는다`() = runBlocking<Unit> {
         enqueue("한 번에", TranscriptOptions(rehearsMissed = true))
         processor().drain()
