@@ -33,7 +33,7 @@ class ImportRulesTest {
     }
 
     @Test
-    fun `압축한 녹음은 그대로 두고 영상과 무손실은 두지 않는다`() {
+    fun `압축한 녹음은 그대로 두고 무손실과 큰 파일은 두지 않는다`() {
         val hour = 48_000L * 2 * 3600
         fun kbps(rate: Long) = rate * 1000 / 8 * 3600
         for (rate in listOf(32L, 128L, 256L, 320L)) assertThat(isWorthKeeping(kbps(rate), hour)).isTrue()

@@ -73,9 +73,12 @@ class Case:
     max_lag_ms: float = 1.0
     max_length_ms: float = 60.0
     mime: str = "audio/*"
+    """원본을 함께 두어야 하면 참, 두면 안 되면 거짓. 크기에 맡기면 None. 영상 경우는 크기로만 보면 두게 될 만큼 작다."""
+    keeps: bool | None = None
 
 
 VIDEO = "-f lavfi -i testsrc=size=160x120:rate=10"
+COVER = "-f lavfi -i testsrc=size=300x300:rate=25:duration=0.04 -map 0:a -map 1:v -c:v mjpeg -disposition:v:0 attached_pic"
 # 녹음은 제목으로 찾으므로 확장자를 뺀 이름이 서로 달라야 한다.
 CASES = [
     Case("삼성꼴 48k 모노.m4a", "-i {wav} -ac 1 -c:a aac -b:a 128k"),
@@ -95,10 +98,14 @@ CASES = [
     Case("24bit 96k.flac", "-i {wav} -ar 96000 -sample_fmt s32 -c:a flac"),
     Case("vorbis.ogg", "-i {wav} -c:a vorbis -strict -2 -ac 2"),
     Case("opus.ogg", "-i {wav} -c:a libopus -b:a 32k"),
-    Case("영상 그릇의 opus.webm", "-i {wav} -c:a libopus -b:a 64k", mime="video/webm"),
+    Case("영상 그릇의 opus.webm", "-i {wav} -c:a libopus -b:a 64k", mime="video/webm", keeps=True),
+    Case("소리만 든.mp4", "-i {wav} -c:a aac -b:a 128k", mime="video/mp4", keeps=True),
+    Case("앨범 그림.m4a", f"-i {{wav}} {COVER} -c:a aac -b:a 128k", keeps=True),
+    Case("앨범 표지.mp3", f"-i {{wav}} {COVER} -ar 44100 -c:a libmp3lame -b:a 128k", keeps=True),
     Case("5_1.m4a", "-i {wav} -af pan=5.1|FL=0.2*c0|FR=0.2*c1|FC=0.4*c0+0.4*c1|LFE=0.3*c0|BL=0.1*c0|BR=0.1*c1 -c:a aac -b:a 256k"),
-    Case("영상.mp4", f"{VIDEO} -i {{wav}} -shortest -c:v mpeg4 -c:a aac -b:a 128k", mime="video/mp4"),
-    Case("늦게 시작하는 영상.mp4", f"{VIDEO} -itsoffset 0.7 -i {{wav}} -shortest -c:v mpeg4 -c:a aac", keep_time=True, mime="video/mp4"),
+    Case("영상.mp4", f"{VIDEO} -i {{wav}} -shortest -c:v mpeg4 -c:a aac -b:a 128k", mime="video/mp4", keeps=False),
+    Case("늦게 시작하는 영상.mp4", f"{VIDEO} -itsoffset 0.7 -i {{wav}} -shortest -c:v mpeg4 -c:a aac", keep_time=True, mime="video/mp4", keeps=False),
+    Case("추출기가 모르는 영상.mov", f"{VIDEO} -i {{wav}} -shortest -c:v mjpeg -q:v 31 -r 5 -c:a aac -b:a 64k", mime="video/quicktime", keeps=False),
     Case("가운데가 빈.m4a", "-i {wav} -af asetpts='if(gt(T,15),PTS+3/TB,PTS)' -c:a aac -b:a 128k", keep_time=True, max_length_ms=100),
     Case("mpegts.ts", "-i {wav} -c:a aac -b:a 128k", mime="video/mp2t"),
     Case("길이를 열 배로 적은.m4a", "-i {wav} -c:a aac", damage="longer", says="적혀 있지만"),
@@ -353,6 +360,8 @@ def check(case: Case, source: Path, device: Device, row: sqlite3.Row | None) -> 
         problems.append("DB 의 길이가 파일과 다르다")
     if not same:
         problems.append("보관한 원본이 다르다")
+    if case.keeps is not None and bool(kept) != case.keeps:
+        problems.append("원본을 두면 안 된다" if kept else "원본을 두어야 한다")
     return (f"{rate}Hz  길이 {len(ours) / rate:.3f}초 (차이 {length:+.1f}ms)  자리 {lags} ms  닮음 {likeness:.4f}  "
             f"{'원본 보관' if kept else 'WAV 만'}"), problems
 

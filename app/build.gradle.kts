@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.malgyeol.compose)
     alias(libs.plugins.malgyeol.hilt)
     alias(libs.plugins.malgyeol.release.signing)
+    alias(libs.plugins.malgyeol.release.version)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.licensee)
 }
@@ -12,8 +13,9 @@ android {
 
     defaultConfig {
         applicationId = "app.malgyeol"
-        versionCode = 1
-        versionName = "0.1.0"
+        // 배포할 때마다 올린다. 앞 배포본(last-release.properties)보다 크지 않으면 릴리스 빌드가 멈춘다.
+        versionCode = 2
+        versionName = "1.0.0"
         // 대상 기기가 arm64 뿐이고, 추론 엔진도 이 ABI 로만 만든다.
         ndk { abiFilters += "arm64-v8a" }
     }

@@ -43,6 +43,10 @@ gradlePlugin {
             id = "malgyeol.release.signing"
             implementationClass = "ReleaseSigningConventionPlugin"
         }
+        register("releaseVersion") {
+            id = "malgyeol.release.version"
+            implementationClass = "ReleaseVersionConventionPlugin"
+        }
         register("kotlinLibrary") {
             id = "malgyeol.kotlin.library"
             implementationClass = "KotlinLibraryConventionPlugin"

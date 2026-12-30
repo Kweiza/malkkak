@@ -90,3 +90,4 @@ malgyeol-hilt = { id = "malgyeol.hilt" }
 malgyeol-kotlin-library = { id = "malgyeol.kotlin.library" }
 malgyeol-npu-libraries = { id = "malgyeol.npu.libraries" }
 malgyeol-release-signing = { id = "malgyeol.release.signing" }
+malgyeol-release-version = { id = "malgyeol.release.version" }

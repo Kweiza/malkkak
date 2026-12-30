@@ -51,17 +51,7 @@ class ReleaseSigningConventionPlugin : Plugin<Project> {
 
         val check = tasks.register<RequireReleaseKey>("requireReleaseKey") { problem.set(missing) }
         extensions.configure<ApplicationAndroidComponentsExtension> {
-            onVariants(selector().withBuildType("release")) { variant ->
-                val name = variant.name.replaceFirstChar(Char::uppercase)
-                tasks.configureEach {
-                    when (this.name) {
-                        // 이 이름들이 서명한 앱을 내놓는 길이다.
-                        "package$name", "bundle$name", "assemble$name" -> dependsOn(check)
-                        // 몇 분 동안 빌드한 뒤가 아니라 맨 먼저 알려 준다.
-                        "pre${name}Build" -> mustRunAfter(check)
-                    }
-                }
-            }
+            onVariants(selector().withBuildType("release")) { checkBeforeRelease(it, check) }
         }
     }
 }

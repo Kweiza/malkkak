@@ -5,6 +5,7 @@ import android.webkit.MimeTypeMap
 import app.malgyeol.core.common.RecordingFiles
 import app.malgyeol.core.export.ExportFormat
 import app.malgyeol.core.export.ExportLabels
+import app.malgyeol.core.importer.isSoundOnly
 import app.malgyeol.core.ui.dateText
 import app.malgyeol.core.ui.durationText
 import app.malgyeol.core.ui.textLocale
@@ -17,7 +18,7 @@ sealed interface ExportChoice {
     data class Text(val format: ExportFormat) : ExportChoice
 }
 
-/** 내보낼 소리 파일. [isImported] 면 밖에서 가져온 파일 그대로이고, 아니면 이 앱의 WAV 다. */
+/** 내보낼 소리 파일. [isImported] 면 밖에서 가져온 파일 그대로이고, 아니면 이 앱의 WAV 다. 영상은 들어 있지 않다. */
 internal data class AudioToExport(val file: File, val bytes: Long, val isImported: Boolean) {
     val extension: String get() = file.extension
     val mimeType: String get() = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
@@ -25,7 +26,7 @@ internal data class AudioToExport(val file: File, val bytes: Long, val isImporte
 
 /** 파일이 없으면 null. */
 internal fun RecordingFiles.audioToExport(recordingId: String): AudioToExport? {
-    val original = storedOriginal(recordingId)
+    val original = storedOriginal(recordingId)?.takeIf(File::isSoundOnly)
     val file = original ?: audio(recordingId).takeIf(File::isFile) ?: return null
     return AudioToExport(file, file.length(), isImported = original != null)
 }

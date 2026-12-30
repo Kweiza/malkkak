@@ -1,5 +1,6 @@
 package app.malgyeol.core.importer
 
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.room3.Room
@@ -45,6 +46,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.util.DataSource
 
 /** 해독기만 가짜로 바꾸고 파일과 DB 는 진짜로 쓴다. 진짜 해독은 scripts/android/verify_import.py 가 기기에서 본다. */
 @RunWith(RobolectricTestRunner::class)
@@ -92,8 +95,15 @@ class ImportQueueTest {
         return ImportQueue(importer, sources, staging, storage, Dispatchers.IO)
     }
 
-    private fun source(name: String, bytes: Int = 1_000): Uri =
-        Uri.fromFile(folder.root.resolve(name).apply { writeBytes(ByteArray(bytes) { it.toByte() }) })
+    /** [tracks] 는 추출기가 그 파일에서 보는 트랙의 형식. 가짜 추출기는 파일을 크기로 알아본다. */
+    private fun source(name: String, bytes: Int = 1_000, tracks: List<String> = emptyList()): Uri {
+        DataSource.setFileDescriptorTransform { file, _ -> "${FileInputStream(file).channel.size()}" }
+        for (mime in tracks) {
+            val format = MediaFormat().apply { setString(MediaFormat.KEY_MIME, mime) }
+            ShadowMediaExtractor.addTrack(DataSource.toDataSource("$bytes"), format, ByteArray(0))
+        }
+        return Uri.fromFile(folder.root.resolve(name).apply { writeBytes(ByteArray(bytes) { it.toByte() }) })
+    }
 
     private suspend fun recordings(): List<Recording> = repository.observe(RecordingQuery()).first()
 
@@ -176,6 +186,34 @@ class ImportQueueTest {
         val recording = recordings().single()
         assertThat(files.storedOriginal(recording.id)).isNull()
         assertThat(recording.sizeBytes).isEqualTo(files.audio(recording.id).length())
+    }
+
+    @Test
+    fun `영상이 들었으면 작아도 원본을 두지 않는다`() = runBlocking<Unit> {
+        // 가짜 해독기의 WAV 는 768kbps 다. 그 절반(384kbps) 아래인 영상이 크기만 보는 규칙을 빠져나갔다.
+        val seconds = decoder.monoBytes().size / 96_000
+        val videos = listOf(
+            200 to listOf("video/avc", "audio/mp4a-latm"),
+            380 to listOf("audio/mp4a-latm", "video/hevc"),
+            300 to listOf("application/octet-stream", "audio/mp4a-latm"), // 추출기가 모르는 영상
+        )
+        for ((kbps, tracks) in videos) {
+            val queue = queue()
+            queue.add(listOf(source("회의 $kbps.mp4", bytes = kbps * 125 * seconds, tracks)), null)
+            queue.drain()
+            val id = queue.items.value.single().id
+            assertThat(files.directory(id).list()!!.toList()).containsExactly("audio.wav")
+            assertThat(recordings().first { it.id == id }.sizeBytes).isEqualTo(files.audio(id).length())
+        }
+        assertThat(leftovers()).isEmpty()
+    }
+
+    @Test
+    fun `소리만 든 MP4 는 원본을 둔다`() = runBlocking<Unit> {
+        val queue = queue()
+        queue.add(listOf(source("소리만.mp4", tracks = listOf("audio/mp4a-latm", "text/3gpp-tt"))), null)
+        queue.drain()
+        assertThat(files.storedOriginal(queue.items.value.single().id)?.name).isEqualTo("original.mp4")
     }
 
     @Test

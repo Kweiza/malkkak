@@ -55,6 +55,16 @@ python3 scripts/npu/check_apk.py <APK>   # 남에게 주기 전에. 라이브러
 **열쇠와 비밀번호를 모두 백업해 두세요.** 잃으면 깔린 앱을 업데이트할 수 없고, 지우고 다시 깔면 녹음도 지워집니다.
 디버그 열쇠로 서명한 예전 `app.malgyeol` 위에도 덮어 깔 수 없습니다.
 
+### 배포하기
+
+나눠 주는 것은 `online` 릴리스 하나입니다. 번호가 커져야 Android 가 새 판 위에 옛 판을 덮어 까는 것을 막습니다. 옛 판은 새 DB 를 열지 못해 켜자마자 꺼지고, 그때 지우고 다시 깔면 녹음까지 사라집니다.
+
+1. `app/build.gradle.kts` 의 `versionCode` 가 `app/last-release.properties` 에 적힌 앞 배포본보다 커야 합니다. 크지 않으면 릴리스 빌드가 맨 앞에서 멈춥니다. `versionName` 도 정합니다.
+2. `./gradlew :app:assembleOnlineRelease` 로 만들고 `python3 scripts/npu/check_apk.py <APK>` 로 확인합니다.
+3. 앞 배포본이 깔린 폰에 덮어 깔아 녹음이 남는지 봅니다.
+4. 그 번호를 `app/last-release.properties` 에 적고 `versionCode` 를 하나 올려 함께 커밋합니다. 이것을 먼저 해야 뒤에 만든 앱이 배포본과 같은 번호를 갖지 않습니다.
+5. 확인한 그 파일을 나눠 줍니다.
+
 ## 설치와 시험
 
 ```sh

@@ -130,7 +130,8 @@ internal class RecordingImporter @Inject constructor(
         checkActive: () -> Unit,
     ) {
         val size = source.statSize
-        val isKept = isWorthKeeping(size, wavBytes) && (original.exists() || space.hasRoomFor(size)) && try {
+        val isWanted = isWorthKeeping(size, wavBytes) && source.fileDescriptor.isSoundOnly()
+        val isKept = isWanted && (original.exists() || space.hasRoomFor(size)) && try {
             if (!original.exists()) copyBytes(source, original, space, checkActive)
             original.length() == size
         } catch (_: IOException) {

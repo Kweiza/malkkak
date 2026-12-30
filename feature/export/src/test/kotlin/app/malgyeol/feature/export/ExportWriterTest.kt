@@ -4,6 +4,7 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
 import android.database.Cursor
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -35,6 +36,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.util.DataSource
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -140,6 +143,35 @@ class ExportWriterTest {
         assertThat(files.audioToExport("a")).isEqualTo(AudioToExport(files.audio("a"), 100, isImported = false))
         val original = File(files.directory("a"), "original.m4a").apply { writeBytes(ByteArray(30)) }
         assertThat(files.audioToExport("a")).isEqualTo(AudioToExport(original, 30, isImported = true))
+    }
+
+    @Test
+    fun `전에 가져온 영상이 남아 있어도 소리만 내보낸다`() {
+        val files = RecordingFiles(folder.newFolder("recordings"))
+        files.directory("a").mkdirs()
+        files.audio("a").writeBytes(ByteArray(100))
+        val original = File(files.directory("a"), "original.mp4").apply { writeBytes(ByteArray(30)) }
+        val soundOnly = AudioToExport(files.audio("a"), 100, isImported = false)
+
+        /** 추출기가 원본에서 이 트랙들을 보게 한다. */
+        fun holds(vararg tracks: String) {
+            val name = tracks.joinToString()
+            for (mime in tracks) {
+                val format = MediaFormat().apply { setString(MediaFormat.KEY_MIME, mime) }
+                ShadowMediaExtractor.addTrack(DataSource.toDataSource(name), format, ByteArray(0))
+            }
+            DataSource.setFileDescriptorTransform { _, _ -> name }
+        }
+        holds("video/avc", "audio/mp4a-latm")
+        assertThat(files.audioToExport("a")).isEqualTo(soundOnly)
+        holds("application/octet-stream", "audio/mp4a-latm")
+        assertThat(files.audioToExport("a")).isEqualTo(soundOnly)
+        holds("audio/mp4a-latm")
+        assertThat(files.audioToExport("a")).isEqualTo(AudioToExport(original, 30, isImported = true))
+
+        // 무엇이 들었는지 모르면 보내지 않는다.
+        DataSource.setFileDescriptorTransform { _, _ -> error("읽지 못했다") }
+        assertThat(files.audioToExport("a")).isEqualTo(soundOnly)
     }
 
     @Test
