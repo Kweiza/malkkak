@@ -26,7 +26,15 @@ class ModelSettings internal constructor(private val file: SettingsFile) {
         file.change { it[GUIDE_SEEN] = true }
     }
 
+    /** 없어도 되는 모델을 받기로 했는가. 아직 권하지 않았으면 null 이고, 권했는데 답하지 않은 것은 받지 않기로 한 것과 같다. */
+    val wantsOptional: Flow<Boolean?> = file.data.map { it[WANTS_OPTIONAL] }
+
+    suspend fun noteWantsOptional(isWanted: Boolean) {
+        file.note { it[WANTS_OPTIONAL] = isWanted }
+    }
+
     private companion object {
         val GUIDE_SEEN = booleanPreferencesKey("guide_seen")
+        val WANTS_OPTIONAL = booleanPreferencesKey("wants_optional")
     }
 }

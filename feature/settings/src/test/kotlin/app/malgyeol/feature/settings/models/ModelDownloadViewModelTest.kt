@@ -9,6 +9,7 @@ import app.malgyeol.feature.settings.AppEdition
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -31,13 +32,24 @@ class ModelDownloadViewModelTest {
         val asked = mutableListOf<InstallRequest>()
         val paused = mutableListOf<ModelId>()
         var short = 0L
+        val sizes = mutableMapOf<ModelId, Long>()
+        var measureMillis = 0L
         override fun download(id: ModelId, wifiOnly: Boolean) { asked += InstallRequest.Download(id, wifiOnly) }
         override fun pause(id: ModelId) { paused += id }
-        override suspend fun availableSpace() = 10_000L
-        override suspend fun shortageFor(ids: Collection<ModelId>) = short
+        override suspend fun availableSpace() = 10_000L.also { delay(measureMillis) }
+        override suspend fun shortageFor(ids: Collection<ModelId>) = short + ids.sumOf { sizes[it] ?: 0 }
     }
 
+    /** 앱을 다시 켜도 남는 답. */
+    private class FakeWish(first: OptionalWish = OptionalWish.UNASKED) : OptionalModelWish {
+        val answer = MutableStateFlow(first)
+        override fun observe() = answer
+        override suspend fun save(isWanted: Boolean) { answer.value = if (isWanted) OptionalWish.WANTED else OptionalWish.DECLINED }
+    }
+
+    private val npu = ModelId.NPU_ENCODER
     private val reach = MutableStateFlow(Reach.MOBILE)
+    private val wish = FakeWish()
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -46,13 +58,15 @@ class ModelDownloadViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun TestScope.open(downloads: FakeDownloads, canUseNetwork: Boolean = true): ModelDownloadViewModel {
-        val viewModel = ModelDownloadViewModel(downloads, { reach }, AppEdition("1", canUseNetwork))
+        val viewModel = ModelDownloadViewModel(downloads, { reach }, wish, AppEdition("1", canUseNetwork))
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.offer.collect {} }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.unfinished.collect {} }
         return viewModel
     }
 
     private val ModelDownloadViewModel.offered: List<ModelId>? get() = offer.value?.models?.map { it.spec.id }
+
+    private val ModelDownloadViewModel.chosen: List<ModelId>? get() = offer.value?.chosen?.map { it.spec.id }
 
     @Test
     fun `앱을 켰는데 모델이 없으면 없는 것만 권한다`() = runTest {
@@ -72,20 +86,223 @@ class ModelDownloadViewModelTest {
     }
 
     @Test
-    fun `파일로만 설치하는 모델은 켤 때 권하지 않고, 받을 것이 남았다고도 하지 않는다`() = runTest {
-        val npu = ModelId.NPU_ENCODER
-        val stopped = InstallActivity.Stopped(1, 2, null)
-        val old = installed(npu, sha256 = "옛 판")
-        for (state in listOf(absent(npu), old, status(stopped, npu), old.copy(activity = stopped))) {
-            val ready = open(FakeDownloads(installed(asr), state, installed(speakers)))
+    fun `NPU 를 쓸 수 있는 휴대폰에서는 빠른 전사도 함께 권하고, 빼면 크기와 공간에서도 빠진다`() = runTest {
+        val downloads = FakeDownloads(absent(asr), absent(npu), absent(speakers)).apply { sizes += mapOf(asr to 5, npu to 7) }
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        assertThat(viewModel.offered).containsExactly(asr, speakers, npu).inOrder()
+        assertThat(viewModel.chosen).containsExactly(asr, speakers, npu).inOrder()
+        assertThat(viewModel.offer.value!!.remainingBytes).isEqualTo(2_352_361_856 + 2_332_126_281 + 198_540_544)
+        assertThat(viewModel.offer.value!!.shortBytes).isEqualTo(12)
+        assertThat(viewModel.offer.value!!.canChoose(wifiOnly = true)).isFalse()
+        // 뺄 수 있는 것은 없어도 되는 모델뿐이다.
+        assertThat(viewModel.offer.value!!.models.filter(viewModel.offer.value!!.models::canLeaveOut).ids()).containsExactly(npu)
+
+        viewModel.wantExtra(false)
+        assertThat(viewModel.offered).containsExactly(asr, npu, speakers)
+        assertThat(viewModel.chosen).containsExactly(asr, speakers)
+        assertThat(viewModel.offer.value!!.remainingBytes).isEqualTo(2_352_361_856 + 198_540_544)
+        assertThat(viewModel.offer.value!!.shortBytes).isEqualTo(5)
+        viewModel.wantExtra(true)
+        assertThat(viewModel.chosen).containsExactly(asr, npu, speakers)
+    }
+
+    @Test
+    fun `빠른 전사 때문에만 공간이 모자라면 빼 둔 채로 권해 나머지는 바로 받을 수 있다`() = runTest {
+        val downloads = FakeDownloads(absent(asr), absent(npu), absent(speakers)).apply { sizes[npu] = 7 }
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        assertThat(viewModel.offered).containsExactly(asr, speakers, npu)
+        assertThat(viewModel.chosen).containsExactly(asr, speakers)
+        assertThat(viewModel.offer.value!!.canChoose(wifiOnly = true)).isTrue()
+        // 그래도 넣어 보면 얼마가 모자란지 알린다.
+        viewModel.wantExtra(true)
+        assertThat(viewModel.chosen).containsExactly(asr, speakers, npu)
+        assertThat(viewModel.offer.value!!.shortBytes).isEqualTo(7)
+        assertThat(viewModel.offer.value!!.canChoose(wifiOnly = true)).isFalse()
+    }
+
+    @Test
+    fun `공간을 재는 데 오래 걸려도 받기를 누르면 마지막에 고른 대로 맡긴다`() = runTest {
+        val downloads = FakeDownloads(absent(asr), absent(npu))
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        downloads.measureMillis = 60_000
+        viewModel.wantExtra(false)
+        viewModel.download(wifiOnly = false)
+        assertThat(downloads.asked.map { it.id }).containsExactly(asr)
+        assertThat(wish.answer.value).isEqualTo(OptionalWish.DECLINED)
+    }
+
+    @Test
+    fun `받아야 하는 것을 모두 받고 있으면 그것만 보이고, 다 받은 뒤에 빠른 전사를 권하는 창으로 바뀌지 않는다`() = runTest {
+        val downloads = FakeDownloads(receiving(asr, 1, wifiOnly = true), absent(npu), installed(speakers))
+        val viewModel = open(downloads)
+        assertThat(viewModel.askMissing()).isTrue()
+        assertThat(viewModel.offered).containsExactly(asr)
+        assertThat(viewModel.offer.value!!.isUnderWay).isTrue()
+        downloads.statuses.value = listOf(installed(asr), absent(npu), installed(speakers))
+        assertThat(viewModel.offer.value).isNull()
+    }
+
+    @Test
+    fun `빼고 받으면 나머지만 맡기고, 다 받은 뒤에도 뺀 것을 다시 권하지 않는다`() = runTest {
+        val downloads = FakeDownloads(absent(asr), absent(npu), installed(speakers))
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        viewModel.wantExtra(false)
+        viewModel.download(wifiOnly = true)
+        assertThat(downloads.asked).containsExactly(InstallRequest.Download(asr, true))
+        assertThat(viewModel.offered).containsExactly(asr)
+        downloads.statuses.value = listOf(installed(asr), absent(npu), installed(speakers))
+        assertThat(viewModel.offer.value).isNull()
+
+        val again = open(downloads)
+        again.onLaunch { false }
+        assertThat(again.offer.value).isNull()
+        // 나중에 전사 모델을 지워 다시 권할 때도 뺀 채로 묻는다.
+        downloads.statuses.value = listOf(absent(asr), absent(npu), installed(speakers))
+        assertThat(again.askMissing()).isTrue()
+        assertThat(again.offered).containsExactly(asr, npu)
+        assertThat(again.chosen).containsExactly(asr)
+    }
+
+    @Test
+    fun `함께 받기로 하면 모두 맡기고, 멈췄다 이어받을 때도 빠지지 않는다`() = runTest {
+        val downloads = FakeDownloads(absent(asr), absent(npu), absent(speakers))
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        viewModel.download(wifiOnly = false)
+        val all = listOf(asr, npu, speakers).map { InstallRequest.Download(it, wifiOnly = false) }
+        assertThat(downloads.asked).containsExactlyElementsIn(all)
+        assertThat(wish.answer.value).isEqualTo(OptionalWish.WANTED)
+
+        // 차례를 기다리다 멈춘 것은 받은 것이 없어 처음 상태로 돌아간다.
+        downloads.asked.clear()
+        downloads.statuses.value = listOf(status(InstallActivity.Stopped(1, 2, null), asr), absent(npu), absent(speakers))
+        viewModel.askUnfinished()
+        viewModel.download(wifiOnly = false)
+        assertThat(downloads.asked).containsExactlyElementsIn(all)
+
+        // 그것만 받다 멈췄으면 그것만 이어받는다.
+        downloads.asked.clear()
+        downloads.statuses.value = listOf(installed(asr), status(InstallActivity.Stopped(1, 2, null), npu), installed(speakers))
+        assertThat(viewModel.unfinished.value.ids()).containsExactly(npu)
+        viewModel.askUnfinished()
+        viewModel.download(wifiOnly = false)
+        assertThat(downloads.asked).containsExactly(InstallRequest.Download(npu, wifiOnly = false))
+    }
+
+    @Test
+    fun `받다 멈춘 빠른 전사를 빼고 나머지를 받으면, 홈에서 다시 열어도 빠져 있다`() = runTest {
+        val stopped = status(InstallActivity.Stopped(1_000, 2_332_126_281, problem = null), npu)
+        val downloads = FakeDownloads(absent(asr), stopped, absent(speakers))
+        val viewModel = open(downloads)
+        viewModel.askUnfinished()
+        assertThat(viewModel.chosen).containsExactly(asr, speakers, npu)
+        viewModel.wantExtra(false)
+        viewModel.download(wifiOnly = true)
+        viewModel.close()
+
+        downloads.statuses.value = listOf(receiving(asr, 1, wifiOnly = true), stopped, receiving(speakers, 1, wifiOnly = true))
+        viewModel.askUnfinished()
+        viewModel.download(wifiOnly = false)
+        assertThat(downloads.asked.map { it.id }).doesNotContain(npu)
+    }
+
+    @Test
+    fun `두 모델이 이미 있으면 빠른 전사를 한 번만 권하고, 닫으면 다시 켜도 묻지 않는다`() = runTest {
+        val downloads = FakeDownloads(installed(asr), absent(npu), installed(speakers))
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        assertThat(viewModel.offered).containsExactly(npu)
+        assertThat(viewModel.chosen).containsExactly(npu) // 이것만 권하면 뺄 것이 없다. 받지 않으려면 닫는다.
+        assertThat(viewModel.offer.value!!.isExtraOnly).isTrue()
+        viewModel.close()
+        repeat(2) {
+            val again = open(downloads)
+            again.onLaunch { false }
+            assertThat(again.offer.value).isNull()
+        }
+        assertThat(downloads.asked).isEmpty()
+
+        // 모델 관리에서는 언제든 받을 수 있고, 받기로 하면 답이 바뀐다.
+        viewModel.ask(setOf(npu))
+        assertThat(viewModel.chosen).containsExactly(npu)
+        viewModel.download(wifiOnly = true)
+        assertThat(downloads.asked).containsExactly(InstallRequest.Download(npu, true))
+        assertThat(wish.answer.value).isEqualTo(OptionalWish.WANTED)
+    }
+
+    @Test
+    fun `닫지 않고 앱이 꺼졌어도 빠른 전사만 권하는 것은 한 번이다`() = runTest {
+        val downloads = FakeDownloads(installed(asr), absent(npu), installed(speakers))
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        assertThat(viewModel.offered).containsExactly(npu)
+        val again = open(downloads)
+        again.onLaunch { false }
+        assertThat(again.offer.value).isNull()
+    }
+
+    @Test
+    fun `바빠서 권하지 못했으면 다음에 켤 때 권한다`() = runTest {
+        val downloads = FakeDownloads(installed(asr), absent(npu), installed(speakers))
+        open(downloads).onLaunch { true }
+        val next = open(downloads)
+        next.onLaunch { false }
+        assertThat(next.offered).containsExactly(npu)
+    }
+
+    @Test
+    fun `빠른 전사를 이미 설치했으면 권하지 않고, 나중에 지워도 묻지 않는다`() = runTest {
+        val downloads = FakeDownloads(installed(asr), installed(npu), installed(speakers))
+        val viewModel = open(downloads)
+        viewModel.onLaunch { false }
+        assertThat(viewModel.offer.value).isNull()
+        downloads.statuses.value = listOf(installed(asr), absent(npu), installed(speakers))
+        val again = open(downloads)
+        again.onLaunch { false }
+        assertThat(again.offer.value).isNull()
+
+        // 전사 모델만 없을 때도 설치한 것은 권하지 않는다.
+        val missing = open(FakeDownloads(absent(asr), installed(npu), installed(speakers)))
+        missing.onLaunch { false }
+        assertThat(missing.offered).containsExactly(asr)
+    }
+
+    @Test
+    fun `빠른 전사를 받고 있거나 파일로 설치하고 있으면 권하지 않는다`() = runTest {
+        val fromFile = status(InstallActivity.Receiving(1, 2, 0), npu, InstallRequest.LocalFile(npu, "content://1"))
+        for (now in listOf(receiving(npu, 5, wifiOnly = true), fromFile, status(InstallActivity.Stopped(1, 2, null), npu))) {
+            val ready = open(FakeDownloads(installed(asr), now, installed(speakers)))
             ready.onLaunch { false }
             assertThat(ready.offer.value).isNull()
-            assertThat(ready.unfinished.value).isEmpty()
-
-            val missing = open(FakeDownloads(absent(asr), state, installed(speakers)))
-            missing.onLaunch { false }
-            assertThat(missing.offered).containsExactly(asr)
         }
+        // 받고 있는 것은 이미 고른 일이다. 없는 전사 모델만 권한다.
+        val missing = open(FakeDownloads(absent(asr), receiving(npu, 5, wifiOnly = true), installed(speakers)))
+        missing.onLaunch { false }
+        assertThat(missing.offered).containsExactly(asr)
+    }
+
+    @Test
+    fun `NPU 를 쓰지 않기로 했으면 빠른 전사를 권하지 않고, 함께 물을 때는 빼 둔다`() = runTest {
+        wish.answer.value = OptionalWish.DECLINED
+        val ready = open(FakeDownloads(installed(asr), absent(npu), installed(speakers)))
+        ready.onLaunch { false }
+        assertThat(ready.offer.value).isNull()
+
+        val missing = open(FakeDownloads(absent(asr), absent(npu), installed(speakers)))
+        missing.onLaunch { false }
+        assertThat(missing.offered).containsExactly(asr, npu)
+        assertThat(missing.chosen).containsExactly(asr)
+        missing.wantExtra(true)
+        assertThat(missing.chosen).containsExactly(asr, npu)
+    }
+
+    @Test
+    fun `빠른 전사만 없으면 전사하려고 할 때는 막지 않는다`() = runTest {
+        assertThat(open(FakeDownloads(installed(asr), absent(npu), installed(speakers))).askMissing()).isFalse()
     }
 
     @Test

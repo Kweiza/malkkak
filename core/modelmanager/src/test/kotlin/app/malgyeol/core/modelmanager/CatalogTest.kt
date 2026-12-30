@@ -54,19 +54,20 @@ class CatalogTest {
     }
 
     @Test
-    fun `NPU 모델은 고정한 파일들을 그 차례로 나눠 두고, 받을 자리를 적지 않아 내려받지 않는다`() {
+    fun `NPU 모델은 올린 파일 하나를 받아 고정한 파일들로 나눠 둔다`() {
         val pinned = lock("npu/context.lock.json")
         val model = catalog.find(ModelId.NPU_ENCODER)
+        assertThat("https://huggingface.co/${model.repository}").isEqualTo(pinned.text("url"))
+        assertThat(model.revision).isEqualTo(pinned.text("revision"))
+        assertThat(model.license).isEqualTo(pinned.text("license"))
+        assertThat(model.soc).isEqualTo(pinned.text("soc"))
+        val bundle = pinned.getValue("bundle").jsonObject
+        assertThat(model.file.name).isEqualTo(bundle.text("name"))
+        assertThat(model.file.sha256).isEqualTo(bundle.text("sha256"))
         assertThat(model.parts.map { it.name }).containsExactlyElementsIn(pinned.getValue("files").jsonObject.keys).inOrder()
         // 엔진이 찾는 이름이다(native/npu 의 find_parts).
         assertThat(model.parts.map { it.name }.toSet())
             .isEqualTo((0..7).flatMap { listOf("part${it}_ctx.onnx", "part${it}_ctx_qnn.bin") }.toSet())
-        assertThat(model.file.name).isEqualTo(pinned.text("bundle"))
-        assertThat(model.revision).isEqualTo(pinned.text("revision"))
-        assertThat(model.license).isEqualTo(pinned.text("license"))
-        assertThat(model.soc).isEqualTo(pinned.text("soc"))
-        assertThat(model.canDownload).isFalse()
-        assertThat(catalog.models.filterNot { it.id == ModelId.NPU_ENCODER }.all(ModelSpec::canDownload)).isTrue()
     }
 
     @Test

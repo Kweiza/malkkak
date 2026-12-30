@@ -1,5 +1,6 @@
 package app.malgyeol.feature.settings.models
 
+import app.malgyeol.core.common.Edits
 import app.malgyeol.core.modelmanager.InstallActivity
 import app.malgyeol.core.modelmanager.InstallRequest
 import app.malgyeol.core.modelmanager.InstalledModel
@@ -7,6 +8,7 @@ import app.malgyeol.core.modelmanager.ModelStatus
 import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import java.io.File
+import kotlinx.coroutines.runBlocking
 
 private val catalog = ModelCatalog.bundled("SM8650")
 
@@ -28,3 +30,10 @@ private fun verified(id: ModelId, sha256: String): InstalledModel {
 /** 받고 있는 중. */
 internal fun receiving(id: ModelId, doneBytes: Long, wifiOnly: Boolean): ModelStatus =
     status(InstallActivity.Receiving(doneBytes, catalog.find(id).file.size, 0), id, InstallRequest.Download(id, wifiOnly))
+
+/** 설정을 부른 자리에서 곧바로 바꾼다. */
+internal object DirectEdits : Edits {
+    override fun launch(edit: suspend () -> Unit) = runBlocking { edit() }
+    override suspend fun <T : Any> run(edit: suspend () -> T): T = edit()
+    override suspend fun <T : Any> quietly(edit: suspend () -> T): T = edit()
+}

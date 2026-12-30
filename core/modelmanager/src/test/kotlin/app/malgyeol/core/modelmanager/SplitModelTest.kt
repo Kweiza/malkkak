@@ -1,11 +1,13 @@
 package app.malgyeol.core.modelmanager
 
 import app.malgyeol.core.modelmanager.InstallProblem.Kind
+import app.malgyeol.core.modelmanager.catalog.ModelCatalog
 import app.malgyeol.core.modelmanager.catalog.ModelId
 import app.malgyeol.core.modelmanager.catalog.ModelTask
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -19,9 +21,14 @@ class SplitModelTest {
 
     private val bytes = modelBytes(seed = 3)
     private val spec = splitSpec(bytes)
-    private val app by lazy { TestApp(folder.newFolder("app"), spec) }
+    private val server = ModelServer(bytes)
+    private val app by lazy { TestApp(folder.newFolder("app"), spec, origin = server.origin) }
 
-    @After fun tearDown() = app.close()
+    @After
+    fun tearDown() {
+        app.close()
+        server.close()
+    }
 
     private fun picked(name: String, content: ByteArray): String = File(folder.root, name).apply { writeBytes(content) }.path
 
@@ -51,6 +58,32 @@ class SplitModelTest {
         app.manager.remove(ModelId.NPU_ENCODER)
         assertThat(app.await { it.installed == null && it.activity == null }.isMissing).isFalse()
         assertThat(app.root.walk().filter(File::isFile).toList()).isEmpty()
+    }
+
+    @Test
+    fun `받다가 앱이 죽었다 떠도 이어 받아 같은 파일들로 나눠 둔다`() = runBlocking<Unit> {
+        // 첫 파일을 지나 둘째 파일의 가운데에서 죽는다.
+        server.fault = { index, _ -> if (index == 0) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) }
+        app.manager.download(ModelId.NPU_ENCODER, wifiOnly = true)
+        app.await { (it.activity as? InstallActivity.Receiving)?.let { now -> now.doneBytes > BLOCK * 3 } == true }
+        app.restart()
+        app.await { it.activity is InstallActivity.Waiting }
+        server.rangeStarts.clear()
+        app.jobs.execute(app.jobs.scheduled.getValue(ModelId.NPU_ENCODER))
+        assertSplit(app.awaitInstalled().file)
+        assertThat(server.rangeStarts.single()).isAtLeast(BLOCK * 3L)
+    }
+
+    @Test
+    fun `올리기 전에 파일로 설치한 것도 내용이 같으면 새 판이 있다고 하지 않고 다시 받지도 않는다`() = runBlocking<Unit> {
+        val model = install()
+        app.catalog = ModelCatalog(listOf(spec.copy(repository = "someone/uploaded", revision = "r2")))
+        app.restart()
+        assertThat(app.await { it.installed != null }.hasUpdate).isFalse()
+        app.jobs.execute(InstallRequest.Download(ModelId.NPU_ENCODER, wifiOnly = true))
+        assertThat(app.awaitResult()).isEqualTo(InstallResult.Installed)
+        assertThat(app.awaitInstalled()).isEqualTo(model)
+        assertThat(server.rangeStarts).isEmpty()
     }
 
     @Test

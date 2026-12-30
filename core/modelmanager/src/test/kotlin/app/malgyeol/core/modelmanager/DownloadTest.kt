@@ -350,11 +350,11 @@ class DownloadTest {
         server.fault = { index, _ -> if (index == 0) throttleBody(BLOCK * 2L, 200, TimeUnit.MILLISECONDS) }
     }
 
-    /** 첫 응답을 반에서 붙잡아 두고, 진행률은 받을 때마다 오게 한다. */
-    private fun holdHalfway() {
-        server.holdHalfway()
+    /** 첫 응답은 반쯤부터 몹시 느려지고, 진행률은 받을 때마다 온다. */
+    private fun TestApp.crawlAfterHalf() {
+        server.crawlAfterHalf()
         val ticks = AtomicLong()
-        app.nanoTime = { ticks.addAndGet(1_000_000_000) }
+        nanoTime = { ticks.addAndGet(1_000_000_000) }
     }
 
     private suspend fun TestApp.awaitReceiving() = await { (it.activity as? InstallActivity.Receiving)?.let { now -> now.doneBytes > BLOCK * 3 } == true }
@@ -372,6 +372,37 @@ class DownloadTest {
             app.awaitInstalled(ModelId.DIARIZATION)
             assertThat(server.rangeStarts).containsExactly(0L, 0L)
         }
+    }
+
+    @Test
+    fun `없어도 되는 모델을 받는 중에 있어야 하는 모델을 맡기면 비켜 주고, 다 받으면 받은 데서 이어 간다`() = runBlocking<Unit> {
+        TestApp(folder.root, splitSpec(bytes), spec(bytes), spec(bytes, ModelId.DIARIZATION), origin = server.origin).use { app ->
+            app.crawlAfterHalf()
+            app.manager.download(ModelId.NPU_ENCODER, wifiOnly = false)
+            app.awaitReceiving()
+            app.manager.download(id, wifiOnly = false)
+            app.manager.download(ModelId.DIARIZATION, wifiOnly = false)
+            app.await(ModelId.NPU_ENCODER) { (it.activity as? InstallActivity.Waiting)?.why == InstallActivity.Waiting.Why.TURN }
+            val encoder = app.awaitInstalled(ModelId.NPU_ENCODER)
+            // 비켜 준 것이 끝났으면 나머지 둘은 벌써 끝나 있다.
+            assertThat(app.manager.find(id)).isNotNull()
+            assertThat(app.manager.find(ModelId.DIARIZATION)).isNotNull()
+            assertThat(encoder.file.list()).hasLength(3)
+            assertThat(server.rangeStarts.take(3)).containsExactly(0L, 0L, 0L)
+            assertThat(server.rangeStarts.last()).isAtLeast(BLOCK * 3L)
+            assertThat(server.rangeStarts).hasSize(4)
+        }
+    }
+
+    @Test
+    fun `설치를 마친 모델의 작업이 다시 불려도 받지 않는다`() = runBlocking<Unit> {
+        download()
+        val model = app.awaitInstalled()
+        app.awaitResult()
+        app.jobs.execute(InstallRequest.Download(id, wifiOnly = true))
+        assertThat(app.awaitResult()).isEqualTo(InstallResult.Installed)
+        assertThat(app.awaitInstalled()).isEqualTo(model)
+        assertThat(server.rangeStarts).hasSize(1)
     }
 
     @Test
@@ -393,14 +424,13 @@ class DownloadTest {
 
     @Test
     fun `받는 중에 연결을 바꾸면 받은 데서 이어 가고, 같은 연결이면 끊지 않는다`() = runBlocking<Unit> {
-        holdHalfway()
+        app.crawlAfterHalf()
         download()
         assertThat(app.awaitReceiving().request).isEqualTo(InstallRequest.Download(id, wifiOnly = true))
         download()
         app.manager.download(id, wifiOnly = false)
         app.await { it.request == InstallRequest.Download(id, wifiOnly = false) }
         assertThat(app.jobs.calls).containsExactly(InstallRequest.Download(id, true), InstallRequest.Download(id, false)).inOrder()
-        server.sendRest()
         assertThat(app.awaitInstalled().file.readBytes()).isEqualTo(bytes)
         assertThat(server.rangeStarts).hasSize(2)
         assertThat(server.rangeStarts.last()).isAtLeast(BLOCK * 3L)
@@ -441,15 +471,13 @@ class DownloadTest {
 
     @Test
     fun `연결을 바꿨다가 바로 되돌리면 마지막에 누른 것을 따른다`() = runBlocking<Unit> {
-        holdHalfway()
+        app.crawlAfterHalf()
         download()
         app.awaitReceiving()
         app.manager.download(id, wifiOnly = false)
         download()
         app.manager.download(id, wifiOnly = false)
         download()
-        app.jobs.awaitCalls(5)
-        server.sendRest()
         app.awaitInstalled()
         assertThat(app.jobs.calls.last()).isEqualTo(InstallRequest.Download(id, wifiOnly = true))
     }

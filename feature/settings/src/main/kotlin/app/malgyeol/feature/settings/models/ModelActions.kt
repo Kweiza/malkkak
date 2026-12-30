@@ -21,12 +21,8 @@ internal enum class ModelAction(@param:StringRes val label: Int) {
     DELETE(R.string.models_delete),
 }
 
-/**
- * 지금 할 수 있는 것을 권하는 차례로. 인터넷 권한이 없는 판([canUseNetwork] 가 false)과 받을 자리가 없는 모델은
- * 내려받는 대신 파일로 설치한다.
- */
-internal fun ModelStatus.actions(canUseNetwork: Boolean): List<ModelAction> {
-    val canDownload = canUseNetwork && spec.canDownload
+/** 지금 할 수 있는 것을 권하는 차례로. 인터넷 권한이 없는 판에서는 내려받는 대신 파일로 설치한다. */
+internal fun ModelStatus.actions(canDownload: Boolean): List<ModelAction> {
     fun receive(download: ModelAction, vararg others: ModelAction) = listOfNotNull(
         (if (canDownload) download else ModelAction.PICK_FILE).takeIf { spec.id.isUsable }, *others,
     )

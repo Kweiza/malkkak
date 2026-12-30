@@ -19,8 +19,6 @@ import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -32,7 +30,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -59,7 +56,7 @@ internal fun spec(bytes: ByteArray, id: ModelId = ModelId.ASR_Q8, revision: Stri
 
 /** 같은 내용을 엔진이 읽는 세 파일로 나눠 두는 모델. 작은 파일이 앞에 있고, 나뉘는 자리는 블록의 경계와 어긋난다. */
 internal fun splitSpec(bytes: ByteArray, id: ModelId = ModelId.NPU_ENCODER) = ModelSpec(
-    id, repository = null, "r1", "Apache-2.0", "W8", pinned(bytes, "bundle.bin"),
+    id, "someone/encoder", "r1", "Apache-2.0", "W8", pinned(bytes, "bundle.bin"),
     parts = listOf(FilePart("part0_ctx.onnx", 961), FilePart("part0_ctx_qnn.bin", BLOCK * 5L), FilePart("part1_ctx.onnx", bytes.size - 961 - BLOCK * 5L)),
 )
 
@@ -103,31 +100,32 @@ internal class ModelServer(var content: ByteArray) : AutoCloseable {
         origin = ModelOrigin(server.url("/").toString())
     }
 
-    private val rest = CountDownLatch(1)
-
     /**
-     * 첫 응답은 반만 보내고 [sendRest] 를 기다린다. 다른 것을 누르기 전에 다 받아지는 일이 없다.
-     * 가만히 두지 않고 마저 보내는 것은, PC 의 `HttpURLConnection` 은 Android 와 달리 막힌 읽기를 다른 스레드가 끊지 못해서다.
+     * 첫 응답은 반쯤부터 몹시 느려진다. 다른 것을 누르기 전에 다 받아지는 일이 없다.
+     * 아주 멎게 하지 않는 것은, PC 의 `HttpURLConnection` 은 Android 와 달리 막힌 읽기를 다른 스레드가 끊지 못해서다.
      */
-    fun holdHalfway() {
+    fun crawlAfterHalf() {
         fault = { index, start ->
             if (index == 0) body(object : MockResponseBody {
-                val half = content.size / 2
                 override val contentLength = content.size - start
                 override fun writeTo(sink: BufferedSink) {
-                    sink.write(content, start.toInt(), half - start.toInt()).flush()
-                    rest.await(20, TimeUnit.SECONDS)
-                    sink.write(content, half, content.size - half)
+                    var at = start.toInt()
+                    while (at < content.size) {
+                        val count = if (at < content.size / 2) content.size / 2 - at else minOf(CRAWL_BYTES, content.size - at)
+                        sink.write(content, at, count).flush()
+                        at += count
+                        Thread.sleep(10)
+                    }
                 }
             })
         }
     }
 
-    fun sendRest() = rest.countDown()
+    override fun close() = server.close()
 
-    override fun close() {
-        sendRest()
-        server.close()
+    private companion object {
+        /** 나머지 반을 다 보내는 데 40초가 넘게 걸린다. */
+        const val CRAWL_BYTES = 64
     }
 }
 
@@ -180,8 +178,6 @@ internal class FakeJobs : InstallJobs {
     }
 
     override fun scheduled(id: ModelId) = scheduled[id]
-
-    suspend fun awaitCalls(count: Int) = withTimeout(20_000) { while (calls.size < count) delay(5) }
 
     fun die() {
         process.cancel()

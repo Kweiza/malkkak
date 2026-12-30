@@ -29,7 +29,8 @@
  },
  {
   "id": "asr-npu-w8",
-  "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201",
+  "repository": "kweiza/cohere-transcribe-2.0-encoder-w8-sm8650",
+  "revision": "6995629d2fe087c3ec74d45fe4132e9ce9085965",
   "license": "Apache-2.0",
   "precision": "INT8+FP16",
   "soc": "SM8650",

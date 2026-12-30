@@ -6,7 +6,7 @@
 revision 과 SHA-256 은 scripts/asr, scripts/diar 의 assets.lock.json 과 scripts/npu/context.lock.json 에서만 가져온다.
 여기서 새로 정하지 않는다.
 NPU 의 문맥 바이너리는 여러 파일이다. 차례로 이어 붙인 것 하나를 고정하고, 기기가 받으면서 다시 나눈다.
-그 파일을 만드는 것은 scripts/npu/pack_context.py 다. repository 를 아직 적지 않아 앱은 파일로만 설치한다.
+그 파일을 만드는 것은 scripts/npu/pack_context.py 다. 올린 파일의 SHA-256 과 다르면 아무것도 쓰지 않는다.
 화자 분리 엔진이 읽는 GGUF 는 공개 배포본이 없다. 그래서 공식 .nemo 의 어느 바이트를 어디로 옮기면
 convert_gguf.py 의 결과와 바이트까지 같아지는지(조립법)를 적고, 기기가 그대로 옮긴다.
 조립한 결과가 PC 에서 정확도를 잰 GGUF 와 다르면 아무것도 쓰지 않고 멈춘다.
@@ -211,13 +211,15 @@ def main() -> None:
         contexts = [HOME / npu["dest"] / file for file in npu["files"]]
         entry = {
             "id": "asr-npu-w8",
+            "repository": npu["url"].removeprefix("https://huggingface.co/"),
             "revision": npu["revision"],
             "license": npu["license"],
             "precision": "INT8+FP16",
             "soc": npu["soc"],
             "parts": [{"name": path.name, "size": path.stat().st_size} for path in contexts],
         }
-        jobs.append((entry, pool.submit(pinned, contexts, npu["bundle"], list(npu["files"].values()))))
+        bundle = pool.submit(pinned, contexts, npu["bundle"]["name"], list(npu["files"].values()))
+        jobs.append((entry, bundle))
         source = pool.submit(pinned, [nemo], name, [diar["files"][name]])
         entry = {
             "id": "diar-bf16",
@@ -230,6 +232,8 @@ def main() -> None:
         assembled = assemble(steps, nemo)
         models = [{**entry, "file": job.result()} for entry, job in jobs]
 
+    if bundle.result()["sha256"] != npu["bundle"]["sha256"]:
+        raise SystemExit("이어 붙인 문맥 바이너리가 올린 파일과 다르다")
     if assembled != models[-1]["file"]["sha256"]:
         raise SystemExit("조립한 결과가 convert_gguf.py 의 GGUF 와 다르다")
     models[-1]["recipe"] = {

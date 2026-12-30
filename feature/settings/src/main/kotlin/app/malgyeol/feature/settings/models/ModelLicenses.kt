@@ -22,14 +22,9 @@ private enum class ModelNotice(
     @param:StringRes val title: Int,
     @param:StringRes val source: Int,
     val license: License,
-    /** 우리가 고쳐 만든 모델의 원본. 고친 것을 받는 저장소가 앱에 없어 원본의 자리와 revision 을 밝힌다. */
-    val madeFrom: String? = null,
 ) {
     COHERE(ModelTask.TRANSCRIPTION, R.string.models_notice_cohere, R.string.models_notice_cohere_source, License.APACHE_2_0),
-    COHERE_NPU(
-        ModelTask.NPU_ENCODER, R.string.models_name_npu_encoder, R.string.models_notice_npu_encoder_source, License.APACHE_2_0,
-        madeFrom = "CohereLabs/cohere-transcribe-2.0",
-    ),
+    COHERE_NPU(ModelTask.NPU_ENCODER, R.string.models_name_npu_encoder, R.string.models_notice_npu_encoder_source, License.APACHE_2_0),
     NVIDIA(ModelTask.DIARIZATION, R.string.models_notice_nvidia, R.string.models_notice_nvidia_source, License.OPENMDW_1_1),
 }
 
@@ -46,9 +41,8 @@ internal fun ModelLicenses(models: List<ModelSpec>) {
     }
     opened?.let { notice ->
         val origin = origins.getValue(notice)
-        val repository = notice.madeFrom ?: checkNotNull(origin.repository)
         LicenseSheet(
-            stringResource(notice.title), stringResource(notice.source, repository, origin.revision), notice.license,
+            stringResource(notice.title), stringResource(notice.source, origin.repository, origin.revision), notice.license,
             copyright = null, onDismiss = { opened = null },
         )
     }

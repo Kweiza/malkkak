@@ -8,6 +8,7 @@ import app.malgyeol.core.modelmanager.catalog.ModelSpec
 import app.malgyeol.core.modelmanager.catalog.ModelTask
 import app.malgyeol.core.modelmanager.files.ModelStore
 import app.malgyeol.core.modelmanager.install.ConnectionLostException
+import app.malgyeol.core.modelmanager.install.DownloadTurns
 import app.malgyeol.core.modelmanager.install.InstallFailure
 import app.malgyeol.core.modelmanager.install.ModelInstaller
 import app.malgyeol.core.modelmanager.install.ModelSpace
@@ -80,8 +81,7 @@ class ModelManager internal constructor(
     /** 한 모델의 파일은 한 번에 한 곳에서만 만진다. */
     private val locks = ModelId.entries.associateWith { Mutex() }
 
-    /** 내려받기는 한 번에 하나씩 한다. 함께 받으면 연결을 나눠 써 둘 다 늦게 끝난다. */
-    private val turn = Mutex()
+    private val turns = DownloadTurns()
 
     private val loading = scope.launch(io) { state.value = catalog.models.map(::read) }
 
@@ -223,11 +223,19 @@ class ModelManager internal constructor(
         locks.getValue(spec.id).withLock {
             try {
                 val context = currentCoroutineContext()
-                val model = inTurn(request, spec) {
+                val install = suspend {
                     installer.install(spec, open(request, spec, connect)) { activity ->
                         // 멈추라고 한 뒤에 늦게 온 진행률이 「멈춤」을 덮지 않게 한다.
                         if (context.isActive) show(spec.id, activity)
                     }
+                }
+                val model = when (request) {
+                    is InstallRequest.Download -> turns.take(spec.id.isOptional, onWait = { show(spec.id, waiting(spec, Why.TURN)) }) {
+                        // 설치를 마친 뒤에 다시 불릴 수 있다. 끝났다고 시스템에 알리기 전에 앱이 죽었을 때가 그렇다.
+                        store.installed(spec)?.takeIf { it.sha256 == spec.file.sha256 } ?: install()
+                    }
+                    // 파일에서 옮기는 것은 연결을 쓰지 않아 차례를 기다리지 않는다.
+                    is InstallRequest.LocalFile -> install()
                 }
                 finish(request)
                 publish(ModelStatus(spec, model, activity = null))
@@ -245,20 +253,6 @@ class ModelManager internal constructor(
                 withContext(NonCancellable) { publish(read(spec)) }
                 throw e
             }
-        }
-    }
-
-    /** 내려받기는 앞의 것이 끝날 때까지 기다린다. 파일에서 옮기는 것은 연결을 쓰지 않아 바로 한다. */
-    private suspend fun <T> inTurn(request: InstallRequest, spec: ModelSpec, action: suspend () -> T): T {
-        if (request !is InstallRequest.Download) return action()
-        if (!turn.tryLock()) {
-            show(spec.id, waiting(spec, Why.TURN))
-            turn.lock()
-        }
-        return try {
-            action()
-        } finally {
-            turn.unlock()
         }
     }
 

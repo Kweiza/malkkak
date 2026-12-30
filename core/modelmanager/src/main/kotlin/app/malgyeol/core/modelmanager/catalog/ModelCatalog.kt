@@ -17,7 +17,7 @@ enum class ModelTask {
  * 이 앱이 아는 모델. 어느 파일인지는 목록(`catalog.json`)이 정한다.
  *
  * @property isUsable 거짓이면 설치를 권하지 않고 엔진에 내주지도 않는다. 전에 설치한 것은 지울 수 있다
- * @property isOptional 없어도 할 수 있는 일은 같다. 없다고 알리거나 받으라고 권하지 않는다
+ * @property isOptional 없어도 할 수 있는 일은 같다. 없다고 모자란 것으로 치지 않고, 권할 때는 빼고 받을 수 있게 한다
  */
 @Serializable
 enum class ModelId(val key: String, val task: ModelTask, val isUsable: Boolean = true, val isOptional: Boolean = false) {
@@ -69,7 +69,6 @@ data class FilePart(val name: String, val size: Long)
 /**
  * 설치할 수 있는 모델 하나.
  *
- * @property repository 내려받을 자리. 적지 않았으면 null 이고, 그 모델은 고른 파일로만 설치한다
  * @property file 엔진이 읽는 파일. [parts] 가 있으면 그것들을 차례로 이어 붙인 것이다
  * @property parts 엔진이 여러 파일로 나눠 읽는 모델에만 있다. 설치하면서 이 차례와 크기대로 나눈다
  * @property soc 이 칩에서만 도는 모델이면 그 이름(`Build.SOC_MODEL`)
@@ -78,7 +77,7 @@ data class FilePart(val name: String, val size: Long)
 @Serializable
 data class ModelSpec(
     val id: ModelId,
-    val repository: String? = null,
+    val repository: String,
     val revision: String,
     val license: String,
     val precision: String,
@@ -91,14 +90,12 @@ data class ModelSpec(
         require(parts.isEmpty() || parts.sumOf(FilePart::size) == file.size) { "나눈 파일의 크기를 더한 것이 전체와 다르다: ${file.name}" }
     }
 
-    val canDownload: Boolean get() = repository != null
-
     /** 저장소에서 받는 파일의 이름과 크기. */
     val downloadName: String get() = recipe?.name ?: file.name
     val downloadSize: Long get() = recipe?.size ?: file.size
 
     /** 모델 저장소 주소 뒤에 붙는 경로. 가지 이름이 아니라 revision 이라 내용이 바뀌지 않는다. */
-    val downloadPath: String get() = "${checkNotNull(repository) { "받을 자리가 없다: $id" }}/resolve/$revision/$downloadName"
+    val downloadPath: String get() = "$repository/resolve/$revision/$downloadName"
 }
 
 /** 앱에 들어 있는 고정된 목록. `scripts/models/make_catalog.py` 가 만든다. */

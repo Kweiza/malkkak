@@ -10,10 +10,9 @@
 | 전사 F16 | `cohere-transcribe-2.0-F16.gguf` | `handy-computer/cohere-transcribe-2.0-gguf` `c5ee570b152bafdede71a08da15a10526d889209` | 4,343,263,616 | Apache-2.0 |
 | 전사 Q8_0 | `cohere-transcribe-2.0-Q8_0.gguf` | 위와 같음 | 2,352,361,856 | Apache-2.0 |
 | 화자 분리 BF16 | `Nemotron-3-Diarization.nemo` | `nvidia/Nemotron-3-Diarization` `52a432672732425e4c19765b9fec9b5810e6f4ba` | 198,676,480 | OpenMDW-1.1 |
+| 빠른 전사 (없어도 된다) | `cohere-transcribe-2.0-encoder-w8-sm8650.bin` | `kweiza/cohere-transcribe-2.0-encoder-w8-sm8650` `6995629d2fe087c3ec74d45fe4132e9ce9085965` | 2,332,126,281 | Apache-2.0 |
 
-여기에 하나가 더 있다. **「빠른 전사」** 는 없어도 되고, 아직 내려받을 곳이 없어 파일로만 설치한다(아래 「빠른 전사」).
-
-세 저장소 모두 공개라 로그인도 토큰도 약관 동의 단추도 없다(2026-12-29 에 Hugging Face API 의 `gated: false` 로 확인).
+네 저장소 모두 공개라 로그인도 토큰도 약관 동의 단추도 없다(앞의 셋은 2026-12-29, 「빠른 전사」는 2026-12-30 에 Hugging Face API 의 `gated: false` 로 확인).
 
 설치된 파일의 SHA-256:
 
@@ -22,6 +21,7 @@
 | `cohere-transcribe-2.0-F16.gguf` | `f5a2c13d6c99ec4f86a9107c997b776bb025c934f4b517985b409b26e8bee3f2` |
 | `cohere-transcribe-2.0-Q8_0.gguf` | `5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca` |
 | `nemotron3-diar-bf16.gguf` (기기에서 만듦, 198,540,544 바이트) | `724dfd7f502e04a36b1db55bf84c88b2e5f61bf17a035e646e09b131b967e421` |
+| `cohere-transcribe-2.0-encoder-w8-sm8650.bin` (기기에서 16개로 나눔. 이어 붙인 것의 값) | `fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78` |
 
 전사에는 **Q8_0 을 쓴다.** S24 Ultra 에서 잰 결과로 정했다([ACCURACY_REPORT.md](ACCURACY_REPORT.md) 「S24 Ultra 실측」).
 F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메모리를 4.3GB 잡아 다른 앱이 무더기로 끝났고, CPU 에서는 약 13GB 가 든다.
@@ -40,21 +40,27 @@ F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메
 
 ### 빠른 전사
 
-전사 모델의 encoder 를 Snapdragon 8 Gen 3(`Build.SOC_MODEL` 이 `SM8650`)의 NPU 에서 돌게 바꾼 것이다. 이 칩이 아닌 기기에서는 화면에 나오지 않는다.
+전사 모델의 encoder 를 Snapdragon 8 Gen 3(`Build.SOC_MODEL` 이 `SM8650`)의 NPU 에서 돌게 바꾼 것이다. 이 칩이 아닌 기기에서는 목록(`ModelCatalog.bundled`)에서 빠져, 안내에도 모델 관리에도 나오지 않는다.
 글을 적는 decoder 와, NPU 가 멈췄을 때의 대비책으로 전사 Q8_0 도 있어야 한다. 12분 녹음의 전사가 9~11분에서 2분 남짓으로 준다([PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) 의 「NPU 로 전사」).
 
-| 받는 파일 | 크기(바이트) | SHA-256 | 라이선스 |
-|---|---|---|---|
-| `cohere-transcribe-2.0-encoder-w8-sm8650.bin` | 2,332,126,281 | `fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78` | Apache-2.0 |
-
+- 설치하면 따로 고르지 않아도 다음 전사부터 NPU 를 먼저 쓴다. CPU 로 돌던 전사는 끊기지 않으면 CPU 로 끝낸다. 멈췄다가 이어서 하면 남은 부분은 NPU 로 한다. 설정 > 고급 설정과 진단에서 CPU 를 골라 두었으면 그대로 CPU 로 한다. 13초가 안 되는 녹음과 NPU 가 멈춘 때에도 CPU 로 한다.
 - 문맥 바이너리 8쌍(`part0_ctx.onnx`, `part0_ctx_qnn.bin` ...)을 정한 차례로 이어 붙인 파일이다. 앱은 설치하면서 다시 16개로 나눠 두고, 확인, 복구, 삭제, 저장공간은 다른 모델과 똑같이 다룬다. 차례와 해시는 `scripts/npu/context.lock.json` 에 있다.
-- Hugging Face 에 공개로 올렸지만(2026-12-30) 앱에는 아직 받을 자리를 넣지 않아, 지금은 파일로만 설치한다. `scripts/models/make_catalog.py` 에 저장소와 revision 을 적으면 「받기」 단추와 켤 때의 안내에 나온다.
-- 만들기: `python3 scripts/npu/pack_context.py`. 문맥 바이너리부터 만드는 법은 [native/npu/README.md](../native/npu/README.md).
+- 받는 길은 다른 모델과 같다. 이어받기, 블록과 전체 해시, 연결 고르기, 파일로 설치가 모두 한 벌이다.
+- 올린 것을 컴퓨터에서 받기: `python3 scripts/npu/pack_context.py --fetch`. 직접 만들기: `python3 scripts/npu/pack_context.py`. 둘은 바이트까지 같다. 문맥 바이너리부터 만드는 법은 [native/npu/README.md](../native/npu/README.md).
 
 ## 앱에서 받기 (online 판)
 
 모델이 없으면 앱을 켤 때 안내가 뜬다. 모델마다 하는 일과 크기, 합친 크기, 휴대폰에 남은 공간을 보고 「Wi-Fi로 받기」나 「모바일 데이터로 받기」를 누른다.
 「나중에」로 닫으면 다음에 켤 때 다시 묻는다. 모델 없이 전사하려고 할 때, 설정 > 모델 관리에서 내려받기를 누를 때도 같은 안내가 뜬다.
+
+「빠른 전사」가 도는 휴대폰에서는 이렇게 권한다. 다른 휴대폰의 안내에는 나오지 않는다.
+
+| 휴대폰에 있는 것 | 켤 때 |
+|---|---|
+| 전사나 화자 분리 모델이 없다 | 함께 권한다. 체크를 풀면 빼고 받고, 합친 크기와 모자란 공간에서도 빠진다. 이것 때문에만 공간이 모자라면 처음부터 풀려 있다. 한 번 빼고 받았으면 다음부터는 체크가 풀린 채로 나온다 |
+| 두 모델이 다 있고 「빠른 전사」만 없다 | 한 번만 권한다. 어떻게 닫든 다시 묻지 않는다. 설정 > 모델 관리에서는 언제든 받을 수 있다 |
+| 「빠른 전사」까지 있다(파일로 설치한 것도 같다) | 권하지 않는다. 나중에 지워도 묻지 않는다 |
+| 전사 장치를 CPU 로 골라 두었다 | 두 모델이 있으면 권하지 않는다. 없으면 체크가 풀린 채로 나온다 |
 
 | 고른 것 | 받는 연결 |
 |---|---|
@@ -62,7 +68,7 @@ F16 은 앱이 설치를 권하지 않고 열지도 않는다. GPU 에서는 메
 | 모바일 데이터로 받기 | 어느 연결이든. Wi-Fi 에 연결되어 있으면 Wi-Fi 로 받는다 |
 
 - 받는 동안에는 홈에 진행률이 보인다. 거기서 「받는 방법 바꾸기」를 누르면 받은 데서 이어 다른 연결로 받는다.
-- 여러 모델은 하나씩 차례로 받는다.
+- 여러 모델은 하나씩 차례로 받는다. 「빠른 전사」는 맨 나중이다. 받던 중에 다른 모델을 맡기면 비켜 주고, 그것이 끝나면 받은 데서 이어 간다.
 - 앱을 닫거나, 시스템이 앱을 끄거나, 휴대폰을 다시 켜도 이어진다. 시스템의 사용자 시작 데이터 전송(UIDT)에 맡긴다. 설정에서 「강제 종료」하면 멈춘다. 다시 열면 남은 크기로 안내하고, 받은 데서 이어 받는다.
 - 연결이 끊기면 10초, 20초, 30초로 조금씩 늘려 쉬었다가 다시 받는다.
 - 받기 전에 저장공간을 확인하고 파일 자리를 먼저 잡는다. 녹음할 자리로 512 MiB 는 남긴다. 모자라면 얼마를 더 비워야 하는지 알리고 받기 단추를 막는다.
@@ -83,8 +89,8 @@ M=~/Developments/malgyeol/models
 adb push $M/cohere-transcribe-2.0/gguf/cohere-transcribe-2.0-Q8_0.gguf /sdcard/Download/
 adb push $M/nemotron-3-diarization/Nemotron-3-Diarization.nemo /sdcard/Download/
 
-# 빠른 전사(NPU). 없어도 된다
-python3 scripts/npu/pack_context.py
+# 빠른 전사(NPU). 없어도 되고, Snapdragon 8 Gen 3 휴대폰에서만 쓴다
+python3 scripts/npu/pack_context.py --fetch
 adb push $M/npu/cohere-transcribe-2.0-encoder-w8-sm8650.bin /sdcard/Download/
 ```
 
@@ -121,7 +127,8 @@ adb push $M/npu/cohere-transcribe-2.0-encoder-w8-sm8650.bin /sdcard/Download/
 
 1. `scripts/asr/assets.lock.json` 이나 `scripts/diar/assets.lock.json` 의 revision 과 SHA-256 을 바꾸고 받는다.
 2. 화자 분리는 `scripts/diar/convert_gguf.py` 로 GGUF 를 만들고 정확도를 다시 잰다.
-3. 목록과 조립법을 새로 만든다. 결과가 2 의 GGUF 와 바이트까지 같지 않으면 아무것도 쓰지 않는다.
+   「빠른 전사」는 문맥 바이너리를 새로 만들어 정확도를 다시 재고 `scripts/npu/context.lock.json` 의 파일별 해시를 바꾼다. `pack_context.py` 가 이어 붙인 것의 새 해시를 알리며 멈추면 그 값을 `bundle` 에 적고 다시 돌린다. 나온 파일을 올리고 `revision` 을 바꾼다.
+3. 목록과 조립법을 새로 만든다. 결과가 2 의 GGUF 나 올린 파일과 바이트까지 같지 않으면 아무것도 쓰지 않는다.
 
 ```sh
 ~/Developments/malgyeol/third_party/venv-diar/bin/python scripts/models/make_catalog.py
@@ -146,6 +153,7 @@ scripts/android/verify_emulator.sh 37.0 --models
 | 모델 | 만든 곳 | 라이선스 | 고친 점 |
 |---|---|---|---|
 | Cohere Transcribe 2.0 | Cohere. GGUF 변환은 handy-computer | Apache-2.0 | 우리가 고친 것 없음 |
+| 빠른 전사 | Cohere. 변환은 우리가 했다 | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 Snapdragon 8 Gen 3 의 NPU 형식으로 컴파일 |
 | Nemotron 3 Diarization | NVIDIA | OpenMDW-1.1 | 파일 형식만 GGUF 로. 값은 그대로. 학습용 머리 두 개는 옮기지 않음 |
 
 전문의 출처: `https://www.apache.org/licenses/LICENSE-2.0.txt`, `https://github.com/OpenMDW/OpenMDW` `1.1/LICENSE.OpenMDW-1.1` (`b26b32b34ad2edcc29a7707abb68dcfb25a538c1`).

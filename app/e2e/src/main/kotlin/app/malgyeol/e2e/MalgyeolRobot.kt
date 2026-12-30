@@ -111,14 +111,15 @@ class MalgyeolRobot {
         if (!packageName.endsWith(".debug")) return
         forceStop()
         shell("run-as $packageName rm -rf files databases")
-        turnOn("models", "guide_seen")
+        // 모델을 심어 둔 되는 휴대폰에서 「빠른 전사」를 권하는 창이 화면을 가리지 않게, 이미 물어본 것으로 둔다.
+        turnOn("models", "guide_seen", "wants_optional")
         models.forEach(::seedModel)
     }
 
-    /** 설정 파일 [store] 의 예 · 아니요 하나를 켠다. DataStore 가 저장하는 꼴(protobuf) 그대로 적는다. 앱을 열기 전에 부른다. */
-    fun turnOn(store: String, key: String) {
-        val entry = "\n${key.length.toChar()}$key\u0012\u0002\b\u0001"
-        writeAppFile("files/datastore/$store.preferences_pb", "\n${entry.length.toChar()}$entry")
+    /** 설정 파일 [store] 를 [keys] 만 켜진 것으로 바꾼다. DataStore 가 저장하는 꼴(protobuf) 그대로 적는다. 앱을 열기 전에 부른다. */
+    fun turnOn(store: String, vararg keys: String) {
+        val entries = keys.map { key -> "\n${key.length.toChar()}$key\u0012\u0002\b\u0001" }
+        writeAppFile("files/datastore/$store.preferences_pb", entries.joinToString("") { "\n${it.length.toChar()}$it" })
     }
 
     /** 녹음이 하나도 없는 앱을 열 수 있게 기기를 갖춘다. 앱은 열지 않는다. */

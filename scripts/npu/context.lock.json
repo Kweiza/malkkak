@@ -1,10 +1,17 @@
 {
   "license": "Apache-2.0",
-  "base": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
-  "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201",
+  "url": "https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8650",
+  "revision": "6995629d2fe087c3ec74d45fe4132e9ce9085965",
+  "base": {
+    "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
+    "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201"
+  },
   "soc": "SM8650",
   "dest": "models/npu/w8",
-  "bundle": "cohere-transcribe-2.0-encoder-w8-sm8650.bin",
+  "bundle": {
+    "name": "cohere-transcribe-2.0-encoder-w8-sm8650.bin",
+    "sha256": "fbe20877d30fe2a9d9a4fadca45ffdbf5cc84ea0e7cfd81dfa9f2f9d708d9b78"
+  },
   "files": {
     "part0_ctx.onnx": "ba0e729361228a7827c125685b9e149144374d0e7cea3cdfb79e20ea9d65e28d",
     "part0_ctx_qnn.bin": "7f6ab74f28c1446500804529447efb326fcce46c44be886a7ae85e804d36869f",

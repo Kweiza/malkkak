@@ -14,4 +14,7 @@ internal interface ModelsModule {
 
     @Binds
     fun connection(connection: DeviceConnection): DownloadConnection
+
+    @Binds
+    fun wish(wish: SavedOptionalModelWish): OptionalModelWish
 }

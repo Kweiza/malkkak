@@ -406,12 +406,12 @@ QNN 의 컴파일러는 x86-64 Linux 용만 있다. Apple Silicon 맥의 Docker(
 
 1. **부르기**: `native/jni/npu_jni.cpp` 가 `mg_npu_encoder_open` -> `mg_npu_encoder_for_asr` 로 encoder 를 만들고 `mg_asr_open_with_encoder` 에 넘긴다. 그 뒤는 CPU 엔진과 같은 코드다.
    닫을 때는 엔진, encoder 차례다. NPU 라이브러리는 NPU 로 전사할 때만 `:engine` 프로세스에 올라온다.
-2. **고르기**: 모델은 `Build.SOC_MODEL` 이 `SM8650` 인 기기에만 보인다. 남은 소리가 13초보다 길 때만 NPU 로 한다(위의 「짧은 녹음」).
+2. **고르기**: 모델은 `Build.SOC_MODEL` 이 `SM8650` 인 기기에만 보이고 그 기기에서만 받으라고 권한다. 남은 소리가 13초보다 길 때만 NPU 로 한다(위의 「짧은 녹음」).
 3. **쉬기**: Thermal Status 3 을 기다리지 않고 `getThermalHeadroom(0)` 이 0.93(표면 43도쯤)을 넘으면 쉬고 0.90(42도쯤) 아래로 내려오면 잇는다. CPU 전사와 화자 분리도 같은 규칙이다.
    쉬는 자리는 조각 하나를 풀 때마다 불리는 `on_step` 이다. 거기서 돌아가지 않으면 돌던 묶음까지만 끝나고 새 묶음은 시작하지 않는다. `on_piece` 는 빠진 말 다시 듣기를 켜면 구간이 돌아온 뒤에 몰려 오므로 쉴 자리로 쓰지 않는다. 진행률도 `on_step` 이 알린 수로 낸다.
    headroom 은 1.0 이 Status 3 의 문턱이고 30도에 1.0 이 오르내린다. 이 폰의 문턱(45도)에서 셈한 값이라 다른 기기에서는 온도가 다를 수 있다. headroom 을 주지 않는 기기는 Status 3 에서 쉰다.
 4. **대비책**: 여는 데 실패하거나 도중에 실패하면 끝난 조각을 저장하고 그 자리부터 CPU 엔진으로 잇는다. 조각마다 실제로 돈 장치를 DB 에 남긴다.
-5. **모델**: 문맥 바이너리 8쌍을 이어 붙인 파일 하나로 다룬다([MODEL_SETUP.md](MODEL_SETUP.md) 「빠른 전사」). 앱에는 아직 받을 자리를 넣지 않아 파일로만 설치한다.
+5. **모델**: 문맥 바이너리 8쌍을 이어 붙인 파일 하나로 다룬다([MODEL_SETUP.md](MODEL_SETUP.md) 「빠른 전사」). 앱이 Hugging Face 에서 받는다.
    NPU 만 쓰는 동안에는 GGUF 에서 decoder 만 뽑은 248 MB 파일로도 되는 것을 PC 에서 확인했지만, 대비책으로 Q8_0 GGUF 가 어차피 있어야 해 쓰지 않는다.
 6. **빌드**: `build-logic` 의 `malgyeol.npu.libraries` 가 라이브러리 여섯의 SHA-256 을 확인하고 싣는다. 없거나 다르면 까닭과 만드는 스크립트를 말하고 멈춘다. 다 만든 APK 는 `scripts/npu/check_apk.py` 로 견준다.
 7. **매니페스트**: `extractNativeLibs="true"`(DSP 가 파일 경로로 Skel 을 읽는다), `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`. 권한은 늘지 않았다.

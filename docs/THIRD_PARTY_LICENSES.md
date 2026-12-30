@@ -9,7 +9,7 @@
 | 모델 | 라이선스 | 고친 점 |
 |---|---|---|
 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Apache-2.0 | [handy-computer 의 GGUF 변환](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)을 고치지 않고 그대로 씁니다 |
-| 위 모델의 encoder 를 NPU 에서 돌게 바꾼 것(「빠른 전사」) | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 Snapdragon 8 Gen 3 의 NPU 형식(QNN 문맥 바이너리)으로 컴파일했습니다. 지금은 파일로만 설치합니다 |
+| 위 모델의 encoder 를 NPU 에서 돌게 바꾼 [kweiza/cohere-transcribe-2.0-encoder-w8-sm8650](https://huggingface.co/kweiza/cohere-transcribe-2.0-encoder-w8-sm8650)(「빠른 전사」) | Apache-2.0 | encoder 만 떼어 가중치를 8비트로 줄이고 Snapdragon 8 Gen 3 의 NPU 형식(QNN 문맥 바이너리)으로 컴파일했습니다. 같은 라이선스로 공개해 두었습니다 |
 | [nvidia/Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | OpenMDW-1.1 | 공식 파일을 휴대폰에서 GGUF 로 바꿉니다. 값은 바꾸지 않습니다 |
 
 OpenMDW-1.1 은 SPDX 목록 3.29.0 에 아직 없습니다. 그래서 이름만 적지 않고 전문을 앱에 넣었습니다.

@@ -365,7 +365,8 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 - 설치는 JobScheduler 에 맡깁니다. 내려받기는 사용자 시작 데이터 전송, 파일 설치는 빠른 작업입니다. WorkManager 는 offline 판에도 `ACCESS_NETWORK_STATE` 등을 끼워 넣어 쓰지 않았습니다.
 - 모델 저장소의 주소(`ModelOrigin`)는 앱 모듈이 줍니다. debug 만 시험 서버로 바꿀 수 있고, 그 코드는 릴리스에 들어가지 않습니다.
 - 모델은 이어 붙이면 고정한 파일 하나가 되는 것입니다(`ModelContent`). 「빠른 전사」는 엔진이 파일 16개로 읽으므로 설치하면서 나눠 두고, 블록 해시와 전체 SHA-256, 이어받기, 복구, 저장공간은 파일 하나인 모델과 같은 코드를 지납니다.
-- 내려받을 곳이 없는 모델(`ModelSpec.canDownload`)은 받기 단추가 없고 켤 때의 안내에도 나오지 않습니다. 없어도 되는 모델(`ModelId.isOptional`)은 없다고 알리지 않습니다.
+- 없어도 되는 모델(`ModelId.isOptional`)은 없다고 알리지 않습니다. 이 칩에서 도는지는 `ModelCatalog.bundled` 만 정하고, 화면과 안내는 목록에 있는지만 봅니다. 켤 때 권할지는 `toOfferOnLaunch` 가, 전에 어떻게 답했는지는 `OptionalModelWish` 가 압니다.
+- 내려받기의 차례는 `DownloadTurns` 가 정합니다. 한 번에 하나씩이고, 없어도 되는 모델은 받던 중이어도 있어야 하는 모델에 비켜 줍니다. 여럿을 맡기면 시스템이 아무 차례로나 띄워, 맡기는 차례로는 지킬 수 없습니다.
 - 기본 전사 모델은 `DEFAULT_TRANSCRIPTION_MODEL` 한 줄이고 Q8_0 입니다. 이 폰에서 돌릴 길이 없는 F16 은 `ModelId.isUsable` 이 거짓이라, 화면은 까닭과 지울 길만 보여 주고 `available` 은 내주지 않습니다.
 
 ## 개인정보
