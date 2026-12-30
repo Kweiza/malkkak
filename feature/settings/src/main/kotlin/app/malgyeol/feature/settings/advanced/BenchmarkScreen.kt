@@ -246,7 +246,8 @@ private fun Report(report: BenchmarkReport, onSave: (BenchmarkReport, Uri) -> Un
             Note(stringResource(if (report.characterErrors == null) R.string.bench_no_reference else R.string.bench_no_der))
         }
     }
-    Button({ picker.launch(FILE_NAME) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.bench_save)) }
+    val fileName = stringResource(R.string.bench_file_name)
+    Button({ picker.launch(fileName) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.bench_save)) }
 }
 
 @Composable
@@ -266,5 +267,3 @@ private fun BenchmarkProblem?.message(): Int = when (this) {
     BenchmarkProblem.MODEL_MISSING -> R.string.bench_problem_model
     null -> R.string.bench_problem_other
 }
-
-private const val FILE_NAME = "malgyeol-benchmark.json"

@@ -9,7 +9,7 @@ import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 
 /**
- * 말결에 파일을 건네는 다른 앱의 역할. 시험 앱이 제 이름으로 「다운로드」에 파일을 넣고 그 주소를 공유한다.
+ * 말깍에 파일을 건네는 다른 앱의 역할. 시험 앱이 제 이름으로 「다운로드」에 파일을 넣고 그 주소를 공유한다.
  *
  * 소리 파일은 scripts/android/verify_import.py 가 만들어 [SOURCE] 에 넣어 둔다.
  */
@@ -43,7 +43,7 @@ class SharedFiles(packageName: String) {
         added.clear()
     }
 
-    /** 공유 메뉴에서 말결을 고른 것과 같다. */
+    /** 공유 메뉴에서 말깍을 고른 것과 같다. */
     fun share(uris: List<Uri>) {
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())

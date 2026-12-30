@@ -1,4 +1,4 @@
-/* 말결 화자 분리 엔진 C ABI.
+/* 말깍 화자 분리 엔진 C ABI.
  *
  * 모델 하나(mg_diar_model)를 여러 세션(mg_diar_session)이 나눠 쓴다. 세션은 녹음 하나의 상태다.
  * speaker cache 와 FIFO 를 조각 사이에 이어 가므로 화자 번호는 녹음 내내 같은 사람을 가리킨다.

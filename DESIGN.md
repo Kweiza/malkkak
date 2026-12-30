@@ -1,5 +1,5 @@
 ---
-name: 말결
+name: 말깍
 description: 기기 안에서 녹음하고 글로 옮기는 앱. 조용한 화면에 주홍 하나.
 colors:
   ink: "#1A1B1E"
@@ -60,7 +60,7 @@ components:
   text-field: { backgroundColor: "{colors.fill}", typography: "{typography.bodyLarge}", rounded: "{rounded.field}" }
 ---
 
-# 말결 디자인 기준
+# 말깍 디자인 기준
 
 값의 정본은 `core/ui` 의 `Theme.kt` 이고, 이 글은 그 값을 언제 쓰는지를 정한다. 둘이 다르면 같은 커밋에서 맞춘다. 요구사항은 `docs/SPEC.md` 11 절이다.
 

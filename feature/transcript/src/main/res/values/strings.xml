@@ -191,7 +191,7 @@
     <string name="dictionary_paste_action">단어 %1$d개 넣기</string>
     <string name="dictionary_import">파일에서 가져오기</string>
     <string name="dictionary_export">%1$s 파일로 내보내기</string>
-    <string name="dictionary_file_name">말결 자주 쓰는 단어</string>
+    <string name="dictionary_file_name">말깍 자주 쓰는 단어</string>
     <string name="dictionary_imported">단어 %1$d개를 넣었어요</string>
     <string name="dictionary_imported_none">단어를 넣지 못했어요</string>
     <string name="dictionary_imported_body">다음 전사부터 알아들어요.</string>
@@ -201,9 +201,9 @@
     <string name="dictionary_refused_more">%1$s 그 밖에 %2$d개</string>
     <string name="dictionary_refused_why">%1$s: %2$s</string>
     <string name="dictionary_unreadable">파일을 읽지 못했어요</string>
-    <string name="dictionary_unreadable_body">말결에서 내보낸 CSV나 JSON 파일인지 확인해 주세요. CSV는 한 줄에 ‘단어, 발음, 폴더’ 차례예요.</string>
+    <string name="dictionary_unreadable_body">말깍에서 내보낸 CSV나 JSON 파일인지 확인해 주세요. CSV는 한 줄에 ‘단어, 발음, 폴더’ 차례예요.</string>
     <string name="dictionary_exported">파일로 내보냈어요</string>
-    <string name="dictionary_exported_body">다른 기기의 말결에서 이 파일을 가져올 수 있어요.</string>
+    <string name="dictionary_exported_body">다른 기기의 말깍에서 이 파일을 가져올 수 있어요.</string>
     <string name="dictionary_not_written">파일로 내보내지 못했어요</string>
     <string name="dictionary_not_written_body">저장공간이 남았는지 확인하고 다시 해 보세요.</string>
     <string name="dictionary_delete_title">단어를 지울까요?</string>

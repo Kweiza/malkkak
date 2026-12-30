@@ -1,5 +1,5 @@
 /*
- * 말결 전사 엔진의 C ABI.
+ * 말깍 전사 엔진의 C ABI.
  *
  * Cohere Transcribe 2.0 (GGUF) 을 transcribe.cpp 로 돌린다. PC 명령줄 도구와
  * Android JNI 가 같은 라이브러리를 쓴다.

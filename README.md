@@ -1,4 +1,4 @@
-# 말결 (가칭)
+# 말깍
 
 녹음, 한국어 전사, 화자 분리를 모두 휴대폰 안에서 하는 Android 앱입니다. 소리와 글은 기기를 떠나지 않습니다.
 
@@ -34,6 +34,7 @@ export ANDROID_HOME=$HOME/Library/Android/sdk
 
 두 판은 applicationId(`app.malgyeol`)와 서명이 같아 서로 덮어 깔 수 있고, 녹음과 모델은 그대로 남습니다.
 debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 녹음을 건드리지 못하게 하려는 것입니다.
+`malgyeol` 은 앱의 처음 이름입니다. 바꾸면 깔린 앱을 덮어 깔 수 없어 applicationId, 패키지, 열쇠의 이름은 그대로 둡니다.
 
 ```sh
 ./gradlew :app:assembleOnlineRelease     # app/build/outputs/apk/online/release/

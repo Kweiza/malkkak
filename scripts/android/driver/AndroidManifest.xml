@@ -3,7 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.malgyeol.driver">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="37" />
-    <application android:hasCode="true" android:label="말결 측정 도구" />
+    <application android:hasCode="true" android:label="말깍 측정 도구" />
     <instrumentation
         android:name=".Driver"
         android:targetPackage="app.malgyeol" />
