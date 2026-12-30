@@ -219,6 +219,16 @@ class MalgyeolRobot {
     /** 메모리가 모자라 시스템이 끈 것처럼 프로세스만 죽인다. 「강제 종료」와 달리 맡겨 둔 작업은 남는다. */
     fun killProcess() {
         device.pressHome()
+        killBehind()
+    }
+
+    /** [killProcess] 와 같되, 앞에 있는 다른 앱의 화면을 그대로 둔다. 말깍의 화면은 그 뒤에 있어야 한다. */
+    fun killBehind() {
+        // 시스템은 멈춘 화면의 앱만 끈다. 화면이 상태를 남기기 전에 죽이면 다시 뜰 화면이 없다.
+        await("화면이 상태를 남긴 것") {
+            val screens = shell("dumpsys activity activities").split("* Hist ").filter { "$packageName/" in it.lineSequence().first() }
+            Unit.takeIf { screens.all { "mHaveState=true" in it } }
+        }
         val process = shell("pidof $packageName")
         shell("run-as $packageName kill -9 $process")
         // 시스템이 죽은 것을 알아채기 전에 다시 열면, 새로 연 화면까지 함께 치운다.

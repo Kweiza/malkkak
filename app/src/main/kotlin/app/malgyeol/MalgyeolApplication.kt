@@ -4,9 +4,9 @@ import android.app.Application
 import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.SpareSpace
 import app.malgyeol.core.database.Trash
+import app.malgyeol.core.document.TemporaryDocuments
 import app.malgyeol.core.importer.ImportQueue
 import app.malgyeol.core.processing.Processing
-import app.malgyeol.feature.export.TemporaryExports
 import app.malgyeol.feature.recording.RecordingRecovery
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -21,7 +21,7 @@ class MalgyeolApplication : Application() {
     @Inject lateinit var spare: Lazy<SpareSpace>
     @Inject lateinit var processing: Lazy<Processing>
     @Inject lateinit var imports: Lazy<ImportQueue>
-    @Inject lateinit var exports: Lazy<TemporaryExports>
+    @Inject lateinit var documents: Lazy<TemporaryDocuments>
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
     override fun onCreate() {
@@ -37,6 +37,6 @@ class MalgyeolApplication : Application() {
         }
         scope.launch { processing.get().decideWhenModelIsReady() }
         scope.launch { imports.get().clearLeftovers() }
-        scope.launch { exports.get().clearOld() }
+        scope.launch { documents.get().clearOld() }
     }
 }

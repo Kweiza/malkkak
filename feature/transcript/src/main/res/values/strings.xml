@@ -41,7 +41,6 @@
 
     <string name="transcript_failure_model_missing">이 일에 쓰는 모델이 기기에 없어요. 모델을 설치한 뒤 이어서 할 수 있어요.</string>
     <string name="transcript_failure_model_unusable">모델 파일을 열지 못했어요. 손상됐을 수 있으니 설치한 모델의 상태를 확인해 주세요.</string>
-    <string name="transcript_failure_precision">이 모델은 지금 고른 연산 장치에서 틀린 글을 낼 수 있어 시작하지 않았어요. 설정의 ‘고급 설정과 진단’에서 장치를 바꿔 주세요.</string>
     <string name="transcript_failure_audio">녹음 파일을 읽지 못했어요. 파일이 없거나 손상됐을 수 있어요.</string>
     <string name="transcript_failure_storage">저장공간이 모자라요. 공간을 비운 뒤 이어서 할 수 있어요.</string>
     <string name="transcript_failure_memory">메모리가 모자라 멈췄어요. 다른 앱을 닫고 이어서 하면 저장된 곳부터 다시 해요.</string>
@@ -212,10 +211,6 @@
     <string name="dictionary_refused_why">%1$s: %2$s</string>
     <string name="dictionary_unreadable">파일을 읽지 못했어요</string>
     <string name="dictionary_unreadable_body">말깍에서 내보낸 CSV나 JSON 파일인지 확인해 주세요. CSV는 한 줄에 ‘단어, 발음, 폴더’ 차례예요.</string>
-    <string name="dictionary_exported">파일로 내보냈어요</string>
-    <string name="dictionary_exported_body">다른 기기의 말깍에서 이 파일을 가져올 수 있어요.</string>
-    <string name="dictionary_not_written">파일로 내보내지 못했어요</string>
-    <string name="dictionary_not_written_body">저장공간이 남았는지 확인하고 다시 해 보세요.</string>
     <string name="dictionary_delete_title">단어를 지울까요?</string>
     <string name="dictionary_delete_body">‘%1$s’ 단어와 발음을 지워요. 이미 전사한 글은 그대로 남아요.</string>
 

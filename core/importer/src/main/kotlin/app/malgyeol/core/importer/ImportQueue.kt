@@ -128,7 +128,7 @@ class ImportQueue @Inject internal constructor(
     /** 결과를 다 봤다. */
     fun dismissSettled() = _items.update { items -> items.filterNot(ImportItem::isSettled) }
 
-    /** 남은 것을 모두 [problem] 으로 끝맺는다. [drain] 을 부른 코루틴을 먼저 멈춘 뒤에 부른다. */
+    /** 남은 것을 모두 [problem] 으로 끝맺는다. [drain] 이 돌고 있으면 그것을 먼저 멈춘 뒤에 부른다. */
     internal fun abort(problem: ImportProblem) {
         waiting.clear()
         _items.value.filterNot(ImportItem::isSettled).map { it.id }.forEach { id ->

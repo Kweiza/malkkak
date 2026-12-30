@@ -9,6 +9,7 @@ android {
 dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:database"))
+    implementation(project(":core:document"))
     implementation(project(":core:inference"))
     implementation(project(":core:processing"))
     implementation(libs.androidx.activity.compose)

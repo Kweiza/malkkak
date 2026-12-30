@@ -47,18 +47,24 @@ import app.malgyeol.core.ui.R as UiR
 /** 상태를 얼마나 도드라지게 말할지. 다 된 것은 조용히, 손이 가야 하는 것은 눈에 띄게 한다. */
 internal enum class StatusTone { QUIET, DONE, BUSY, RECORDING, FAILED }
 
-/** @property percent 진행률을 함께 말하는 상태에만 있다. */
-internal data class RowStatus(@param:StringRes val label: Int, val tone: StatusTone = StatusTone.QUIET, val percent: Int? = null)
+/**
+ * @property label 할 말이 없으면 null.
+ * @property percent 진행률을 함께 말하는 상태에만 있다.
+ */
+internal data class RowStatus(@param:StringRes val label: Int?, val tone: StatusTone = StatusTone.QUIET, val percent: Int? = null)
 
 internal fun rowStatus(
     recording: Recording,
     isActive: Boolean,
     processing: ProcessingStatus?,
     hasModel: Boolean,
+    canTranscribe: Boolean,
 ): RowStatus = when {
     isActive -> RowStatus(R.string.home_status_recording, StatusTone.RECORDING)
     recording.state == RecordingState.RECORDING -> RowStatus(R.string.home_status_unfinished, StatusTone.FAILED)
     !recording.hasSound -> RowStatus(R.string.home_status_no_sound)
+    // 할 수 없는 전사를 두고 기다린다거나 모델이 없다고 하지 않는다.
+    !canTranscribe && processing !is ProcessingStatus.Done -> RowStatus(label = null)
     else -> when (processing) {
         null, ProcessingStatus.None ->
             RowStatus(if (hasModel) R.string.home_status_waiting else R.string.home_status_model_missing)
@@ -153,8 +159,8 @@ private fun Summary(recording: Recording, madeAt: String, speakerCount: Int?, st
         speakerCount?.let { speakerCountText(it, LocalResources.current).unbroken() },
         stringResource(R.string.home_status_recovered).takeIf { recording.isRecovered },
     )
-    val label = stringResource(status.label)
-    val word = if (status.percent == null) label else stringResource(R.string.home_status_with_percent, label, status.percent)
+    val label = status.label?.let { stringResource(it) }
+    val word = if (status.percent == null) label else stringResource(R.string.home_status_with_percent, label.orEmpty(), status.percent)
     val emphasis = when (status.tone) {
         StatusTone.QUIET, StatusTone.DONE -> SpanStyle()
         StatusTone.BUSY -> SpanStyle(colors.onSurface)
@@ -163,7 +169,7 @@ private fun Summary(recording: Recording, madeAt: String, speakerCount: Int?, st
     }
     val text = buildAnnotatedString {
         append(facts)
-        if (status.tone != StatusTone.DONE) {
+        if (word != null && status.tone != StatusTone.DONE) {
             append(DOT)
             withStyle(emphasis) { append(word) }
         }
@@ -179,7 +185,7 @@ private fun Summary(recording: Recording, madeAt: String, speakerCount: Int?, st
             style = MaterialTheme.typography.bodyMedium.tabular,
             color = colors.onSurfaceVariant,
         )
-        if (status.tone == StatusTone.DONE) SmallIcon(UiR.drawable.ic_text, word)
+        if (word != null && status.tone == StatusTone.DONE) SmallIcon(UiR.drawable.ic_text, word)
         if (recording.isFavorite) SmallIcon(UiR.drawable.ic_star_fill, stringResource(R.string.home_filter_favorites))
     }
 }

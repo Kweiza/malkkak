@@ -1,6 +1,5 @@
 package app.malgyeol.core.importer
 
-import android.app.NotificationManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -13,7 +12,6 @@ import app.malgyeol.core.ui.ForegroundWork
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
@@ -31,6 +29,9 @@ class ImportService : LifecycleService() {
     private var worker: Job? = null
     private val starts = StartRequests()
 
+    /** 한번 오르면 서비스가 끝날 때까지 그대로다. */
+    private var isForeground = false
+
     /** 다 하기 전에 서비스가 끝나면 남은 파일에 적을 까닭. */
     private var problemIfDestroyed = ImportProblem.NOT_SAVED
     private val wakeLock by lazy {
@@ -41,7 +42,9 @@ class ImportService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         starts.onReceived(startId)
         if (intent?.action == ACTION_CANCEL) queue.cancelAll()
-        ForegroundWork.start(this, ImportNotification.ID, notifications.progress(queue.items.value))
+        val wasForeground = isForeground
+        isForeground = ForegroundWork.start(this, ImportNotification.ID, notifications.progress(queue.items.value)) || wasForeground
+        if (isForeground && !wasForeground) lifecycleScope.launch { notifications.follow(queue.items) }
         val uris = intent?.clipData?.let { clip -> (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } }.orEmpty()
         val folderId = intent?.takeIf { it.hasExtra(EXTRA_FOLDER) }?.getLongExtra(EXTRA_FOLDER, 0)
         adding += lifecycleScope.launch { queue.add(uris, folderId) }
@@ -55,15 +58,8 @@ class ImportService : LifecycleService() {
             starts.handleAll(::stopSelfResult) {
                 // 기다리는 동안 새 파일이 더해질 수 있어 베껴서 본다. 더해진 것은 다음 바퀴가 맡는다.
                 adding.toList().joinAll()
-                queue.drain()
-            }
-        }
-        lifecycleScope.launch {
-            val manager = getSystemService(NotificationManager::class.java)
-            queue.items.collect {
-                manager.notify(ImportNotification.ID, notifications.progress(it))
-                // 쉬는 동안의 값은 마지막 것만 온다. 자주 바꾸면 시스템이 버리고, 알림을 그리느라 해독도 느려진다.
-                delay(NOTIFY_EVERY_MILLIS)
+                // 오르지 못한 채로 풀면 시스템이 곧 멈춘다. 파일을 읽을 권한은 이 서비스에 묶여 있어 나중으로 미룰 수도 없다.
+                if (isForeground) queue.drain() else queue.abort(ImportProblem.TIME_LIMIT)
             }
         }
     }
@@ -85,7 +81,6 @@ class ImportService : LifecycleService() {
     internal companion object {
         const val ACTION_CANCEL = "app.malgyeol.import.CANCEL"
         private const val EXTRA_FOLDER = "folder"
-        private const val NOTIFY_EVERY_MILLIS = 1_000L
 
         /**
          * 읽을 권한은 ClipData 에 담긴 주소에만 따라간다.

@@ -86,7 +86,8 @@ class ProcessingTest {
     private val files by lazy { RecordingFiles(folder.newFolder("recordings")) }
     private val recordings by lazy { RecordingRepository(database, ProcessSession("시험"), files, Dispatchers.IO) }
     private val repository by lazy { ProcessingRepository(database) }
-    private val settings by lazy { ProcessingSettings(folder.settingsFile("s")) }
+    private var canTranscribe = true
+    private val settings by lazy { ProcessingSettings(folder.settingsFile("s"), engines = { canTranscribe }) }
     private val power = MutableStateFlow(Power(isPlugged = false, percent = 80))
     private val installed = MutableStateFlow(setOf(ModelRole.TRANSCRIPTION, ModelRole.DIARIZATION))
     private var chargerWaits = 0
@@ -193,6 +194,21 @@ class ProcessingTest {
     private fun waitsForCharger(status: ProcessingStatus) = status is ProcessingStatus.Paused && status.reason == PauseReason.CHARGER
 
     private fun waitsForModel(status: ProcessingStatus) = status is ProcessingStatus.Paused && status.reason == PauseReason.MODEL
+
+    /** 앞선 판에서는 녹음만 되는 휴대폰에서도 켤 수 있었다. 이제 그런 휴대폰에는 끄는 단추가 없다. */
+    @Test
+    fun `녹음만 되는 휴대폰에서는 전에 켠 저절로 전사하기가 모델을 기다리지 않는다`() = runBlocking<Unit> {
+        installed.value = emptySet()
+        settings.setAutoTranscription(AutoTranscription.ALWAYS)
+        assertThat(waitsForModel(record("앞선 판에서 녹음한 것").first)).isTrue()
+
+        canTranscribe = false
+        watcher.launch { processing.decideWhenModelIsReady() }
+        withTimeout(20_000) { repository.observeStatus("앞선 판에서 녹음한 것").first { it == ProcessingStatus.None } }
+        settle()
+        assertThat(record("새로 녹음한 것")).isEqualTo(ProcessingStatus.None to false)
+        assertThat(handovers + chargerWaits).isEqualTo(0)
+    }
 
     @Test
     fun `고르기 전에는 저절로 전사하지 않는다`() = runBlocking<Unit> {

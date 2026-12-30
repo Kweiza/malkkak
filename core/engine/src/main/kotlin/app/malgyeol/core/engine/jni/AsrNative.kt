@@ -46,7 +46,6 @@ internal object AsrNative {
     const val STYLE_VERBATIM = 0
     const val STYLE_CLEAN = 1
 
-    external fun isAvailable(backend: Int): Boolean
     external fun open(modelPath: String, backend: Int, threads: Int): Long
 
     /** encoder 는 [NpuNative] 가 돌리고 나머지는 CPU 가 한다. 모델 파일에서 decoder 만 올린다. */

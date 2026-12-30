@@ -1,11 +1,8 @@
 package app.malgyeol.feature.settings.advanced
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,13 +28,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.RecordingRepository
 import app.malgyeol.core.database.model.Recording
 import app.malgyeol.core.database.model.RecordingQuery
 import app.malgyeol.core.database.model.RecordingState
 import app.malgyeol.core.database.model.RunStage
+import app.malgyeol.core.document.Document
+import app.malgyeol.core.document.Documents
 import app.malgyeol.core.inference.EngineException
 import app.malgyeol.core.processing.measure.Benchmark
 import app.malgyeol.core.processing.measure.BenchmarkAudio
@@ -62,8 +60,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,7 +69,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal sealed interface BenchmarkState {
     data object Idle : BenchmarkState
@@ -87,7 +84,7 @@ internal class BenchmarkViewModel @Inject constructor(
     private val benchmark: Benchmark,
     recordings: RecordingRepository,
     @param:ApplicationContext private val context: Context,
-    @param:IoDispatcher private val io: CoroutineDispatcher,
+    private val documents: Documents,
 ) : ViewModel() {
     private val _state = MutableStateFlow<BenchmarkState>(BenchmarkState.Idle)
     val state: StateFlow<BenchmarkState> = _state.asStateFlow()
@@ -96,8 +93,8 @@ internal class BenchmarkViewModel @Inject constructor(
         .map { all -> all.filter { it.state == RecordingState.SAVED && it.durationMillis > 0 } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _hasSaveFailed = MutableStateFlow(false)
-    val hasSaveFailed: StateFlow<Boolean> = _hasSaveFailed.asStateFlow()
+    /** 다른 것을 내보내는 중. */
+    val isSaving: Flow<Boolean> = documents.isBusy
     private var running: Job? = null
 
     fun start(audio: BenchmarkAudio) {
@@ -131,28 +128,9 @@ internal class BenchmarkViewModel @Inject constructor(
         _state.value = BenchmarkState.Idle
     }
 
-    fun save(report: BenchmarkReport, target: Uri) {
-        viewModelScope.launch {
-            try {
-                withContext(io) {
-                    val output = context.contentResolver.openOutputStream(target, "wt") ?: throw IOException("파일을 열어 주지 않는다")
-                    output.use { it.write(report.toJson().encodeToByteArray()) }
-                }
-            } catch (e: IOException) {
-                saveFailed(e)
-            } catch (e: SecurityException) {
-                saveFailed(e)
-            }
-        }
-    }
-
-    fun acknowledgeSaveFailure() {
-        _hasSaveFailed.value = false
-    }
-
-    private fun saveFailed(cause: Exception) {
-        Log.w("Benchmark", "결과를 저장하지 못했다: ${cause.withoutMessage()}")
-        _hasSaveFailed.value = true
+    fun save(report: BenchmarkReport) {
+        val document = Document.Written(context.getString(R.string.bench_file_name), "application/json") { report.toJson() }
+        viewModelScope.launch { documents.save(document) }
     }
 }
 
@@ -162,7 +140,7 @@ fun BenchmarkRoute(onClose: () -> Unit) {
     val viewModel = hiltViewModel<BenchmarkViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
-    val hasSaveFailed by viewModel.hasSaveFailed.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle(initialValue = false)
     var chosenId by rememberSaveable { mutableStateOf<String?>(null) }
     var isPicking by rememberSaveable { mutableStateOf(false) }
     val chosen = recordings.firstOrNull { it.id == chosenId }
@@ -187,7 +165,7 @@ fun BenchmarkRoute(onClose: () -> Unit) {
         }
         Note(stringResource(R.string.bench_note))
         Control(state, onStart = { viewModel.start(chosen?.let { BenchmarkAudio.Recording(it.id) } ?: BenchmarkAudio.Sample) }, viewModel::stop)
-        (state as? BenchmarkState.Done)?.let { Report(it.report, viewModel::save) }
+        (state as? BenchmarkState.Done)?.let { Report(it.report, canSave = !isSaving) { viewModel.save(it.report) } }
     }
 
     if (isPicking) {
@@ -197,11 +175,6 @@ fun BenchmarkRoute(onClose: () -> Unit) {
     }
     (state as? BenchmarkState.Failed)?.let {
         NoticeDialog(stringResource(R.string.bench_failed), stringResource(it.problem.message()), viewModel::acknowledge)
-    }
-    if (hasSaveFailed) {
-        NoticeDialog(
-            stringResource(R.string.bench_save_failed), stringResource(R.string.bench_save_failed_body), viewModel::acknowledgeSaveFailure,
-        )
     }
 }
 
@@ -226,8 +199,7 @@ private fun Control(state: BenchmarkState, onStart: () -> Unit, onStop: () -> Un
 }
 
 @Composable
-private fun Report(report: BenchmarkReport, onSave: (BenchmarkReport, Uri) -> Unit) {
-    val picker = rememberLauncherForActivityResult(CreateDocument("application/json")) { it?.let { target -> onSave(report, target) } }
+private fun Report(report: BenchmarkReport, canSave: Boolean, onSave: () -> Unit) {
     SelectionContainer {
         Column {
             SectionTitle(stringResource(R.string.bench_section_transcription))
@@ -246,8 +218,7 @@ private fun Report(report: BenchmarkReport, onSave: (BenchmarkReport, Uri) -> Un
             Note(stringResource(if (report.characterErrors == null) R.string.bench_no_reference else R.string.bench_no_der))
         }
     }
-    val fileName = stringResource(R.string.bench_file_name)
-    Button({ picker.launch(fileName) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.bench_save)) }
+    Button(onSave, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = canSave) { Text(stringResource(R.string.bench_save)) }
 }
 
 @Composable

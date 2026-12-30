@@ -4,7 +4,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import com.google.common.truth.Truth.assertThat
-import java.util.regex.Pattern
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -15,12 +14,12 @@ import org.junit.runner.RunWith
 class ExportFlowTest {
     private val app = MalgyeolRobot()
     private val shared = SharedFiles(app.packageName)
-    private val saveButton = By.text(Pattern.compile("(?i)save|저장")).pkg(Pattern.compile(".*documentsui"))
+    private val files = FilesApp(app)
 
     @Before
     fun setUp() {
         app.prepare()
-        removeSaved()
+        files.remove(*SAVED_FILES)
         app.shell("run-as ${app.packageName} rm -rf cache/exports")
         shared.share(listOf(shared.add(SharedFiles.SHORT, "$TITLE.m4a")))
         app.see(By.textContains("가져왔어요"))
@@ -32,14 +31,9 @@ class ExportFlowTest {
     @After
     fun tearDown() {
         app.forceStop()
-        listOf("com.google.android.documentsui", "com.android.documentsui").forEach { app.shell("am force-stop $it") }
-        removeSaved()
+        files.close()
+        files.remove(*SAVED_FILES)
         shared.remove()
-    }
-
-    /** 파일만 지우면 미디어 목록에 이름이 남아 다음 시험이 같은 이름의 파일을 만들지 못한다. 목록에서 지우면 파일도 함께 지워진다. */
-    private fun removeSaved() = listOf("m4a", "srt", "txt").forEach {
-        app.shell("content delete --uri content://media/external/file --where _data='/storage/emulated/0/Download/$TITLE.$it'")
     }
 
     private fun openExport() {
@@ -68,7 +62,7 @@ class ExportFlowTest {
     /** 저장한 글 파일에서 제목과 녹음한 때를 뺀 것. */
     private fun savedText(): String {
         app.tapText("저장")
-        app.tap(saveButton)
+        app.tap(files.saveButton)
         app.seeText("저장했어요")
         app.tapText("확인")
         return app.shell("cat $SAVED.txt").lines().drop(3).joinToString("\n")
@@ -82,7 +76,7 @@ class ExportFlowTest {
         app.see(By.textContains("가져온 파일 그대로 · M4A"))
 
         app.tapText("저장")
-        app.tap(saveButton)
+        app.tap(files.saveButton)
         app.seeText("저장했어요")
         assertThat(app.shell("cmp $SAVED.m4a ${SharedFiles.SOURCE}/${SharedFiles.SHORT}")).isEmpty()
         app.tapText("확인")
@@ -97,7 +91,7 @@ class ExportFlowTest {
         app.scrollToText("화자 이름")
         app.tapText("화자 이름")
         app.tapText("저장")
-        app.tap(saveButton)
+        app.tap(files.saveButton)
         app.seeText("저장했어요")
         assertThat(app.shell("cat $SAVED.srt").replace("\r", "")).isEqualTo(
             """
@@ -122,9 +116,9 @@ class ExportFlowTest {
         openExport()
         app.tapText("글 (TXT)")
         app.tapText("저장")
-        app.see(saveButton)
+        app.see(files.saveButton)
         app.rotated {
-            app.tap(saveButton)
+            app.tap(files.saveButton)
             app.seeText("저장했어요")
             app.tapText("확인")
         }
@@ -135,12 +129,12 @@ class ExportFlowTest {
     fun 내보낼_것을_읽지_못하면_빈_파일을_남기지_않는다() {
         openExport()
         app.tapText("저장")
-        app.see(saveButton)
+        app.see(files.saveButton)
         val original = app.appFiles("files/recordings -name original.m4a").trim()
         app.shell("run-as ${app.packageName} rm $original")
-        app.tap(saveButton)
+        app.tap(files.saveButton)
         app.seeText("내보내지 못했어요")
-        assertThat(app.shell("ls /sdcard/Download")).doesNotContain(TITLE)
+        assertThat(files.has("$TITLE.m4a")).isFalse()
     }
 
     @Test
@@ -177,7 +171,7 @@ class ExportFlowTest {
             """.trimIndent(),
         )
 
-        removeSaved()
+        files.remove(*SAVED_FILES)
         app.tapText("북마크와 메모")
         assertThat(savedText()).isEqualTo(
             """
@@ -213,6 +207,7 @@ class ExportFlowTest {
         /** 셸 명령에 그대로 들어가므로 빈칸이 없어야 한다. */
         const val TITLE = "내보낼회의"
         const val SAVED = "/sdcard/Download/$TITLE"
+        val SAVED_FILES = arrayOf("$TITLE.m4a", "$TITLE.srt", "$TITLE.txt")
 
         val LINES = listOf(
             Spoken(0, 1000 to "시험으로", 1500 to "넣은", 2000 to "문장입니다"),

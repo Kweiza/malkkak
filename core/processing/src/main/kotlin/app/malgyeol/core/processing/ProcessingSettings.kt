@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.malgyeol.core.common.Edits
+import app.malgyeol.core.common.EngineSupport
 import app.malgyeol.core.common.SettingsFile
 import app.malgyeol.core.common.startOver
 import app.malgyeol.core.database.model.TranscriptOptions
@@ -71,16 +72,23 @@ private val Context.processingStore: DataStore<Preferences> by preferencesDataSt
 class ProcessingSettings internal constructor(
     private val file: SettingsFile,
     internal val usable: Set<ComputeDevice> = USABLE_TRANSCRIPTION_DEVICES,
+    private val engines: EngineSupport = EngineSupport { true },
 ) {
-    @Inject constructor(@ApplicationContext context: Context, edits: Edits) : this(SettingsFile(context.processingStore, edits))
+    @Inject constructor(@ApplicationContext context: Context, edits: Edits, engines: EngineSupport) :
+        this(SettingsFile(context.processingStore, edits), engines = engines)
 
     /** 새로 시작하는 전사부터 쓴다. 고른 적이 없거나 고른 것을 이제 쓸 수 없으면 기본값이다. */
     val transcriptionDevice: Flow<ComputeDevice> = file.data.map { saved ->
         usable.firstOrNull { it.name == saved[DEVICE] } ?: DEFAULT_TRANSCRIPTION_DEVICE
     }
 
-    /** 전사는 배터리를 많이 쓴다. 그래서 고르기 전에는 저절로 하지 않는다. */
-    val autoTranscription: Flow<AutoTranscription> = file.data.map { it.choice(AUTO, AutoTranscription.OFF) }
+    /**
+     * 전사는 배터리를 많이 쓴다. 그래서 고르기 전에는 저절로 하지 않는다. 녹음만 되는 휴대폰에서는 무엇을 골라 두었든 하지 않는다.
+     * 앞선 판에서 켠 것이 남아 있으면, 받을 수 없는 모델을 녹음마다 기다린다.
+     */
+    val autoTranscription: Flow<AutoTranscription> = file.data.map { saved ->
+        if (engines.canTranscribe()) saved.choice(AUTO, AutoTranscription.OFF) else AutoTranscription.OFF
+    }
 
     /** 녹음하는 동안 미리 전사할지. 저절로 전사하기로 한 녹음에만 쓴다. 폰에서 재기 전이라 고르기 전에는 하지 않는다. */
     val startsWhileRecording: Flow<Boolean> = file.data.map { it[WHILE_RECORDING] ?: false }

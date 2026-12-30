@@ -219,12 +219,7 @@ private val NEW_TERM = Term(id = 0, text = "", heard = emptyList(), folderId = n
 private fun ManyMenu(canExport: Boolean, viewModel: DictionaryViewModel, onPaste: () -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::importFrom) }
-    val exporters = DictionaryFormat.entries.associateWith { format ->
-        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(format.mimeType)) { uri ->
-            uri?.let { viewModel.exportTo(it, format) }
-        }
-    }
-    val fileName = stringResource(R.string.dictionary_file_name)
+    val isExporting by viewModel.isExporting.collectAsStateWithLifecycle(initialValue = false)
     Box {
         IconButton({ isOpen = true }) { Icon(painterResource(UiR.drawable.ic_more), stringResource(UiR.string.ui_more)) }
         AppMenu(isOpen, { isOpen = false }) {
@@ -233,10 +228,11 @@ private fun ManyMenu(canExport: Boolean, viewModel: DictionaryViewModel, onPaste
             MenuItem(stringResource(R.string.dictionary_import), { isOpen = false; importer.launch(arrayOf("*/*")) })
             // 내보낼 단어가 없으면 그 줄도 없다.
             if (canExport) {
-                for ((format, exporter) in exporters) {
+                for (format in DictionaryFormat.entries) {
                     MenuItem(
                         stringResource(R.string.dictionary_export, format.name),
-                        { isOpen = false; exporter.launch("$fileName.${format.extension}") },
+                        { isOpen = false; viewModel.export(format) },
+                        isEnabled = !isExporting,
                     )
                 }
             }
@@ -253,8 +249,6 @@ private fun FileNoticeDialog(notice: FileNotice, onClose: () -> Unit) {
             title to LocalResources.current.importText(notice.result, notice.isKept)
         }
         FileNotice.Unreadable -> stringResource(R.string.dictionary_unreadable) to stringResource(R.string.dictionary_unreadable_body)
-        FileNotice.Exported -> stringResource(R.string.dictionary_exported) to stringResource(R.string.dictionary_exported_body)
-        FileNotice.NotWritten -> stringResource(R.string.dictionary_not_written) to stringResource(R.string.dictionary_not_written_body)
     }
     NoticeDialog(title, body, onClose)
 }

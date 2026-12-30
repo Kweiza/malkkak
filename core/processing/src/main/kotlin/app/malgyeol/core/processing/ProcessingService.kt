@@ -60,7 +60,7 @@ class ProcessingService : LifecycleService() {
         worker = lifecycleScope.launch {
             starts.handleAll(::stopSelfResult) { processor.drain(notifications::showSettled) }
         }
-        lifecycleScope.launch { notifications.follow(repository.observeStatuses(), ProcessingNotification.ID) }
+        lifecycleScope.launch { notifications.followInService(repository.observeStatuses()) }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {

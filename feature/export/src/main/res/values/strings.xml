@@ -35,13 +35,6 @@
 
     <string name="export_save">저장</string>
     <string name="export_share">공유</string>
-    <string name="export_saved_title">저장했어요</string>
-    <string name="export_saved_body">고른 자리에 파일을 저장했어요.</string>
-    <string name="export_failed_title">내보내지 못했어요</string>
-    <string name="export_failed_body">파일을 끝까지 쓰지 못했어요. 이미 있던 파일을 골랐다면 그 내용도 지워졌을 수 있어요. 저장공간과 고른 자리를 확인하고 다시 해 주세요.</string>
-    <string name="export_prepare_failed_body">내보낼 파일을 만들지 못했어요. 저장공간을 확인하고 다시 해 주세요.</string>
-    <string name="export_interrupted_title">저장을 마치지 못했어요</string>
-    <string name="export_interrupted_body">앱이 꺼져서 ‘%1$s’ 파일을 끝까지 저장하지 못했어요. 고른 자리에 있는 것은 잘린 파일이니 지우고 다시 저장해 주세요.</string>
 
     <!-- 내보낸 파일 안에 들어가는 말. -->
     <string name="export_label_speaker">화자 %1$d</string>

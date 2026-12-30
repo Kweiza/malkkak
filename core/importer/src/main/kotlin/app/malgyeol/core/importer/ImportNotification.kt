@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import app.malgyeol.core.ui.ProgressNotification
 import app.malgyeol.core.ui.canNotify
 import app.malgyeol.core.ui.isAppVisible
 import app.malgyeol.core.ui.openAppIntent
@@ -14,6 +15,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.Flow
 import app.malgyeol.core.ui.R as UiR
 
 /** 가져오는 동안과 끝났을 때의 알림. 파일 이름은 잠금화면에 보일 수 있어 넣지 않는다. */
@@ -27,6 +29,11 @@ class ImportNotification @Inject constructor(@param:ApplicationContext private v
                 .apply { setShowBadge(false) },
         )
     }
+
+    private val progress = ProgressNotification(manager, ID)
+
+    /** 진행 알림을 줄의 상태에 맞춰 이어서 고친다. 취소되면 거둔다. */
+    suspend fun follow(items: Flow<List<ImportItem>>) = progress.follow(items, ::progress)
 
     fun progress(items: List<ImportItem>): Notification {
         val settled = items.count(ImportItem::isSettled)

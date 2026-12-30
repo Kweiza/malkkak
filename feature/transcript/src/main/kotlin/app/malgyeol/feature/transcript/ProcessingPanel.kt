@@ -237,12 +237,13 @@ private fun ProcessingStatus.Unfinished.body(): Int? = when (this) {
 private fun EngineFailure.message(): Int = when (this) {
     EngineFailure.MODEL_MISSING -> R.string.transcript_failure_model_missing
     EngineFailure.MODEL_UNUSABLE -> R.string.transcript_failure_model_unusable
-    EngineFailure.PRECISION_UNSAFE -> R.string.transcript_failure_precision
     EngineFailure.AUDIO_UNREADABLE -> R.string.transcript_failure_audio
     EngineFailure.STORAGE_FULL -> R.string.transcript_failure_storage
     EngineFailure.OUT_OF_MEMORY -> R.string.transcript_failure_memory
     // 전사를 못 하는 휴대폰은 여기까지 오지 않는다. 여기서는 엔진이 모델을 올리다 한 번 실패한 것이고, 바꿀 장치는 없다.
     EngineFailure.DEVICE_UNAVAILABLE,
+    // GPU 로 열 때만 나는데, GPU 는 앱에서 고를 수 없다.
+    EngineFailure.PRECISION_UNSAFE,
     EngineFailure.STATE_REJECTED, EngineFailure.INFERENCE_FAILED, EngineFailure.NPU_FAILED, EngineFailure.ENGINE_DIED,
     EngineFailure.ATTRIBUTION_FAILED, EngineFailure.INTERNAL,
     -> R.string.transcript_failure_other

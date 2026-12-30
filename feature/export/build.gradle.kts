@@ -9,6 +9,7 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
+    implementation(project(":core:document"))
     implementation(project(":core:export"))
     implementation(project(":core:importer"))
     implementation(libs.androidx.activity.compose)

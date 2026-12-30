@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.malgyeol.core.common.ApplicationScope
 import app.malgyeol.core.common.IoDispatcher
 import app.malgyeol.core.database.DictionaryFormat
 import app.malgyeol.core.database.DictionaryRepository
@@ -15,13 +14,16 @@ import app.malgyeol.core.database.model.ImportResult
 import app.malgyeol.core.database.model.PortableTerm
 import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TermRefusal
+import app.malgyeol.core.document.Document
+import app.malgyeol.core.document.Documents
+import app.malgyeol.feature.transcript.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,8 +37,6 @@ internal sealed interface FileNotice {
     /** @property isKept 넣지 못한 것을 붙여 넣는 칸에 남겨 두었다. */
     data class Imported(val result: ImportResult, val isKept: Boolean) : FileNotice
     data object Unreadable : FileNotice
-    data object Exported : FileNotice
-    data object NotWritten : FileNotice
 }
 
 @HiltViewModel
@@ -46,7 +46,7 @@ internal class DictionaryViewModel @Inject constructor(
     recordings: RecordingRepository,
     @param:IoDispatcher private val io: CoroutineDispatcher,
     private val edits: EditRunner,
-    @param:ApplicationScope private val appScope: CoroutineScope,
+    private val documents: Documents,
 ) : ViewModel() {
     /** 읽기 전이면 null. */
     val terms: StateFlow<List<Term>?> = dictionary.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -58,6 +58,9 @@ internal class DictionaryViewModel @Inject constructor(
     val folders: StateFlow<List<Folder>> =
         recordings.observeFolders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val notice = MutableStateFlow<FileNotice?>(null)
+
+    /** 다른 것을 내보내는 중. */
+    val isExporting: Flow<Boolean> = documents.isBusy
 
     /** 붙여 넣는 중인 글. 얼마나 길지 몰라 화면의 저장 상태에 담지 않는다. */
     val pasted = MutableStateFlow("")
@@ -90,11 +93,9 @@ internal class DictionaryViewModel @Inject constructor(
 
     private suspend fun import(terms: List<PortableTerm>): ImportResult = dictionary.import(terms, System.currentTimeMillis())
 
-    fun exportTo(uri: Uri, format: DictionaryFormat) {
-        appScope.launch {
-            val text = format.write(dictionary.export())
-            notice.value = if (withContext(io) { write(uri, text) }) FileNotice.Exported else FileNotice.NotWritten
-        }
+    fun export(format: DictionaryFormat) {
+        val name = "${context.getString(R.string.dictionary_file_name)}.${format.extension}"
+        viewModelScope.launch { documents.save(Document.Written(name, format.mimeType) { format.write(dictionary.export()) }) }
     }
 
     /** 다른 앱이 준 주소라 무엇이든 올 수 있다. 너무 크거나 읽지 못하면 null. */
@@ -104,14 +105,6 @@ internal class DictionaryViewModel @Inject constructor(
         null
     } catch (_: SecurityException) {
         null
-    }
-
-    private fun write(uri: Uri, text: String): Boolean = try {
-        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } != null
-    } catch (_: IOException) {
-        false
-    } catch (_: SecurityException) {
-        false
     }
 
     private companion object {

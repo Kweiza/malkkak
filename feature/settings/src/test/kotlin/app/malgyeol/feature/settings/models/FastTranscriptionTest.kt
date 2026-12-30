@@ -41,7 +41,7 @@ class FastTranscriptionTest {
     private val status = MutableStateFlow(absent(ModelId.NPU_ENCODER))
     private val engine = Engine()
     private val transcriber =
-        Transcriber(engine, Models(status), ProcessingSettings(RuntimeEnvironment.getApplication(), DirectEdits))
+        Transcriber(engine, Models(status), ProcessingSettings(RuntimeEnvironment.getApplication(), DirectEdits, { true }))
 
     @Test
     fun `설치가 끝나면 고르지 않아도 다음 전사부터 NPU 로 하고, 끊기지 않고 돌던 전사는 하던 장치로 끝낸다`() = runBlocking<Unit> {

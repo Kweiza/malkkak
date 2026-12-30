@@ -1,4 +1,4 @@
-package app.malgyeol.feature.export
+package app.malgyeol.core.document
 
 import android.content.ContentProvider
 import android.content.ContentValues

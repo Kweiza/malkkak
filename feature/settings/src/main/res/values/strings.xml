@@ -160,8 +160,6 @@
     <string name="bench_no_der">43초 한 편의 오류율이라 모델의 정확도로 볼 수는 없어요. 화자 정답은 없어 화자 오류율(DER)은 재지 않았어요.</string>
     <string name="bench_save">JSON으로 저장</string>
     <string name="bench_file_name">말깍 벤치마크.json</string>
-    <string name="bench_save_failed">결과를 저장하지 못했어요</string>
-    <string name="bench_save_failed_body">저장할 자리에 쓸 수 없었어요. 다른 폴더를 골라 다시 저장해 주세요.</string>
     <string name="bench_failed">속도를 재지 못했어요</string>
     <string name="bench_problem_busy">다른 녹음을 전사하고 있어요. 전사가 끝난 뒤에 다시 재 주세요.</string>
     <string name="bench_problem_recording">녹음하는 동안에는 잴 수 없어요. 녹음을 끝낸 뒤에 다시 재 주세요.</string>

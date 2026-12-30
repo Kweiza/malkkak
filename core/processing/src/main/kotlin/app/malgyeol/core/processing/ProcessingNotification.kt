@@ -9,6 +9,7 @@ import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import app.malgyeol.core.database.model.PauseReason
 import app.malgyeol.core.database.model.ProcessingStatus
+import app.malgyeol.core.ui.ProgressNotification
 import app.malgyeol.core.ui.canNotify
 import app.malgyeol.core.ui.isAppVisible
 import app.malgyeol.core.ui.openAppIntent
@@ -17,7 +18,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.conflate
 import app.malgyeol.core.ui.R as UiR
 
 /** 처리 알림. 녹음 제목과 전사한 글은 넣지 않는다. */
@@ -38,16 +38,16 @@ class ProcessingNotification @Inject constructor(@param:ApplicationContext priva
         )
     }
 
-    /**
-     * 진행 알림을 [id] 자리에 이어서 고친다. 취소되면 거둔다.
-     *
-     * 처리가 끝나면 시스템이 알림을 거두지만, 바로 그때 고친 것은 새 알림으로 다시 올라와 아무도 거두지 않는다.
-     */
-    suspend fun follow(statuses: Flow<Map<String, ProcessingStatus>>, id: Int) = try {
-        statuses.conflate().collect { all -> manager.notify(id, build(all.values.firstOrNull { it.isAtWork() })) }
-    } finally {
-        manager.cancel(id)
-    }
+    private val service = ProgressNotification(manager, ID)
+    private val job = ProgressNotification(manager, JOB_ID)
+
+    /** 처리 서비스의 진행 알림을 이어서 고친다. 취소되면 거둔다. */
+    suspend fun followInService(statuses: Flow<Map<String, ProcessingStatus>>) = service.follow(statuses, ::build)
+
+    /** 시스템의 작업이 돌리는 동안의 진행 알림을 이어서 고친다. 겹쳐 도는 작업은 알림 하나를 함께 쓴다. 보일 것이 같다. */
+    suspend fun followInJob(statuses: Flow<Map<String, ProcessingStatus>>) = job.follow(statuses, ::build)
+
+    private fun build(all: Map<String, ProcessingStatus>): Notification = build(all.values.firstOrNull { it.isAtWork() })
 
     /** [status] 가 null 이면 준비하는 중이다. */
     fun build(status: ProcessingStatus?): Notification {

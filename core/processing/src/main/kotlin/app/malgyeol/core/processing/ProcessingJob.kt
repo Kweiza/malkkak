@@ -32,7 +32,7 @@ abstract class ProcessingJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         setNotification(params, ProcessingNotification.JOB_ID, notifications.build(null), JOB_END_NOTIFICATION_POLICY_REMOVE)
         worker = scope.launch {
-            val progress = launch { notifications.follow(repository.observeStatuses(), ProcessingNotification.JOB_ID) }
+            val progress = launch { notifications.followInJob(repository.observeStatuses()) }
             work()
             progress.cancel()
             jobFinished(params, false)

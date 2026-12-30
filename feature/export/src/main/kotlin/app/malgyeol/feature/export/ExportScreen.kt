@@ -1,10 +1,5 @@
 package app.malgyeol.feature.export
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContract
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +18,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,7 +30,6 @@ import app.malgyeol.core.export.ExportFormat
 import app.malgyeol.core.export.ExportOptions
 import app.malgyeol.core.export.TextVersion
 import app.malgyeol.core.ui.Note
-import app.malgyeol.core.ui.NoticeDialog
 import app.malgyeol.core.ui.PageFrame
 import app.malgyeol.core.ui.Panel
 import app.malgyeol.core.ui.PanelDivider
@@ -47,30 +40,12 @@ import app.malgyeol.core.ui.SectionTitle
 import app.malgyeol.core.ui.SwitchRow
 import app.malgyeol.core.ui.sizeText
 
-/** 저장할 자리를 고르는 시스템 화면. 종류가 그때그때 달라 기본 제공 계약을 쓰지 못한다. */
-private object PickSaveTarget : ActivityResultContract<ExportPayload.Stored, Uri?>() {
-    override fun createIntent(context: Context, input: ExportPayload.Stored): Intent =
-        Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(input.mimeType).putExtra(Intent.EXTRA_TITLE, input.name)
-
-    override fun parseResult(resultCode: Int, intent: Intent?): Uri? = intent?.data
-}
-
 @Composable
 fun ExportRoute(recordingId: String, onClose: () -> Unit) {
     val viewModel = hiltViewModel<ExportViewModel, ExportViewModel.Factory>(key = recordingId) { it.create(recordingId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val isWorking by viewModel.isWorking.collectAsStateWithLifecycle()
-    val hasPrepareFailed by viewModel.hasPrepareFailed.collectAsStateWithLifecycle()
-    val toSave by viewModel.toSave.collectAsStateWithLifecycle()
+    val isWorking by viewModel.isWorking.collectAsStateWithLifecycle(initialValue = false)
     val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(PickSaveTarget, viewModel::saveTo)
-    LaunchedEffect(toSave) {
-        toSave?.let {
-            viewModel.onAsk(it)
-            picker.launch(it)
-        }
-    }
 
     val scroll = rememberScrollState()
     PageFrame(
@@ -97,13 +72,6 @@ fun ExportRoute(recordingId: String, onClose: () -> Unit) {
             if (!shown.hasText) Note(stringResource(if (shown.hasMarks) R.string.export_only_marks else R.string.export_no_text))
             (shown.choice as? ExportChoice.Text)?.let { Options(shown, it.format, viewModel::pick) }
         }
-    }
-
-    if (hasPrepareFailed) {
-        NoticeDialog(
-            stringResource(R.string.export_failed_title), stringResource(R.string.export_prepare_failed_body),
-            viewModel::acknowledgePrepareFailure,
-        )
     }
 }
 

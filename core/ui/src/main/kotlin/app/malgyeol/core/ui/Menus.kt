@@ -61,6 +61,7 @@ fun MenuItem(
     @DrawableRes icon: Int? = null,
     isChosen: Boolean? = null,
     isDestructive: Boolean = false,
+    isEnabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     DropdownMenuItem(
@@ -77,5 +78,6 @@ fun MenuItem(
             textColor = if (isDestructive) colors.error else colors.onSurface,
             leadingIconColor = if (isDestructive) colors.error else colors.onSurfaceVariant,
         ),
+        enabled = isEnabled,
     )
 }

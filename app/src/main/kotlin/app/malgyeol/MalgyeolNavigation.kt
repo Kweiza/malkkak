@@ -19,7 +19,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import app.malgyeol.feature.export.ExportNoticeHost
+import app.malgyeol.core.document.DocumentHost
 import app.malgyeol.feature.export.ExportRoute
 import app.malgyeol.feature.home.EditFailureHost
 import app.malgyeol.feature.home.HomeRoute
@@ -147,7 +147,7 @@ fun MalgyeolNavigation(
     ModelGuideHost(onOpenModels = openModels)
     ModelDownloadHost(download)
     RecoveryNoticeHost()
-    ExportNoticeHost()
+    DocumentHost()
     EditFailureHost()
     // 녹음하는 중에 파일이 들어오면 녹음 화면을 치우지 않는다. 진행 상황은 알림에도 있다.
     ImportNoticeHost(

@@ -82,6 +82,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     implementation(project(":core:audio"))
     implementation(project(":core:common"))
+    implementation(project(":core:document"))
     implementation(project(":core:engine"))
     implementation(project(":core:importer"))
     implementation(project(":core:inference"))

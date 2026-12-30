@@ -16,7 +16,7 @@ class ImportFlowTest {
     private val app = MalgyeolRobot()
     private val shared = SharedFiles(app.packageName)
     private val working = By.text(Pattern.compile("가져오는 중 .*"))
-    private val picker = Pattern.compile(".*documentsui")
+    private val files = FilesApp(app)
     private val imported = By.textContains("가져왔어요")
 
     @Before
@@ -27,8 +27,7 @@ class ImportFlowTest {
     @After
     fun tearDown() {
         app.forceStop()
-        // 고르다 실패하면 이 화면이 남아 다음 시험을 가린다.
-        listOf("com.google.android.documentsui", "com.android.documentsui").forEach { app.shell("am force-stop $it") }
+        files.close()
         app.freeStorage()
         shared.remove()
     }
@@ -81,11 +80,11 @@ class ImportFlowTest {
         app.tapDescription("휴대폰의 소리와 영상 파일 가져오기")
         app.tap(By.desc(Pattern.compile("Show roots|루트 표시")))
         // 지난번에 본 자리에서 열리므로 뒤에 같은 이름의 제목이 있을 수 있다. 서랍의 것만 이 id 를 쓴다.
-        val downloads = By.res("android", "title").text(Pattern.compile("Downloads|다운로드")).pkg(picker)
+        val downloads = By.res("android", "title").text(Pattern.compile("Downloads|다운로드")).pkg(files.pkg)
         app.tap(downloads)
         // 지난번에 본 자리가 여기면 서랍 뒤에 파일이 이미 보인다. 닫히기 전에 누르면 서랍이 먹는다.
         app.gone(downloads)
-        app.tap(By.textContains("고를 파일").pkg(picker))
+        app.tap(By.textContains("고를 파일").pkg(files.pkg))
         // 여러 개를 고르는 화면이라 한 번 누르면 바로 돌아오거나 「선택」이 나온다.
         if (!app.device.hasObject(By.pkg(app.packageName))) {
             app.device.findObject(By.text(Pattern.compile("(?i)select|open|선택|열기")))?.click()

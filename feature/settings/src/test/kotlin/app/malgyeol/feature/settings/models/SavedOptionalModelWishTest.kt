@@ -18,7 +18,7 @@ class SavedOptionalModelWishTest {
     @Test
     fun `답을 남기고, CPU 로 전사하기로 골랐으면 받지 않기로 한 것으로 본다`() = runBlocking<Unit> {
         val context = RuntimeEnvironment.getApplication()
-        val processing = ProcessingSettings(context, DirectEdits)
+        val processing = ProcessingSettings(context, DirectEdits, { true })
         val wish = SavedOptionalModelWish(ModelSettings(context, DirectEdits), processing)
         assertThat(wish.observe().first()).isEqualTo(OptionalWish.UNASKED)
         wish.save(false)

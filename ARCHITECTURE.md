@@ -19,12 +19,13 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:core:modelmanager` | 고정한 모델 목록, 내려받기와 파일 설치, 확인과 복구, 확인된 모델의 경로 | common |
 | `:core:importer` | 다른 앱의 소리와 영상을 풀어 녹음으로 들이기, 가져오기 서비스와 알림, 공유 메뉴의 입구 | common, audio, database, ui |
 | `:core:export` | 전사 결과를 TXT, SRT, VTT, JSON, Markdown 글로 만드는 순수 함수. 자기 입력 모델만 안다. 순수 JVM | 없음 |
-| `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘, 앱이 보이는지, 오래 걸리는 서비스의 종류와 하루 한도(`ForegroundWork`) | common |
+| `:core:document` | 파일을 앱 밖에 저장하는 길 하나(`Documents`): 누른 때의 것으로 굳히기, 자리 고르기, 화면을 떠나도 끝까지 쓰기, 결과 알리기 | common, ui |
+| `:core:ui` | 색, 파형 그리기, 공용 대화상자와 단추, 아이콘, 앱이 보이는지, 오래 걸리는 서비스의 종류와 하루 한도(`ForegroundWork`), 그 진행 알림(`ProgressNotification`) | common |
 | `:feature:recording` | 녹음 서비스, 알림, 복구, 녹음 화면 | common, audio, database, ui |
 | `:feature:home` | 목록, 폴더, 찾기, 파일 가져오기 단추와 가져오는 파일의 칸 | common, audio, database, importer, inference, processing, ui |
-| `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 자주 쓰는 단어 화면 | common, audio, database, inference, processing, ui |
-| `:feature:export` | 내보내기 화면, 고른 자리에 저장하기(화면을 떠나도 끝까지)와 공유하기 | common, database, export, importer, ui |
-| `:feature:settings` | 설정, 모델 관리 화면과 모델을 받자는 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, inference, modelmanager, processing, ui |
+| `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 자주 쓰는 단어 화면 | common, audio, database, document, inference, processing, ui |
+| `:feature:export` | 내보내기 화면, 무엇을 내보낼지 고르기와 공유하기 | common, database, document, export, importer, ui |
+| `:feature:settings` | 설정, 모델 관리 화면과 모델을 받자는 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, document, inference, modelmanager, processing, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
 빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`, `malgyeol.npu.libraries`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
@@ -112,6 +113,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
   - 파이프로 흘려 주는 파일을 받아 두는 일은 멈추지 않고 초당 20MB 를 넘지 않게 늦추기만 합니다. 오래 세우면 흘려 주던 앱이 연결을 잃어 파일이 잘릴 수 있습니다. 받은 것을 푸는 일은 똑같이 쉽니다.
   - 쉬지 않던 때에는 에뮬레이터에서 가져오는 도중의 40초 녹음 8번 가운데 1번 0.2초를 놓쳤습니다(빈 녹음 9번은 0). 적은 차이지만 놓치지 않는다고 할 수 없어 쉽니다. 고친 뒤의 확인과 가리지 못한 것은 KNOWN_ISSUES.md 에 있습니다.
 - 서비스 종류는 Android 15 부터 `mediaProcessing`, 14 에서는 `dataSync` 입니다(14 에는 앞의 것이 없습니다).
+- 하루 한도를 다 써 시스템이 포그라운드에 올려 주지 않으면 풀지 않고, 도중에 한도에 닿았을 때와 같은 까닭으로 끝맺습니다. 처리와 달리 시스템의 작업에 맡겨 나중에 할 수 없습니다. 건네받은 읽기 권한이 서비스와 함께 사라집니다.
 
 ### 원본도 둘지
 
@@ -133,7 +135,7 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 
 ## 내보내기
 
-`:core:export` 는 `ExportDocument` 를 받아 글을 돌려주는 순수 함수 `render` 하나입니다. DB 를 모릅니다. 파일로 쓰고 공유하는 일은 `:feature:export` 의 `ExportWriter` 가 합니다.
+`:core:export` 는 `ExportDocument` 를 받아 글을 돌려주는 순수 함수 `render` 하나입니다. DB 를 모릅니다. 고른 자리에 저장하는 일은 `:core:document` 의 `Documents` 가, 공유는 `:feature:export` 의 `shareIntent` 가 합니다. 단어장(CSV, JSON)과 벤치마크 결과도 같은 `Documents` 로 저장합니다.
 
 - 화자가 불확실하면 **모든 형식**에서 그렇다고 적습니다. 발화의 화자가 맞아도 몇 단어가 불확실하면 「일부 불확실」로 가릅니다. 나누지 않은 녹음에는 화자 자리를 만들지 않습니다.
 - 자막은 한 줄 40칸(한글은 두 칸), 두 줄, 7초를 넘지 않게 단어 시각에서 끊습니다. SRT 는 겹치는 자막을 다루지 못하는 재생기가 많아 차례로 세우고, VTT 는 함께 말한 시각을 그대로 둡니다. SRT 는 CRLF 와 쉼표, VTT 는 LF 와 점을 쓰고 `&`, `<`, `>` 를 바꿔 적습니다.
@@ -143,8 +145,11 @@ AudioRecord ─읽기 스레드─▶ 블록 풀(10초) ─쓰기 스레드─�
 - 북마크와 메모는 `ExportOptions.includeMarks` 를 켤 때만 들어가고, 자막에는 켜도 넣지 않습니다. 기본은 끔이고, 전사한 글이 없어 넣을 것이 그것뿐일 때만 켜고 엽니다. 남에게 보내는 회의 글에 혼자 적은 메모가 딸려 나가지 않게 하려는 것입니다. TXT 와 MD 는 발화 사이에 시각 순서로 끼워 적습니다. 같은 시각이면 북마크와 메모가 먼저라, 줄에 남긴 북마크가 그 줄 바로 앞에 옵니다. 말한 글과 섞여 보이지 않게 TXT 는 `(메모)`, MD 는 인용으로 적습니다. JSON 은 `bookmarks` 와 `memos` 에 따로 담습니다. 넣지 않기로 했으면 두 칸이 없고, 넣기로 했으면 말한 시각을 빼도 `start_ms` 는 남깁니다. 따로 담으면 시각 말고는 어디인지 알 길이 없기 때문입니다. 있던 칸은 그대로라 `format_version` 도 그대로입니다.
 - 소리는 받은 원본이 있으면 그것을, 없으면 WAV 를 내보냅니다. 예전 판이 둔 영상 원본은 남아 있어도 내보내지 않습니다. 소리 없이 북마크와 메모만 남은 녹음에는 소리를 고르는 줄이 없습니다.
 - 나가는 길은 사용자가 고른 자리(`CREATE_DOCUMENT`)와 공유 창 둘뿐입니다. 공유하는 소리는 복사하지 않고 읽기 권한만 줍니다. 공유하는 글은 `cache/exports/` 에 만들고, 받는 앱이 다 읽었는지 알 길이 없어 한 시간이 지난 것을 다음에 공유하거나 앱을 켤 때 지웁니다.
-- 저장은 화면이 아니라 앱의 수명에서 돕니다(`ExportSaver`). 쓰기 전에 파일 이름을 적어 두고 끝나면 지웁니다. 다음에 켰을 때 남아 있으면 그 파일은 잘렸을 수 있다고 알립니다.
-- 저장을 누르면 그때의 내용을 먼저 굳히고 나서 자리를 고르러 갑니다. 글은 공유할 때처럼 `cache/exports/` 에 만들고, 소리는 녹음 자리의 파일을 가리킵니다. 그것의 자리만 `SavedStateHandle` 에 남기므로(`AskedExport`), 고르는 동안 화면을 돌리든 시스템이 앱을 껐다 다시 띄우든 누른 때의 것을 씁니다. 돌아와서 다시 만들지 않습니다. 그 사이 전사가 끝나면 메모만 담는다고 보고 고른 파일에 전사한 글이 들어가기 때문입니다. 저장하거나 그만두면 만든 글은 바로 지웁니다. 실패하면 파일 앱이 이번에 만든 빈 문서만 지웁니다. 새것인지는 쓰기 전에 크기(0)와 고친 때(고르러 간 뒤)로 가리고, 파일 앱이 둘을 다 말해 주지 않으면 원래 있던 것으로 쳐 지우지 않습니다. 내보낼 것을 먼저 열고 나서 자리를 엽니다. 자리를 여는 순간 원래 있던 내용이 비워지기 때문입니다.
+- 화면은 `Documents.save` 에 이름과 내용을 건네기만 합니다. 자리를 고르는 창을 열고 결과를 알리는 것은 앱의 뿌리에 하나 둔 `DocumentHost` 입니다. 저장을 누른 화면에 두면, 앱이 꺼졌다 뜬 뒤 그 화면이 전과 다를 때(벤치마크 결과가 사라졌을 때 등) 고른 자리를 받을 곳이 없어 빈 문서만 남습니다.
+- 한 번에 하나만 합니다. 굳히기 시작해서 다 쓸 때까지 `isBusy` 이고, 그동안 다른 저장과 공유의 단추는 눌리지 않습니다. 두 번 눌러 고르는 창이 둘 뜨면 뒤엣것이 만든 문서에는 쓸 것이 없기 때문입니다.
+- 쓰는 일은 화면이 아니라 앱의 수명에서 돕니다. 쓰기 전에 파일 이름을 적어 두고 끝나면 지웁니다. 다음에 켰을 때 남아 있으면 그 파일은 잘렸을 수 있다고 알립니다.
+- 저장을 누르면 그때의 내용을 먼저 굳히고 나서 자리를 고르러 갑니다. 글은 공유할 때처럼 `cache/exports/` 에 만들고, 소리는 녹음 자리의 파일을 가리킵니다. 그것의 자리만 `SavedStateHandle` 에 남기므로(`AskedDocument`), 고르는 동안 화면을 돌리든 시스템이 앱을 껐다 다시 띄우든 누른 때의 것을 씁니다. 돌아와서 다시 만들지 않습니다. 그 사이 전사가 끝나면 메모만 담는다고 보고 고른 파일에 전사한 글이 들어가기 때문입니다. 저장하거나 그만두면 만든 글은 바로 지웁니다. 다만 한 시간 넘게 고르는 사이에 앱이 꺼졌으면, 다시 뜨면서 오래된 글을 치울 때 함께 지워져 저장하지 못했다고 알립니다.
+- 실패하면 파일 앱이 이번에 만든 빈 문서만 지웁니다. 새것인지는 쓰기 전에 크기(0)와 고친 때(고르러 간 뒤)로 가리고, 파일 앱이 둘을 다 말해 주지 않으면 원래 있던 것으로 쳐 지우지 않습니다. 내보낼 것을 먼저 열고 나서 자리를 엽니다. 자리를 여는 순간 원래 있던 내용이 비워지기 때문입니다.
 - 전사 결과는 `StoredTranscripts` 가 DB 의 것을 옮겨 담습니다. 전사가 끝까지 가지 않은 녹음은 소리와, 있으면 북마크와 메모만 고를 수 있습니다. 무엇을 고를 수 있고 처음에 무엇이 켜져 있는지는 `ExportState` 가 정합니다. 앞부분만 있는 글을 전체처럼 내보내지 않기 위해서입니다. 전사하지 못한 구간은 빠뜨리지 않고 그렇다고 적습니다.
 
 ## DB
@@ -313,6 +318,8 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 
 전사 모델이 없으면 줄을 세우지 않고 `MODEL` 로 미뤄 둡니다. 줄에 세우면 실패만 쌓입니다. 화자 모델만 없으면 전사합니다.
 
+녹음만 되는 휴대폰(`EngineSupport`)에서는 앞선 판에서 켜 둔 것이 남아 있어도 `ProcessingSettings.autoTranscription` 이 「끔」입니다. 받을 수 없는 모델을 기다리던 녹음은 끌 때와 같이 놓이고, 홈의 줄은 전사를 두고 아무 말도 하지 않습니다. 모델이 없을 뿐인 휴대폰의 「전사 모델 없음」은 그대로입니다.
+
 모델을 처음 받으면서 한 녹음이 그렇습니다. 모델 확인이 녹음에 비켜 주므로, 다 받았어도 녹음이 끝난 순간에는 아직 설치되지 않았습니다. 그래서 저절로 전사할지를 그 한 순간에 끝내지 않습니다.
 
 - 「저절로 하기로 했는데 아직 못 한 것」은 처리 행(`PAUSED`, `MODEL`)으로 남습니다. 앱이 죽거나 휴대폰을 다시 켜도 남고, 상세와 목록이 다른 까닭과 같은 자리에서 알립니다. 처리기와 앞선 프로세스의 정리(`LeftBehind`)는 건드리지 않습니다.
@@ -344,6 +351,8 @@ audio.wav ─표본율 변환─▶ speech16k.wav ─┬▶ 전사(조각마다 
 - 녹음 중: 엔진을 곧바로 내리고, 녹음이 끝날 때까지 쉽니다.
 
 뒤에 있는 앱은 포그라운드 서비스를 시작할 수 없습니다. 그때는 JobScheduler 의 작업(`ProcessingJob`) 안에서 같은 처리기가 같은 줄을 비웁니다. `ChargingJob` 은 「충전 중」 조건으로 불려 `CHARGER` 로 미룬 것을 하고, `QueueJob` 은 줄이 섰는데 서비스를 시작하지 못했을 때(화면을 끈 사이에 모델이 준비됐을 때 등) 조건 없이 맡깁니다. 시스템이 한 번에 10분쯤만 주므로 조각마다 저장한 자리에서 이어 갑니다. 이렇게 멈춘 것은 앱이 죽은 횟수(`idle_starts`)로 세지 않습니다. 그새 앱을 열어 보고 있으면 `QueueJob` 이 멈출 때 서비스가 이어받습니다. 재부팅해도 남습니다. 앱을 강제 종료하면 사라지므로 앱을 열 때 기다리는 것이 있으면 다시 맡기거나 서비스를 시작합니다. 처리 서비스와 작업과 미리 하기와 벤치마크는 `EngineTurn` 하나를 나눠 써서 엔진이 두 번 뜨지 않습니다.
+
+진행 알림은 가져오기와 처리가 `ProgressNotification` 하나로 고칩니다. 1초에 한 번만 고치고, 따라가던 일이 모두 그치면 거둡니다. 일이 끝나 시스템이 거둔 바로 그때 고친 것은 새 알림으로 올라와 아무도 거두지 않기 때문입니다. `ChargingJob` 과 `QueueJob` 은 겹쳐 돌 수 있고(하나는 줄을 비우고 하나는 기다립니다) 보일 것이 같아 알림 번호 하나를 함께 씁니다. 먼저 끝난 쪽은 거두지 않고, 마지막에 끝난 쪽이 거둡니다.
 
 끝나거나 멈추면 알립니다. 화면을 보고 있으면 알리지 않고, 못 본 사이의 일은 녹음마다 마지막 상태만 세어 알림 하나에 **개수만** 적습니다. 녹음 제목, 파일 이름, 전사한 글은 어느 알림에도 넣지 않습니다. 재생 알림과 잠금 화면에는 「녹음 듣는 중」이라고만 나옵니다.
 
@@ -480,14 +489,16 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 모델 목록이 고정한 revision, 해시와 같음. `.nemo` 에서 만든 GGUF 가 PC 의 것과 같음 | `core/modelmanager` `CatalogTest` |
 | 채널 섞기, 표본 형식, 빈 시간 채우기, 못 믿을 길이 | `core/importer` `DecodeRulesTest` |
 | 모르는 물건이 담긴 공유, 꼬리표를 뺀 소리의 크기, 잘렸는지의 판정 | `core/importer` `HostileInputTest` |
-| 원본 보관 규칙, 제목과 확장자, 시각. 줄의 차례, 취소, 실패, 죽은 뒤 치우기 | `core/importer` `ImportRulesTest`, `ImportQueueTest` |
+| 원본 보관 규칙, 제목과 확장자, 시각. 줄의 차례, 취소, 실패, 죽은 뒤 치우기, 포그라운드에 오르지 못할 때 | `core/importer` `ImportRulesTest`, `ImportQueueTest` |
 | 형식마다 기준 출력과 한 글자도 다르지 않음(`UPDATE_GOLDEN=1` 로 다시 만듦) | `core/export` `GoldenTest` |
 | 자막의 줄 길이, 겹침, 1시간 넘는 시각, 특수 문자, 불확실한 화자 | `core/export` `SubtitleTest`, `SpeakerTest`, `MarkdownTest` |
-| 공유 주소의 권한, 임시 파일 치우기, 쓰지 못할 때, 쓰다가 앱이 꺼졌을 때 | `feature/export` `ExportWriterTest`, `ExportSaverTest` |
+| 저장하기: 누른 때의 내용, 임시 파일 치우기, 쓰지 못할 때와 빈 문서, 두 번 누를 때, 고르거나 쓰는 사이에 앱이 꺼졌을 때 | `core/document` `DocumentsTest`, `DocumentWriterTest` |
+| 공유 주소의 권한, 내보낼 소리 고르기, 파일에 적는 앱의 말 | `feature/export` `SharingTest`, `ExportContentTest` |
+| 진행 알림 거두기, 두 일이 알림 하나를 함께 쓸 때 | `core/ui` `ProgressNotificationTest` |
 | 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기, 북마크와 메모 옮기기 | `feature/export` `StoredTranscriptsTest` |
 | 북마크와 메모를 고르지 않으면 어느 형식에도 없음, 시각을 뺄 때의 자리 | `core/export` `MarksTest` |
-| 글, 소리, 북마크와 메모가 있고 없음에 따라 고를 수 있는 것과 처음에 켜진 것, 바꾸자마자 내보낼 때, 자리를 고르는 사이에 전사가 끝나거나 앱이 꺼졌다 떴을 때 | `feature/export` `ExportStateTest`, `ExportViewModelTest` |
-| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 홈과 설정에서 여는 단어장, 적지 못한 단어 | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 글, 소리, 북마크와 메모가 있고 없음에 따라 고를 수 있는 것과 처음에 켜진 것, 바꾸자마자 내보낼 때, 저장을 누른 뒤에 전사가 끝났을 때 | `feature/export` `ExportStateTest`, `ExportViewModelTest` |
+| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 홈과 설정에서 여는 단어장, 적지 못한 단어, 단어장 저장하기(돌린 화면, 꺼진 앱, 실패) | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 지우고 바로 되돌리기, 화면을 돌려도 남는 되돌리기, 듣다가 지우고 되살리기, 끝맺지 못한 녹음 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때, 저장공간이 0바이트일 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 저장공간이 0바이트일 때 전사 시키기와, 비운 뒤에 이어서 하기 | `app/e2e` `FullStorageFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |

@@ -9,6 +9,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.malgyeol.core.audio.recorder.Recorder
+import app.malgyeol.core.common.EngineSupport
 import app.malgyeol.core.common.SettingsFile
 import app.malgyeol.core.common.startOver
 import app.malgyeol.core.database.EditRunner
@@ -88,7 +89,10 @@ class HomeViewModel @Inject constructor(
     processing: ProcessingRepository,
     transcripts: TranscriptRepository,
     models: VerifiedModels,
+    engines: EngineSupport,
 ) : ViewModel() {
+    val canTranscribe: Boolean = engines.canTranscribe()
+
     /** 입력칸은 이것을 바로 읽는다. 찾은 결과와 함께 돌아온 글을 넣으면 빨리 칠 때 글자가 빠진다. */
     val searchText: StateFlow<String> = savedState.getStateFlow(KEY_SEARCH, "")
 

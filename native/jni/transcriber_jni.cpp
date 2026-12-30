@@ -195,10 +195,6 @@ void on_step(int32_t decoded, int32_t piece_count, void * user_data) {
     keep_failure(sink);
 }
 
-jboolean is_available(JNIEnv *, jobject, jint backend) {
-    return mg_asr_backend_available(static_cast<mg_asr_backend>(backend));
-}
-
 jlong opened(JNIEnv * env, mg_asr_status status, mg_asr_engine * engine) {
     if (status != MG_ASR_OK) {
         throw_engine(env, status, mg_asr_status_message(status));
@@ -360,7 +356,6 @@ bool register_transcriber(JNIEnv * env) {
     env->DeleteLocalRef(text);
     return register_natives(env, "app/malgyeol/core/engine/jni/AsrNative",
                             {
-                                { "isAvailable", "(I)Z", reinterpret_cast<void *>(is_available) },
                                 { "open", "(Ljava/lang/String;II)J", reinterpret_cast<void *>(open) },
                                 { "openWithEncoder", "(Ljava/lang/String;JI)J",
                                   reinterpret_cast<void *>(open_with_encoder) },

@@ -12,10 +12,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class WordListFlowTest {
     private val app = MalgyeolRobot()
+    private val files = FilesApp(app)
 
     @Before
     fun setUp() {
         app.prepare()
+        files.remove(FILE)
         app.launch()
     }
 
@@ -28,7 +30,54 @@ class WordListFlowTest {
     }
 
     @After
-    fun tearDown() = app.forceStop()
+    fun tearDown() {
+        app.forceStop()
+        files.close()
+        files.remove(FILE)
+    }
+
+    /** 단어 하나를 넣고 CSV 로 내보낼 자리를 고르러 갔다. */
+    private fun export() {
+        open()
+        app.tapText("단어 넣기")
+        app.typeText("클로바노트", field = 0)
+        app.tapText("저장")
+        app.seeText("단어 1개")
+        app.tapDescription("더 보기")
+        app.tapText("CSV 파일로 내보내기")
+        app.see(files.saveButton)
+    }
+
+    @Test
+    fun 내보낼_자리를_고르는_동안_화면을_돌려도_저장한다() {
+        export()
+        app.rotated {
+            files.saveAs(FILE, given = "말깍 자주 쓰는 단어.csv")
+            app.seeText("저장했어요")
+            app.tapText("확인")
+        }
+        assertThat(files.read(FILE)).contains("클로바노트")
+    }
+
+    @Test
+    fun 내보낼_자리를_고르는_동안_앱이_꺼져도_저장한다() {
+        export()
+        app.killBehind()
+        files.saveAs(FILE, given = "말깍 자주 쓰는 단어.csv")
+        app.seeText("저장했어요")
+        app.tapText("확인")
+        assertThat(files.read(FILE)).contains("클로바노트")
+        app.seeText("단어 1개")
+    }
+
+    @Test
+    fun 단어장을_내보내지_못하면_빈_파일을_남기지_않는다() {
+        export()
+        app.shell("run-as ${app.packageName} rm -r cache/exports")
+        files.saveAs(FILE, given = "말깍 자주 쓰는 단어.csv")
+        app.seeText("내보내지 못했어요")
+        assertThat(files.has(FILE)).isFalse()
+    }
 
     @Test
     fun 홈에서_바로_열어_단어를_넣고_홈으로_돌아온다() {
@@ -196,6 +245,7 @@ class WordListFlowTest {
     }
 
     private companion object {
+        const val FILE = "말깍시험단어장.csv"
         const val TOO_SHORT = "소리로 알아듣기에 너무 짧아요. 한글, 영문, 숫자로 더 길게 적어 주세요."
     }
 }

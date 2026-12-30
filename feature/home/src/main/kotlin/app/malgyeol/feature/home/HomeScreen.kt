@@ -207,7 +207,7 @@ fun HomeRoute(
                                 titlePlaces = row.titlePlaces,
                                 madeAt = section.rowTime(recording.createdAt),
                                 speakerCount = state.speakerCounts[recording.id],
-                                status = rowStatus(recording, isActive, state.processing[recording.id], state.hasModel),
+                                status = rowStatus(recording, isActive, state.processing[recording.id], state.hasModel, viewModel.canTranscribe),
                                 isActive = isActive,
                                 folders = folders,
                                 isFirst = isFirst,

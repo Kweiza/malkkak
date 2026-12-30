@@ -118,7 +118,7 @@ class ModelInstallTest {
         app.staysAway(By.textContains("컴퓨터"))
         app.tapDescription("더 보기")
         app.tapText("파일로 설치")
-        app.see(By.pkg(Pattern.compile(".*documentsui")))
+        app.see(By.pkg(FilesApp(app).pkg))
         app.device.pressBack()
         app.see(By.text(model))
     }

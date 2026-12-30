@@ -1,7 +1,13 @@
 package app.malgyeol.core.importer
 
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -47,8 +53,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowMediaExtractor
 import org.robolectric.shadows.util.DataSource
@@ -445,6 +453,77 @@ class ImportQueueTest {
         alive.acknowledgeInterrupted()
         alive.clearLeftovers()
         assertThat(alive.interrupted.value).isEmpty()
+    }
+
+    // ---- 줄을 돌리는 서비스 ----
+
+    private val app = RuntimeEnvironment.getApplication()
+    private val shown = shadowOf(app.getSystemService(NotificationManager::class.java))
+
+    /** onCreate 가 Hilt 로 채우는 것을 여기서 채운다. */
+    private fun service(queue: ImportQueue): ImportService {
+        // 알림을 누르면 열 앱의 첫 화면. 이 모듈에는 없다.
+        val screen = ComponentName(app, "Main")
+        shadowOf(app.packageManager).addActivityIfNotPresent(screen)
+        shadowOf(app.packageManager)
+            .addIntentFilterForActivity(screen, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        return Robolectric.buildService(ImportService::class.java).get().also {
+            it.queue = queue
+            it.notifications = ImportNotification(app)
+        }
+    }
+
+    private fun ImportService.ask(uri: Uri, startId: Int) {
+        onStartCommand(ImportService.intent(app, listOf(uri), folderId = null, passPermission = false), 0, startId)
+    }
+
+    /** [uri] 를 가져와 달라고 하고, 다 했다며 스스로 멈출 때까지 기다린다. */
+    private fun ImportService.run(uri: Uri) {
+        ask(uri, startId = 1)
+        finish()
+    }
+
+    private fun ImportService.finish() {
+        val until = System.nanoTime() + 20_000_000_000
+        while (!shadowOf(this).isStoppedBySelf && System.nanoTime() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertThat(shadowOf(this).isStoppedBySelf).isTrue()
+        onDestroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `건네받은 파일을 다 가져오면 스스로 멈춘다`() {
+        val queue = queue()
+        service(queue).run(source("a.m4a"))
+        assertThat(queue.items.value.single().status).isInstanceOf(ImportStatus.Done::class.java)
+    }
+
+    /** 하루 몫을 다 쓰고 앱이 뒤에 있을 때다. 그대로 하면 시스템이 곧 멈추고, 까닭도 앱의 문제라고 잘못 나온다. */
+    @Test
+    fun `포그라운드에 오르지 못하면 풀지 않고 시간 한도 탓이라고 말한다`() {
+        val queue = queue()
+        val service = service(queue)
+        shadowOf(service).setThrowInStartForeground(ForegroundServiceStartNotAllowedException("Time limit already exhausted"))
+        service.run(source("a.m4a"))
+        assertThat(queue.items.value.single().status).isEqualTo(ImportStatus.Failed(ImportProblem.TIME_LIMIT))
+        assertThat(decoder.starts).isEqualTo(0)
+        assertThat(leftovers()).isEmpty()
+        assertThat(shown.getNotification(ImportNotification.ID)).isNull()
+    }
+
+    /** 이미 오른 서비스는 다시 올려 달라는 것이 거절돼도 내려오지 않는다. */
+    @Test
+    fun `오른 뒤에 더 받은 파일은 다시 오르지 못해도 가져온다`() {
+        val queue = queue()
+        val service = service(queue)
+        service.ask(source("a.m4a"), startId = 1)
+        shadowOf(service).setThrowInStartForeground(ForegroundServiceStartNotAllowedException("Time limit already exhausted"))
+        service.ask(source("b.m4a"), startId = 2)
+        service.finish()
+        assertThat(queue.items.value.map { it.status }).containsExactly(ImportStatus.Done(2_000), ImportStatus.Done(2_000))
     }
 
     /** 1초짜리 조각 둘을 낸다. */
