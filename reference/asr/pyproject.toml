@@ -1,0 +1,18 @@
+[project]
+name = "malgyeol-asr-reference"
+version = "0.1.0"
+description = "Cohere Transcribe 2.0 공식 추론(PC 검증용)과 GGUF 변환 환경"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "transformers[torch,audio]>=5.27.0",
+    "gguf",
+    "numpy",
+    "safetensors",
+    "soundfile",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false

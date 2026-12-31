@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 모델을 내려받을 때만 쓴다. offline 판에는 이 파일이 없어 권한도 없다. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Wi-Fi 에서만 받기. 네트워크 조건을 건 작업에 필요하다. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 앱을 닫아도 이어지는 내려받기. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <!-- 휴대폰을 다시 켜도 이어지게 작업을 남긴다. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+</manifest>

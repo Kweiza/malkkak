@@ -1,0 +1,668 @@
+cohere_v2: read the audio as it is needed
+
+transcribe_run takes the whole recording as floats in memory, 230 MB for an
+hour, and looks at every sample of it before the first piece. A host that keeps
+the recording in a file had to write such floats to a second one and map that,
+which on a phone short of memory pushed other apps out. transcribe_run_source
+asks a host callback for the samples of the piece it works on instead. The
+chunker reads the last seconds of each piece, the mel frontend the piece; a
+piece that is decoded again and stretches that are heard again are read again.
+
+transcribe::Audio is either of the two, and everything between the entry points
+and the mel frontend takes it in place of a pointer. transcribe_run goes the
+same way as before, and both give the same result to the bit. Audio that cannot
+be read ends the run with TRANSCRIBE_ERR_AUDIO_READ.
+
+Builds on 0001, 0005, 0006, 0007 and 0008.
+
+diff --git a/include/transcribe.h b/include/transcribe.h
+index 75c9dada..89205dc1 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -318,6 +318,8 @@ typedef enum {
+     /* The audio is shorter than the role's minimum (e.g. language ID's
+      * transcribe_langid_info::min_audio_ms). Nothing was computed. */
+     TRANSCRIBE_ERR_INPUT_TOO_SHORT        = 21,
++    /* malgyeol patch: the callback of transcribe_run_source() could not read the audio. */
++    TRANSCRIBE_ERR_AUDIO_READ             = 22,
+ } transcribe_status;
+ 
+ /*
+@@ -1795,6 +1797,32 @@ TRANSCRIBE_API transcribe_status transcribe_run(struct transcribe_session *
+                                                 int                                  n_samples,
+                                                 const struct transcribe_run_params * params);
+ 
++/*
++ * malgyeol patch: transcribe_run() on audio that is read as it is needed, so
++ * that a long recording never has to be in memory, or in a file of floats, as a
++ * whole. The result is the same to the bit.
++ *
++ * `read` writes the `n` samples from `begin` on to `out` and returns whether it
++ * could; [begin, begin + n) is always within [0, n_samples). Samples are asked
++ * for in any order, more than once (a piece that is decoded again), and from two
++ * threads at once when an encoder is set with transcribe_set_encoder(). They
++ * have to be finite: unlike those of transcribe_run() they are not checked.
++ *
++ * When `read` returns false the run ends with TRANSCRIBE_ERR_AUDIO_READ. What
++ * was reported before stays valid and is in the result. That is nothing when it
++ * happens while the pieces are cut, which reads the end of each of them first,
++ * and pieces that wait for a stretch to be heard again are dropped.
++ *
++ * TRANSCRIBE_ERR_NOT_IMPLEMENTED for families other than cohere_v2.
++ */
++typedef bool (*transcribe_read_audio_callback)(void * user_data, int64_t begin, int64_t n, float * out);
++
++TRANSCRIBE_API transcribe_status transcribe_run_source(struct transcribe_session *          session,
++                                                       transcribe_read_audio_callback       read,
++                                                       void *                               user_data,
++                                                       int                                  n_samples,
++                                                       const struct transcribe_run_params * params);
++
+ /* ----------------------------------------------------------------------- */
+ /* Batch run (offline)                                                     */
+ /* ----------------------------------------------------------------------- */
+diff --git a/src/arch/cohere_v2/longform.cpp b/src/arch/cohere_v2/longform.cpp
+index 631b73cf..c8e4e33a 100644
+--- a/src/arch/cohere_v2/longform.cpp
++++ b/src/arch/cohere_v2/longform.cpp
+@@ -15,8 +15,9 @@ size_t py_round(double v) {
+     return static_cast<size_t>(std::nearbyint(v));
+ }
+ 
+-// CohereAsrFeatureExtractor._find_split_point_energy.
+-size_t find_split_point_energy(const float * pcm, size_t start_idx, size_t end_idx, size_t window) {
++// CohereAsrFeatureExtractor._find_split_point_energy. `segment` holds the
++// samples [start_idx, end_idx).
++size_t find_split_point_energy(const float * segment, size_t start_idx, size_t end_idx, size_t window) {
+     const size_t seg_len = end_idx - start_idx;
+     if (seg_len <= window) {
+         return (start_idx + end_idx) / 2;
+@@ -28,7 +29,7 @@ size_t find_split_point_energy(const float * pcm, size_t start_idx, size_t end_i
+     for (size_t i = 0; i < upper; i += window) {
+         // torch.sqrt(torch.mean(window * window)).item(): f32 products, the
+         // mean rounded to f32 (accumulated here in double), sqrt in f32.
+-        const float * w   = pcm + start_idx + i;
++        const float * w   = segment + i;
+         double        acc = 0.0;
+         for (size_t j = 0; j < window; ++j) {
+             const float sq = w[j] * w[j];
+@@ -52,20 +53,24 @@ bool fits_single_pass(size_t n_samples, const ChunkerParams & p) {
+     return duration_s <= threshold;
+ }
+ 
+-std::vector<ChunkSpan> split_audio_chunks_energy(const float * pcm, size_t n_samples, const ChunkerParams & p) {
++transcribe_status split_audio_chunks_energy(const Audio &            audio,
++                                            const ChunkSpan &        span,
++                                            const ChunkerParams &    p,
++                                            std::vector<ChunkSpan> & out) {
+     const size_t chunk_size =
+         std::max<size_t>(1, py_round(static_cast<double>(p.max_audio_clip_s) * static_cast<double>(p.sample_rate)));
+     const size_t context =
+         std::max<size_t>(1, py_round(static_cast<double>(p.overlap_s) * static_cast<double>(p.sample_rate)));
+     const size_t window = static_cast<size_t>(std::max(1, p.energy_window));
+-    const size_t total  = n_samples;
++    const size_t total  = span.end - span.start;
+ 
+-    std::vector<ChunkSpan> out;
++    out.clear();
+     if (total <= chunk_size) {
+         out.push_back({ 0, total });
+-        return out;
++        return TRANSCRIBE_OK;
+     }
+-    size_t idx = 0;
++    std::vector<float> buf;
++    size_t             idx = 0;
+     while (idx < total) {
+         if (idx + chunk_size >= total) {
+             out.push_back({ idx, total });
+@@ -78,7 +83,11 @@ std::vector<ChunkSpan> split_audio_chunks_energy(const float * pcm, size_t n_sam
+         if (search_end <= search_start) {
+             split = idx + chunk_size;
+         } else {
+-            split = find_split_point_energy(pcm, search_start, search_end, window);
++            const float * segment = audio.view(span.start + search_start, span.start + search_end, buf);
++            if (segment == nullptr) {
++                return TRANSCRIBE_ERR_AUDIO_READ;
++            }
++            split = find_split_point_energy(segment, search_start, search_end, window);
+         }
+         split = std::max(idx + 1, std::min(split, total));
+         out.push_back({ idx, split });
+@@ -86,7 +95,7 @@ std::vector<ChunkSpan> split_audio_chunks_energy(const float * pcm, size_t n_sam
+     }
+     // [waveform[s:e] for s, e in chunks_meta if e > s]
+     out.erase(std::remove_if(out.begin(), out.end(), [](const ChunkSpan & c) { return c.end <= c.start; }), out.end());
+-    return out;
++    return TRANSCRIBE_OK;
+ }
+ 
+ }  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/longform.h b/src/arch/cohere_v2/longform.h
+index e6311510..19e5dc9b 100644
+--- a/src/arch/cohere_v2/longform.h
++++ b/src/arch/cohere_v2/longform.h
+@@ -12,6 +12,8 @@
+ 
+ #pragma once
+ 
++#include "transcribe-audio.h"
++
+ #include <cstddef>
+ #include <vector>
+ 
+@@ -33,9 +35,15 @@ struct ChunkerParams {
+ // max(0, max_audio_clip_s - overlap_s) -> the audio is one unchunked piece.
+ bool fits_single_pass(size_t n_samples, const ChunkerParams & p);
+ 
+-// _split_audio_chunks_energy: the piece boundaries of `pcm` (returns one
+-// piece when n_samples <= round(max_audio_clip_s * sample_rate)). Called by
+-// the reference only when fits_single_pass() is false.
+-std::vector<ChunkSpan> split_audio_chunks_energy(const float * pcm, size_t n_samples, const ChunkerParams & p);
++// _split_audio_chunks_energy: the piece boundaries of `span` of `audio`, in
++// samples from its start (one piece when it is no longer than
++// round(max_audio_clip_s * sample_rate)). Called by the reference only when
++// fits_single_pass() is false. AUDIO_READ when the audio could not be read; of
++// audio that is read as it is needed only the last overlap_s seconds of each
++// piece are.
++transcribe_status split_audio_chunks_energy(const Audio &            audio,
++                                            const ChunkSpan &        span,
++                                            const ChunkerParams &    p,
++                                            std::vector<ChunkSpan> & out);
+ 
+ }  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index be030cb0..5a05b44f 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -20,6 +20,7 @@
+ #include "longform.h"
+ #include "text.h"
+ #include "transcribe-arch.h"
++#include "transcribe-audio.h"
+ #include "transcribe-backend.h"
+ #include "transcribe-batch-util.h"
+ #include "transcribe-debug.h"
+@@ -714,14 +715,15 @@ void fill_host_inputs(const EncoderGraph & eg, const HostEncoded & host, bool ha
+     set(eg.boundary_tap, HostEncoded::BoundaryTap);
+ }
+ 
+-// The mel features [n_mels, n_valid + 1] of one piece.
++// The mel features [n_mels, n_valid + 1] of one piece, `span` of `audio`.
+ transcribe_status compute_mel(const CohereV2Model * m,
+-                              const float *         pcm,
+-                              size_t                n_samples,
++                              const Audio &         audio,
++                              const ChunkSpan &     span,
+                               std::vector<float> &  mel,
+                               int &                 n_valid,
+                               int64_t &             us) {
+-    const HParams & hp = m->hparams;
++    const HParams & hp        = m->hparams;
++    const size_t    n_samples = span.end - span.start;
+     if (n_samples < static_cast<size_t>(2 * hp.fe_hop_length)) {
+         // Per-feature normalization needs >= 2 valid mel frames (variance /
+         // (L - 1)); the reference produces NaN features below that.
+@@ -729,8 +731,14 @@ transcribe_status compute_mel(const CohereV2Model * m,
+                 2 * hp.fe_hop_length);
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+-    const int64_t t_mel0 = ggml_time_us();
+-    int           n_mels = 0, T_mel = 0;
++    const int64_t      t_mel0 = ggml_time_us();
++    std::vector<float> buf;
++    const float *      pcm = audio.view(span.start, span.end, buf);
++    if (pcm == nullptr) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: could not read samples [%zu, %zu)", kTag, span.start, span.end);
++        return TRANSCRIBE_ERR_AUDIO_READ;
++    }
++    int n_mels = 0, T_mel = 0;
+     if (const auto st = m->mel->compute(pcm, n_samples, mel, n_mels, T_mel); st != TRANSCRIBE_OK) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: mel frontend failed (%s)", kTag, transcribe_status_string(st));
+         return st;
+@@ -746,11 +754,11 @@ transcribe_status compute_mel(const CohereV2Model * m,
+ }
+ 
+ // `host` is the piece as the host's encoder left it, or null to run the model's
+-// own on `pcm`.
++// own on `span` of `audio`.
+ transcribe_status encode_piece(CohereV2Session *     s,
+                                CohereV2Model *       m,
+-                               const float *         pcm,
+-                               size_t                n_samples,
++                               const Audio &         audio,
++                               const ChunkSpan &     span,
+                                const HostEncoded *   host,
+                                const EncodeOptions & opt,
+                                Encoded &             out) {
+@@ -758,7 +766,7 @@ transcribe_status encode_piece(CohereV2Session *     s,
+     if (host != nullptr) {
+         out.n_mel_valid = host->n_valid;
+         out.mel_us      = host->mel_us;
+-    } else if (const auto st = compute_mel(m, pcm, n_samples, s->mel_buf, out.n_mel_valid, out.mel_us);
++    } else if (const auto st = compute_mel(m, audio, span, s->mel_buf, out.n_mel_valid, out.mel_us);
+                st != TRANSCRIBE_OK) {
+         return st;
+     }
+@@ -1706,23 +1714,23 @@ struct SpanTimes {
+     int64_t dec_us = 0;
+ };
+ 
+-// malgyeol patch: spans of `pcm` to transcribe one after the other, and what
++// malgyeol patch: spans of `audio` to transcribe one after the other, and what
+ // they turn out to need heard again.
+ struct SpanList {
+-    const float *                pcm;
++    Audio                        audio;
+     std::vector<ChunkSpan>       spans;
+     std::unique_ptr<HostEncoder> host;  // null: the model's own encoder
+ 
+-    SpanList(CohereV2Session * s, const CohereV2Model * m, const float * pcm_, std::vector<ChunkSpan> spans_) :
+-        pcm(pcm_),
++    SpanList(CohereV2Session * s, const CohereV2Model * m, const Audio & audio_, std::vector<ChunkSpan> spans_) :
++        audio(audio_),
+         spans(std::move(spans_)) {
+         if (s->host_encoder.encode == nullptr) {
+             return;
+         }
+         host = std::make_unique<HostEncoder>(
+             s->host_encoder, m->hparams.enc_d_model, spans,
+-            [pcm_, m](const ChunkSpan & sp, HostEncoded & out) {
+-                out.status = compute_mel(m, pcm_ + sp.start, sp.end - sp.start, out.mel, out.n_valid, out.mel_us);
++            [audio_, m](const ChunkSpan & sp, HostEncoded & out) {
++                out.status = compute_mel(m, audio_, sp, out.mel, out.n_valid, out.mel_us);
+                 out.n_mels = m->hparams.n_mels;
+                 out.n_rows = subsample_length(out.n_valid + 1, m->hparams);
+             },
+@@ -1796,8 +1804,7 @@ transcribe_status transcribe_span(CohereV2Session *        s,
+     eo.dump          = dump;
+     eo.long_form     = long_form;
+     eo.parity_suffix = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
+-    transcribe_status st = encode_piece(s, m, list.pcm + sp.start, sp.end - sp.start,
+-                                        list.host != nullptr ? &host : nullptr, eo, enc);
++    transcribe_status st = encode_piece(s, m, list.audio, sp, list.host != nullptr ? &host : nullptr, eo, enc);
+     if (st != TRANSCRIBE_OK) {
+         return st;
+     }
+@@ -1889,17 +1896,21 @@ struct HeardSpan {
+ 
+ // Fills out.missed from `stretches`, in samples from the start of the span, and
+ // adds the windows to `again`.
+-void plan_rehearing(const HParams &                hp,
+-                    const std::vector<ChunkSpan> & stretches,
+-                    SpanList &                     again,
+-                    HeardSpan &                    out) {
++transcribe_status plan_rehearing(const HParams &                hp,
++                                 const std::vector<ChunkSpan> & stretches,
++                                 SpanList &                     again,
++                                 HeardSpan &                    out) {
+     ChunkerParams cp    = chunker_params(hp);
+     cp.max_audio_clip_s = k_rehear_clip_s;
+     const auto margin   = static_cast<size_t>(k_rehear_margin_s * static_cast<float>(cp.sample_rate));
+     for (size_t k = 0; k < stretches.size(); ++k) {
+-        const size_t from = stretches[k].start;
+-        const size_t to   = stretches[k].end;
+-        for (const ChunkSpan & sub : split_audio_chunks_energy(again.pcm + out.span.start + from, to - from, cp)) {
++        const size_t           from = stretches[k].start;
++        const ChunkSpan        stretch{ out.span.start + from, out.span.start + stretches[k].end };
++        std::vector<ChunkSpan> subs;
++        if (const auto st = split_audio_chunks_energy(again.audio, stretch, cp, subs); st != TRANSCRIBE_OK) {
++            return st;
++        }
++        for (const ChunkSpan & sub : subs) {
+             const size_t    begin = from + sub.start;
+             const size_t    end   = from + sub.end;
+             const ChunkSpan window{ out.span.start + begin - std::min(begin, margin),
+@@ -1910,6 +1921,7 @@ void plan_rehearing(const HParams &                hp,
+             out.missed.push_back({ { begin, end }, again.add(window), k, sub.start == 0 });
+         }
+     }
++    return TRANSCRIBE_OK;
+ }
+ 
+ // One span of `list`: transcribe_span(), and what it missed, whose windows go
+@@ -1931,10 +1943,7 @@ transcribe_status hear_span(CohereV2Session * s,
+         st != TRANSCRIBE_OK) {
+         return st;
+     }
+-    if (out.pr.align_error.empty()) {
+-        plan_rehearing(m->hparams, stretches, again, out);
+-    }
+-    return TRANSCRIBE_OK;
++    return out.pr.align_error.empty() ? plan_rehearing(m->hparams, stretches, again, out) : TRANSCRIBE_OK;
+ }
+ 
+ // Hears what `heard` missed again and puts the words in their places. Waits for
+@@ -2028,12 +2037,15 @@ transcribe_status redo_span(CohereV2Session *        s,
+                             SpanTimes &              times,
+                             SpanList &               again,
+                             std::vector<HeardSpan> & parts) {
+-    std::vector<ChunkSpan> subs = split_audio_chunks_energy(again.pcm + span.start, span.end - span.start, cp);
++    std::vector<ChunkSpan> subs;
++    if (const auto st = split_audio_chunks_energy(again.audio, span, cp, subs); st != TRANSCRIBE_OK) {
++        return st;
++    }
+     for (ChunkSpan & sub : subs) {
+         sub.start += span.start;
+         sub.end += span.start;
+     }
+-    SpanList list(s, m, again.pcm, std::move(subs));
++    SpanList list(s, m, again.audio, std::move(subs));
+     for (size_t i = 0; i < list.spans.size(); ++i) {
+         HeardSpan heard;
+         if (const auto st = hear_span(s, m, list, i, rc, DumpLevel::None, true, times, again, heard);
+@@ -2195,12 +2207,12 @@ transcribe_status close_piece(CohereV2Session * s,
+ // kept), or an error.
+ transcribe_status transcribe_one(CohereV2Session * s,
+                                  CohereV2Model *   m,
+-                                 const float *     pcm,
+-                                 size_t            n_samples,
++                                 const Audio &     audio,
+                                  const RunConfig & rc,
+                                  bool              allow_dumps) {
+-    const HParams &     hp = m->hparams;
+-    const ChunkerParams cp = chunker_params(hp);
++    const HParams &     hp        = m->hparams;
++    const ChunkerParams cp        = chunker_params(hp);
++    const size_t        n_samples = audio.size();
+ 
+     std::vector<ChunkSpan> spans;
+     bool                   long_form = false;
+@@ -2208,7 +2220,9 @@ transcribe_status transcribe_one(CohereV2Session * s,
+         spans.push_back({ 0, n_samples });
+     } else {
+         long_form = true;
+-        spans     = split_audio_chunks_energy(pcm, n_samples, cp);
++        if (const auto st = split_audio_chunks_energy(audio, { 0, n_samples }, cp, spans); st != TRANSCRIBE_OK) {
++            return st;
++        }
+         std::string desc;
+         for (const auto & sp : spans) {
+             desc += " [" + std::to_string(sp.start) + ", " + std::to_string(sp.end) + ")";
+@@ -2219,7 +2233,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     const DumpLevel dump = allow_dumps ? rc.dump : DumpLevel::None;
+ 
+     s->host_line.stop = false;
+-    SpanList                 list(s, m, pcm, spans);
++    SpanList                 list(s, m, audio, spans);
+     std::vector<PieceResult> pieces;
+     bool                     aborted = false;
+     transcribe_status        err     = TRANSCRIBE_OK;
+@@ -2313,11 +2327,10 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     return s->truncation_status();
+ }
+ 
+-transcribe_status run(transcribe_session *          session,
+-                      const float *                 pcm,
+-                      int                           n_samples,
+-                      const transcribe_run_params * params) {
+-    if (session == nullptr || pcm == nullptr || n_samples <= 0) {
++transcribe_status run_source(transcribe_session *          session,
++                             const Audio &                 audio,
++                             const transcribe_run_params * params) {
++    if (session == nullptr || audio.empty()) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+     auto * s = static_cast<CohereV2Session *>(session);
+@@ -2338,7 +2351,14 @@ transcribe_status run(transcribe_session *          session,
+         return st;
+     }
+     s->clear_result();
+-    return transcribe_one(s, m, pcm, static_cast<size_t>(n_samples), rc, /*allow_dumps=*/true);
++    return transcribe_one(s, m, audio, rc, /*allow_dumps=*/true);
++}
++
++transcribe_status run(transcribe_session *          session,
++                      const float *                 pcm,
++                      int                           n_samples,
++                      const transcribe_run_params * params) {
++    return run_source(session, Audio(pcm, n_samples), params);
+ }
+ 
+ // ---------------------------------------------------------------------------
+@@ -2421,7 +2441,8 @@ transcribe_status run_batch(transcribe_session *          session,
+         eo.heads             = rc.want_words();
+         const std::string sf = ".b" + std::to_string(b);
+         eo.parity_suffix     = sf.c_str();
+-        const auto st        = encode_piece(s, m, pcm[b], static_cast<size_t>(n_samples[b]), nullptr, eo, encs[b]);
++        const Audio audio(pcm[b], n_samples[b]);
++        const auto  st = encode_piece(s, m, audio, { 0, audio.size() }, nullptr, eo, encs[b]);
+         if (st != TRANSCRIBE_OK) {
+             results[b].status = st;
+             done[b]           = 1;
+@@ -2508,7 +2529,7 @@ transcribe_status run_batch(transcribe_session *          session,
+         s->clear_result();
+         s->was_truncated         = false;
+         s->stopped_on_repetition = false;
+-        const auto st = transcribe_one(s, m, pcm[b], static_cast<size_t>(n_samples[b]), rc, /*allow_dumps=*/false);
++        const auto st = transcribe_one(s, m, Audio(pcm[b], n_samples[b]), rc, /*allow_dumps=*/false);
+         any_trunc     = any_trunc || st == TRANSCRIBE_ERR_OUTPUT_TRUNCATED;
+         if (st == TRANSCRIBE_OK || s->has_result) {
+             results[b] = s->capture_result(st);
+@@ -2545,6 +2566,12 @@ extern const Arch arch = {
+     /* .stream_finalize  = */ nullptr,
+     /* .stream_reset     = */ nullptr,
+     /* .accepts_ext_kind = */ nullptr,
++    /* .run_validate     = */ nullptr,
++    /* .diarize          = */ nullptr,
++    /* .langid           = */ nullptr,
++    /* .vad              = */ nullptr,
++    /* .turn             = */ nullptr,
++    /* .run_source       = */ run_source,
+ };
+ 
+ }  // namespace transcribe::cohere_v2
+diff --git a/src/transcribe-arch.h b/src/transcribe-arch.h
+index 0bab3757..b9f2ecda 100644
+--- a/src/transcribe-arch.h
++++ b/src/transcribe-arch.h
+@@ -31,6 +31,8 @@ struct TurnOps;
+ //     model destructor); otherwise the Loader frees it on unwinding.
+ //   Cleanup is NOT in the trait: transcribe_model_free /
+ //     transcribe_session_free `delete` against the base virtual destructor.
++class Audio;  // transcribe-audio.h
++
+ struct Arch {
+     // The string compared against general.architecture in the GGUF KV.
+     // Must be a NUL-terminated string with static lifetime.
+@@ -145,6 +147,12 @@ struct Arch {
+     const LangidOps *  langid;
+     const VadOps *     vad;
+     const TurnOps *    turn;
++
++    // malgyeol patch: run() on audio that is read as it is needed; nullptr = not
++    // implemented.
++    transcribe_status (*run_source)(struct transcribe_session *   ctx,
++                                    const Audio &                 audio,
++                                    const transcribe_run_params * params);
+ };
+ 
+ // Look up an architecture by name. Returns nullptr if no registered
+diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
+index 36f40790..5741f3f5 100644
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -18,6 +18,7 @@
+ #include "transcribe-abi.h"
+ #include "transcribe-api-guard.h"
+ #include "transcribe-arch.h"
++#include "transcribe-audio.h"
+ #include "transcribe-batch-util.h"
+ #include "transcribe-log.h"
+ #include "transcribe-model.h"
+@@ -1392,8 +1393,7 @@ extern "C" transcribe_status transcribe_stream_get_text(const struct transcribe_
+ // gates and commits to replacing the result. The caller uses it to decide
+ // whether compute scratch needs releasing.
+ static transcribe_status run_one_inner(struct transcribe_session *          session,
+-                                       const float *                        pcm,
+-                                       int                                  n_samples,
++                                       const transcribe::Audio &            audio,
+                                        const struct transcribe_run_params * params,
+                                        bool *                               committed = nullptr) {
+     // Parameter-shape validation runs first and does not touch session
+@@ -1405,13 +1405,11 @@ static transcribe_status run_one_inner(struct transcribe_session *          sess
+     // replacement happens when the call is well-formed enough that
+     // the dispatcher is willing to dereference session. A call that
+     // isn't well-formed isn't considered to have "run".
+-    if (session == nullptr || pcm == nullptr) {
+-        return TRANSCRIBE_ERR_INVALID_ARG;
+-    }
++    //
+     // n_samples must be strictly positive, matching transcribe_stream_feed.
+     // There is no meaningful "transcribe zero samples" operation; a
+     // zero-length batch is treated as a caller error, not an empty run.
+-    if (n_samples <= 0) {
++    if (session == nullptr || audio.empty()) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+     // NULL params means "all defaults" (transcribe vs translate, no
+@@ -1531,11 +1529,17 @@ static transcribe_status run_one_inner(struct transcribe_session *          sess
+     // is no longer meaningfully in a streaming lifecycle.
+     session->stream_state          = TRANSCRIBE_STREAM_IDLE;
+ 
+-    if (session->model == nullptr || session->model->arch == nullptr || session->model->arch->run == nullptr) {
++    if (session->model == nullptr || session->model->arch == nullptr) {
+         return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
+     }
+-
+-    return session->model->arch->run(session, pcm, n_samples, params);
++    const transcribe::Arch & arch = *session->model->arch;
++    if (audio.pcm() == nullptr) {
++        return arch.run_source != nullptr ? arch.run_source(session, audio, params) : TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
++    if (arch.run == nullptr) {
++        return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
++    return arch.run(session, audio.pcm(), static_cast<int>(audio.size()), params);
+ }
+ 
+ static transcribe_status transcribe_run_impl(struct transcribe_session *          session,
+@@ -1563,7 +1567,23 @@ static transcribe_status transcribe_run_impl(struct transcribe_session *
+     // throw) always does.
+     transcribe::ScratchReleaseGuard scratch_release;
+     scratch_release.session = session;
+-    return run_one_inner(session, pcm, n_samples, params, &scratch_release.armed);
++    return run_one_inner(session, transcribe::Audio(pcm, n_samples), params, &scratch_release.armed);
++}
++
++// malgyeol patch: see transcribe.h. As transcribe_run_impl, but for the check
++// of the samples, which would read all of them.
++static transcribe_status transcribe_run_source_impl(struct transcribe_session *          session,
++                                                    transcribe_read_audio_callback       read,
++                                                    void *                               user_data,
++                                                    int                                  n_samples,
++                                                    const struct transcribe_run_params * params) {
++    const transcribe::Audio audio(read, user_data, n_samples);
++    if (session != nullptr && !audio.empty()) {
++        session->batch_results.clear();
++    }
++    transcribe::ScratchReleaseGuard scratch_release;
++    scratch_release.session = session;
++    return run_one_inner(session, audio, params, &scratch_release.armed);
+ }
+ 
+ // Batch run (offline)
+@@ -1725,8 +1745,10 @@ static transcribe_status transcribe_run_batch_impl(struct transcribe_session *
+     // a real run_batch() is forgone. run_one_inner re-validates the shared
+     // params (idempotent) before the family run().
+     session->batch_results.reserve(static_cast<size_t>(n));
+-    const transcribe_status batch_status = transcribe::run_batch_serial(
+-        session, pcm, n_samples, n, [&](const float * p, int ns) { return run_one_inner(session, p, ns, params); });
++    const transcribe_status batch_status =
++        transcribe::run_batch_serial(session, pcm, n_samples, n, [&](const float * p, int ns) {
++            return run_one_inner(session, transcribe::Audio(p, ns), params);
++        });
+ 
+     // On abort the loop can break early, leaving fewer than n entries;
+     // synthesize any missing slots so the result-set view always exposes n
+@@ -2414,6 +2436,16 @@ extern "C" transcribe_status transcribe_run(struct transcribe_session *
+     return api_guard_status("transcribe_run", [&] { return transcribe_run_impl(session, pcm, n_samples, params); });
+ }
+ 
++extern "C" transcribe_status transcribe_run_source(struct transcribe_session *          session,
++                                                   transcribe_read_audio_callback       read,
++                                                   void *                               user_data,
++                                                   int                                  n_samples,
++                                                   const struct transcribe_run_params * params) {
++    return api_guard_status("transcribe_run_source", [&] {
++        return transcribe_run_source_impl(session, read, user_data, n_samples, params);
++    });
++}
++
+ extern "C" transcribe_status transcribe_run_batch(struct transcribe_session *          session,
+                                                   const float * const *                pcm,
+                                                   const int *                          n_samples,
+diff --git a/src/transcribe-audio.h b/src/transcribe-audio.h
+new file mode 100644
+index 00000000..bc3ec27d
+--- /dev/null
++++ b/src/transcribe-audio.h
+@@ -0,0 +1,55 @@
++// transcribe-audio.h - malgyeol patch: the samples of one recording.
++//
++// INTERNAL. Either all of them in the caller's memory (transcribe_run) or read
++// from the caller as they are needed (transcribe_run_source), so that code which
++// works on spans does not have to know which.
++
++#pragma once
++
++#include "transcribe.h"
++
++#include <cstddef>
++#include <vector>
++
++namespace transcribe {
++
++class Audio {
++  public:
++    Audio(const float * pcm, int n_samples) : pcm_(pcm), size_(count(n_samples)) {}
++
++    Audio(transcribe_read_audio_callback read, void * user_data, int n_samples) :
++        read_(read),
++        user_data_(user_data),
++        size_(count(n_samples)) {}
++
++    size_t size() const { return size_; }
++
++    // True for what the API calls malformed: no samples or none to be had.
++    bool empty() const { return size_ == 0 || (pcm_ == nullptr && read_ == nullptr); }
++
++    // The whole recording, or null when it is read as it is needed.
++    const float * pcm() const { return pcm_; }
++
++    // The samples [begin, end), in the caller's memory or in `buf`, which holds
++    // them until it is used again. Null when the caller could not read them.
++    // Threads may call this at once, each with its own `buf`.
++    const float * view(size_t begin, size_t end, std::vector<float> & buf) const {
++        if (pcm_ != nullptr) {
++            return pcm_ + begin;
++        }
++        buf.resize(end - begin);
++        return read_(user_data_, static_cast<int64_t>(begin), static_cast<int64_t>(end - begin), buf.data()) ?
++                   buf.data() :
++                   nullptr;
++    }
++
++  private:
++    static size_t count(int n_samples) { return n_samples > 0 ? static_cast<size_t>(n_samples) : 0; }
++
++    const float *                  pcm_       = nullptr;
++    transcribe_read_audio_callback read_      = nullptr;
++    void *                         user_data_ = nullptr;
++    size_t                         size_      = 0;
++};
++
++}  // namespace transcribe
+diff --git a/src/transcribe.cpp b/src/transcribe.cpp
+index 60271c19..237abb2e 100644
+--- a/src/transcribe.cpp
++++ b/src/transcribe.cpp
+@@ -119,6 +119,8 @@ extern "C" const char * transcribe_status_string(int status) {
+             return "model does not serve the requested role";
+         case TRANSCRIBE_ERR_INPUT_TOO_SHORT:
+             return "input audio too short";
++        case TRANSCRIBE_ERR_AUDIO_READ:
++            return "the audio could not be read";
+         default:
+             return "unknown status";
+     }

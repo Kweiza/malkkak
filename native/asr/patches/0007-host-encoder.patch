@@ -1,0 +1,900 @@
+cohere_v2: run the encoder in the host
+
+transcribe_set_encoder hands the mel features of a batch of pieces to a host
+callback and takes back the encoder's output and the outputs of the two blocks
+the word-timestamp heads read, so the encoder can run on hardware ggml has no
+backend for (an NPU). Chunking, mel, decoder, heads, truncated pieces, aborts
+and the piece callback stay as they are. The next batch runs on its own thread
+while the decoder works on the one before. transcribe_model_load_params.no_encoder
+keeps the encoder's weights out of memory. Without either, every graph and every
+result is the same to the bit. Builds on 0001, 0005 and 0006.
+
+diff --git a/include/transcribe.h b/include/transcribe.h
+index 03b8bceb..1831dc41 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -1119,6 +1119,11 @@ TRANSCRIBE_API transcribe_device_t transcribe_model_device(const struct transcri
+  *          load, session inits refuse it (INVALID_ARG). A legacy .bin must be
+  *          complete (tensor table checked, bytes not read). Uses former
+  *          padding: initialise with transcribe_model_load_params_init.
++ *
++ * no_encoder: malgyeol patch: leaves the encoder's weights out of memory (they
++ *          are not mapped, read or copied, and may be missing from the file).
++ *          Runs then need transcribe_set_encoder. Implemented by
++ *          cohere_v2; other families ignore it.
+  */
+ struct transcribe_model_load_params {
+     uint64_t                   struct_size;
+@@ -1126,6 +1131,7 @@ struct transcribe_model_load_params {
+     transcribe_device_t        device;
+     bool                       no_mmap;
+     bool                       metadata_only;
++    bool                       no_encoder;
+ };
+ 
+ TRANSCRIBE_API void transcribe_model_load_params_init(struct transcribe_model_load_params * params);
+@@ -2017,6 +2023,53 @@ TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_sessi
+                                                          transcribe_alternatives_callback cb,
+                                                          void *                           user_data);
+ 
++/*
++ * malgyeol patch: an encoder run by the host, on hardware the library does not
++ * drive.
++ *
++ * The library cuts the audio, computes the mel features, and runs the decoder
++ * and the word-timestamp heads; the callback turns the features of a batch of
++ * pieces into the encoder's outputs. It is called on a thread of its own, one
++ * call at a time, for the batch after the one being decoded, so at most one
++ * batch runs ahead of the piece callback. A piece that is decoded again in
++ * shorter spans asks for those the same way.
++ *
++ * Returning false fails the run with TRANSCRIBE_ERR_BACKEND, after the pieces
++ * already encoded were decoded and reported. The callback should poll
++ * should_stop and return false early when it is true: the run ended (it was
++ * aborted or failed) and only waits for the callback to come back.
++ *
++ * Implemented by cohere_v2 (transcribe_run only).
++ */
++struct transcribe_encoder_piece {
++    const float * mel;      /* [n_mels, n_frames], one row per mel bin */
++    int32_t       n_mels;
++    int32_t       n_frames;
++    int32_t       n_valid;  /* frames of audio; the ones after them are zero */
++
++    /* Written by the host: [n_rows, d_model] each. */
++    int32_t n_rows;
++    int32_t d_model;
++    void *  encoded;      /* the encoder's output, its final norm included */
++    void *  ctc_tap;      /* output of the block the CTC head reads */
++    void *  boundary_tap; /* output of the block the word boundary head reads */
++};
++
++typedef bool (*transcribe_encoder_callback)(const struct transcribe_encoder_piece * pieces,
++                                            int32_t                                 n_pieces,
++                                            bool (*should_stop)(void * stop_data),
++                                            void * stop_data,
++                                            void * user_data);
++
++struct transcribe_encoder {
++    transcribe_encoder_callback encode; /* NULL: the model's own encoder */
++    void *                      user_data;
++    int32_t                     batch;  /* most pieces per call, at least 1 */
++    bool                        half;   /* outputs are IEEE half floats, not float */
++};
++
++TRANSCRIBE_API void transcribe_set_encoder(struct transcribe_session * session, struct transcribe_encoder encoder);
++
+ /*
+  * malgyeol patch: where the graph nodes of the last transcribe_run really ran,
+  * read back from the ggml scheduler after each compute. "accel" is every
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 1cd18848..5dbbd839 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -57,6 +57,7 @@ add_library(transcribe
+     arch/cohere_v2/capabilities.cpp
+     arch/cohere_v2/weights.cpp
+     arch/cohere_v2/encoder.cpp
++    arch/cohere_v2/host_encoder.cpp
+     arch/cohere_v2/decoder.cpp
+     arch/cohere_v2/longform.cpp
+     arch/cohere_v2/text.cpp
+diff --git a/src/arch/cohere_v2/cohere_v2.h b/src/arch/cohere_v2/cohere_v2.h
+index d171208f..acbd3ac3 100644
+--- a/src/arch/cohere_v2/cohere_v2.h
++++ b/src/arch/cohere_v2/cohere_v2.h
+@@ -21,6 +21,7 @@
+ 
+ #include "ggml-backend.h"
+ #include "ggml.h"
++#include "host_encoder.h"
+ #include "text.h"
+ #include "transcribe-backend.h"
+ #include "transcribe-load-common.h"
+@@ -92,6 +93,9 @@ struct CohereV2Model final : public transcribe_model {
+     // set at load (weights_are_quantized in model.cpp).
+     bool quantized_weights = false;
+ 
++    // malgyeol patch: false after transcribe_model_load_params.no_encoder.
++    bool has_encoder = true;
++
+     std::optional<transcribe::MelFrontend> mel;
+ 
+     CohereV2Model() = default;
+@@ -102,6 +106,8 @@ struct CohereV2Session final : public transcribe_session {
+     std::vector<float>                    mel_buf;
+     // Decoder caches, reused across runs / chunks (index = batch stream).
+     std::vector<std::unique_ptr<KvCache>> caches;
++    // malgyeol patch: between the encoders of a run (host_encoder.h).
++    HostLine                              host_line;
+ 
+     CohereV2Session() = default;
+     ~CohereV2Session() override;
+diff --git a/src/arch/cohere_v2/encoder.cpp b/src/arch/cohere_v2/encoder.cpp
+index d5db1f3b..2a798468 100644
+--- a/src/arch/cohere_v2/encoder.cpp
++++ b/src/arch/cohere_v2/encoder.cpp
+@@ -197,6 +197,28 @@ struct Builder {
+     }
+ };
+ 
++// malgyeol patch: what follows the blocks, whoever ran them.
++void build_outputs(Builder & bd, const Weights & w, ggml_tensor * fin, ggml_tensor * ctc_src, ggml_tensor * wbh_src);
++
++EncoderGraph build_host_encoder_graph(Builder & bd, const Weights & w) {
++    EncoderGraph & eg = bd.eg;
++    eg.T_full         = subsample_length(bd.cfg.n_mel_frames, bd.hp);
++    eg.T_valid        = subsample_length(bd.cfg.n_mel_valid, bd.hp);
++    const auto input  = [&](const char * name) {
++        ggml_tensor * t = ggml_new_tensor_2d(bd.ctx, GGML_TYPE_F32, bd.hp.enc_d_model, eg.T_full);
++        ggml_set_name(t, name);
++        ggml_set_input(t);
++        return t;
++    };
++    eg.encoded = input("enc.host.encoded");
++    if (bd.cfg.heads) {
++        eg.ctc_tap      = input("enc.host.ctc_tap");
++        eg.boundary_tap = input("enc.host.boundary_tap");
++    }
++    build_outputs(bd, w, eg.encoded, eg.ctc_tap, eg.boundary_tap);
++    return eg;
++}
++
+ }  // namespace
+ 
+ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HParams & hp, const EncoderConfig & cfg) {
+@@ -214,6 +236,9 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+     eg.mel_in = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, T_mel, hp.n_mels);
+     ggml_set_name(eg.mel_in, "enc.mel.in");
+     ggml_set_input(eg.mel_in);
++    if (cfg.from_host) {
++        return build_host_encoder_graph(bd, w);
++    }
+ 
+     // ---- Subsampling (M CohereAsrV2EncoderSubsamplingConv2D.forward) ----
+     // Image layout [W = freq, H = time, C, N] (torch (N, C, T, F)).
+@@ -417,12 +442,27 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+         }
+     }
+ 
+-    // Final RMSNorm (M CohereAsrV2Encoder.out_norm) and the decoder's
+-    // encoder projection (M CohereAsrV2Decoder.proj, no bias).
++    // Final RMSNorm (M CohereAsrV2Encoder.out_norm).
+     ggml_tensor * fin = bd.rms(x, w.enc_final_norm);
+     if (bd.keep(DumpLevel::Light) || (cfg.long_form && cfg.dump_level != DumpLevel::None)) {
+         bd.dump(fin, "enc.final");
+     }
++    build_outputs(bd, w, fin, ctc_src, wbh_src);
++    return eg;
++}
++
++namespace {
++
++void build_outputs(Builder & bd, const Weights & w, ggml_tensor * fin, ggml_tensor * ctc_src, ggml_tensor * wbh_src) {
++    ggml_context *        ctx     = bd.ctx;
++    const HParams &       hp      = bd.hp;
++    const EncoderConfig & cfg     = bd.cfg;
++    EncoderGraph &        eg      = bd.eg;
++    const int             L       = cfg.n_mel_valid;
++    const int             d       = hp.enc_d_model;
++    const int             t_valid = eg.T_valid;
++
++    // The decoder's encoder projection (M CohereAsrV2Decoder.proj, no bias).
+     eg.enc_dec_out = ggml_mul_mat(ctx, w.enc_dec_proj, fin);  // [D, T_full]
+     if (bd.keep(DumpLevel::Light)) {
+         bd.dump(eg.enc_dec_out, "enc_dec_proj.out");
+@@ -536,9 +576,10 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+     for (auto & kv : eg.dumps) {
+         ggml_build_forward_expand(eg.graph, kv.second);
+     }
+-    return eg;
+ }
+ 
++}  // namespace
++
+ void fill_encoder_inputs(const EncoderGraph & eg,
+                          const HParams &      hp,
+                          std::vector<float> * cos_keep,
+diff --git a/src/arch/cohere_v2/encoder.h b/src/arch/cohere_v2/encoder.h
+index 5c62c9f9..a8422e28 100644
+--- a/src/arch/cohere_v2/encoder.h
++++ b/src/arch/cohere_v2/encoder.h
+@@ -47,6 +47,9 @@ struct EncoderConfig {
+     // Pre-encode depthwise convs as ggml's direct op: on GPUs, and on the CPU
+     // for quantized files only (BF16 / F16 / F32 keep the im2col form there).
+     bool      dw_direct    = false;
++    // malgyeol patch: the blocks were run by the host. The graph starts at
++    // their outputs (EncoderGraph::encoded, ctc_tap, boundary_tap).
++    bool      from_host    = false;
+ };
+ 
+ struct EncoderGraph {
+@@ -62,6 +65,10 @@ struct EncoderGraph {
+     // padded frame) with the stage's valid length.
+     std::vector<ggml_tensor *> sub_masks;
+     std::vector<int>           sub_valid;
++    // [d, T_full], only with EncoderConfig::from_host.
++    ggml_tensor *              encoded      = nullptr;
++    ggml_tensor *              ctc_tap      = nullptr;  // heads
++    ggml_tensor *              boundary_tap = nullptr;  // heads
+ 
+     // Outputs.
+     ggml_tensor * enc_dec_out = nullptr;  // [D, T_full]
+diff --git a/src/arch/cohere_v2/host_encoder.cpp b/src/arch/cohere_v2/host_encoder.cpp
+new file mode 100644
+index 00000000..8f800aaa
+--- /dev/null
++++ b/src/arch/cohere_v2/host_encoder.cpp
+@@ -0,0 +1,118 @@
++// arch/cohere_v2/host_encoder.cpp - malgyeol patch, see host_encoder.h.
++
++#include "host_encoder.h"
++
++#include "ggml.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <utility>
++
++namespace transcribe::cohere_v2 {
++
++std::vector<float> HostEncoded::read(Tensor which, bool half) const {
++    const size_t       bytes = tensors.size() / Count;
++    const uint8_t *    from  = tensors.data() + bytes * which;
++    std::vector<float> out(bytes / (half ? sizeof(ggml_fp16_t) : sizeof(float)));
++    if (half) {
++        ggml_fp16_to_fp32_row(reinterpret_cast<const ggml_fp16_t *>(from), out.data(),
++                              static_cast<int64_t>(out.size()));
++    } else {
++        std::memcpy(out.data(), from, bytes);
++    }
++    return out;
++}
++
++HostEncoder::HostEncoder(const transcribe_encoder & host,
++                         int                        d_model,
++                         size_t                     n_spans,
++                         Features                   features,
++                         HostLine &                 line) :
++    host_(host),
++    d_model_(static_cast<size_t>(d_model)),
++    features_(std::move(features)),
++    line_(line),
++    spans_(n_spans) {}
++
++HostEncoder::~HostEncoder() {
++    if (batch_.valid()) {
++        line_.stop = true;
++        batch_.wait();
++    }
++}
++
++transcribe_status HostEncoder::take(size_t span, const std::function<bool()> & aborted, HostEncoded & out) {
++    while (n_ready_ <= span) {
++        if (!batch_.valid()) {
++            start_next();
++        }
++        while (batch_.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
++            if (aborted()) {
++                return TRANSCRIBE_ERR_ABORTED;
++            }
++        }
++        if (!batch_.get()) {
++            return aborted() ? TRANSCRIBE_ERR_ABORTED : TRANSCRIBE_ERR_BACKEND;
++        }
++        n_ready_ = n_started_;
++    }
++    if (!batch_.valid() && n_started_ < spans_.size()) {
++        start_next();
++    }
++    out = std::move(spans_[span]);
++    return out.status;
++}
++
++void HostEncoder::start_next() {
++    const size_t begin = n_started_;
++    const size_t end   = std::min(spans_.size(), begin + static_cast<size_t>(std::max(1, host_.batch)));
++    batch_             = std::async(std::launch::async, [this, begin, end] { return encode(begin, end); });
++    n_started_         = end;
++}
++
++bool HostEncoder::encode(size_t begin, size_t end) {
++    const std::lock_guard<std::mutex>     lock(line_.turn);
++    std::vector<transcribe_encoder_piece> pieces;
++    std::vector<HostEncoded *>            sent;
++    for (size_t i = begin; i < end; ++i) {
++        if (line_.stop) {
++            return false;
++        }
++        HostEncoded & e = spans_[i];
++        features_(i, e);
++        if (e.status != TRANSCRIBE_OK) {
++            continue;
++        }
++        const size_t bytes =
++            static_cast<size_t>(e.n_rows) * d_model_ * (host_.half ? sizeof(ggml_fp16_t) : sizeof(float));
++        e.tensors.resize(HostEncoded::Count * bytes);
++        transcribe_encoder_piece piece{};
++        piece.mel          = e.mel.data();
++        piece.n_mels       = e.n_mels;
++        piece.n_frames     = e.n_valid + 1;
++        piece.n_valid      = e.n_valid;
++        piece.n_rows       = e.n_rows;
++        piece.d_model      = static_cast<int32_t>(d_model_);
++        piece.encoded      = e.tensors.data() + bytes * HostEncoded::Encoded;
++        piece.ctc_tap      = e.tensors.data() + bytes * HostEncoded::CtcTap;
++        piece.boundary_tap = e.tensors.data() + bytes * HostEncoded::BoundaryTap;
++        pieces.push_back(piece);
++        sent.push_back(&e);
++    }
++    if (pieces.empty()) {
++        return true;
++    }
++    const int64_t t0 = ggml_time_us();
++    const auto    should_stop = [](void * stop) { return static_cast<const std::atomic<bool> *>(stop)->load(); };
++    if (!host_.encode(pieces.data(), static_cast<int32_t>(pieces.size()), should_stop, &line_.stop, host_.user_data)) {
++        return false;
++    }
++    const int64_t us = ggml_time_us() - t0;
++    for (HostEncoded * e : sent) {
++        e->enc_us = us / static_cast<int64_t>(sent.size());
++    }
++    return true;
++}
++
++}  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/host_encoder.h b/src/arch/cohere_v2/host_encoder.h
+new file mode 100644
+index 00000000..7c51a08e
+--- /dev/null
++++ b/src/arch/cohere_v2/host_encoder.h
+@@ -0,0 +1,83 @@
++// arch/cohere_v2/host_encoder.h - malgyeol patch: feeds the spans of a run to
++// the host's encoder (transcribe_set_encoder), one batch ahead of the decoder.
++//
++// INTERNAL to src/arch/cohere_v2/.
++
++#pragma once
++
++#include "transcribe.h"
++
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <future>
++#include <mutex>
++#include <vector>
++
++namespace transcribe::cohere_v2 {
++
++// One span on its way through the host.
++struct HostEncoded {
++    transcribe_status status = TRANSCRIBE_OK;  // of the features; a span without any does not go to the host
++
++    // The features, filled by HostEncoder::Features.
++    std::vector<float> mel;          // [n_mels, n_valid + 1] row-major
++    int                n_mels  = 0;
++    int                n_valid = 0;  // L
++    int                n_rows  = 0;  // T_full
++    int64_t            mel_us  = 0;
++
++    // The host's answer.
++    enum Tensor { Encoded, CtcTap, BoundaryTap, Count };
++
++    std::vector<uint8_t> tensors;     // the Count of them, [n_rows, d_model] each
++    int64_t              enc_us = 0;  // the span's share of its batch
++
++    // One tensor as float.
++    std::vector<float> read(Tensor which, bool half) const;
++};
++
++// What the encoders of one run share. They overlap: a piece is decoded again
++// while the next batch runs.
++struct HostLine {
++    std::mutex        turn;           // held during a batch: calls to the host never overlap
++    std::atomic<bool> stop{ false };  // the run ended; every batch gives up
++};
++
++// The spans are taken in order. The batch of the first one is waited for; from
++// then on the next batch runs while the spans before it are decoded.
++class HostEncoder {
++  public:
++    using Features = std::function<void(size_t span, HostEncoded & out)>;
++
++    HostEncoder(const transcribe_encoder & host, int d_model, size_t n_spans, Features features, HostLine & line);
++    // A batch still in flight means that the run ended early. Tells every batch
++    // of the run to stop (this one may be waiting for its turn behind another),
++    // and waits for its own.
++    ~HostEncoder();
++
++    HostEncoder(const HostEncoder &)             = delete;
++    HostEncoder & operator=(const HostEncoder &) = delete;
++
++    // OK, the status of the span's features, ABORTED when `aborted` says so, or
++    // ERR_BACKEND when the host failed.
++    transcribe_status take(size_t span, const std::function<bool()> & aborted, HostEncoded & out);
++
++    bool half() const { return host_.half; }
++
++  private:
++    void start_next();
++    bool encode(size_t begin, size_t end);
++
++    const transcribe_encoder host_;
++    const size_t             d_model_;
++    const Features           features_;
++    HostLine &               line_;
++    std::vector<HostEncoded> spans_;
++    size_t                   n_started_ = 0;  // spans given to a batch
++    size_t                   n_ready_   = 0;  // spans whose batch came back
++    std::future<bool>        batch_;          // the one in flight; last, so it is gone before what it uses
++};
++
++}  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index 26195acd..efff1585 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -14,6 +14,7 @@
+ #include "ggml-backend.h"
+ #include "ggml.h"
+ #include "gguf.h"
++#include "host_encoder.h"
+ #include "longform.h"
+ #include "text.h"
+ #include "transcribe-arch.h"
+@@ -395,8 +396,25 @@ transcribe_status load_header(Loader &                             loader,
+     return TRANSCRIBE_OK;
+ }
+ 
++// malgyeol patch: drops the encoder's tensors from what will be loaded.
++transcribe_status drop_encoder(ggml_context *& ctx_meta) {
++    ggml_context * rest = ggml_init({ ggml_get_mem_size(ctx_meta), nullptr, true });
++    if (rest == nullptr) {
++        return TRANSCRIBE_ERR_OOM;
++    }
++    for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta); t != nullptr; t = ggml_get_next_tensor(ctx_meta, t)) {
++        if (!is_encoder_weight(t->name)) {
++            ggml_set_name(ggml_dup_tensor(rest, t), t->name);
++        }
++    }
++    ggml_free(ctx_meta);
++    ctx_meta = rest;
++    return TRANSCRIBE_OK;
++}
++
+ transcribe_status load_weights(Loader & loader, const transcribe_model_load_params * params, transcribe_model * model) {
+-    auto * m = static_cast<CohereV2Model *>(model);
++    auto * m         = static_cast<CohereV2Model *>(model);
++    m->has_encoder   = params == nullptr || !params->no_encoder;
+ 
+     // Mel frontend (the reference CohereAsrFeatureExtractor, dither off).
+     {
+@@ -433,7 +451,13 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+     if (gguf_data == nullptr) {
+         return TRANSCRIBE_ERR_GGUF;
+     }
+-    if (const auto st = build_weights(m->ctx_meta, m->hparams, m->weights); st != TRANSCRIBE_OK) {
++    if (const auto st = m->has_encoder ? build_encoder_weights(m->ctx_meta, m->hparams, m->weights) :
++                                         drop_encoder(m->ctx_meta);
++        st != TRANSCRIBE_OK) {
++        gguf_free(gguf_data);
++        return st;
++    }
++    if (const auto st = build_decoder_weights(m->ctx_meta, m->hparams, m->weights); st != TRANSCRIBE_OK) {
+         gguf_free(gguf_data);
+         return st;
+     }
+@@ -460,8 +484,10 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+     if (const auto st = promote_weights_to_f32(*m); st != TRANSCRIBE_OK) {
+         return st;
+     }
+-    if (const auto st = prepare_batch_norm(*m); st != TRANSCRIBE_OK) {
+-        return st;
++    if (m->has_encoder) {
++        if (const auto st = prepare_batch_norm(*m); st != TRANSCRIBE_OK) {
++            return st;
++        }
+     }
+     if (const auto st = pack_weights(*m); st != TRANSCRIBE_OK) {
+         return st;
+@@ -672,12 +698,26 @@ struct EncodeOptions {
+     const char * parity_suffix = nullptr;
+ };
+ 
+-transcribe_status encode_piece(CohereV2Session *     s,
+-                               CohereV2Model *       m,
+-                               const float *         pcm,
+-                               size_t                n_samples,
+-                               const EncodeOptions & opt,
+-                               Encoded &             out) {
++// malgyeol patch: the host's outputs into the graph that starts at them.
++void fill_host_inputs(const EncoderGraph & eg, const HostEncoded & host, bool half) {
++    const auto set = [&](ggml_tensor * t, HostEncoded::Tensor which) {
++        if (t != nullptr) {
++            const std::vector<float> values = host.read(which, half);
++            ggml_backend_tensor_set(t, values.data(), 0, values.size() * sizeof(float));
++        }
++    };
++    set(eg.encoded, HostEncoded::Encoded);
++    set(eg.ctc_tap, HostEncoded::CtcTap);
++    set(eg.boundary_tap, HostEncoded::BoundaryTap);
++}
++
++// The mel features [n_mels, n_valid + 1] of one piece.
++transcribe_status compute_mel(const CohereV2Model * m,
++                              const float *         pcm,
++                              size_t                n_samples,
++                              std::vector<float> &  mel,
++                              int &                 n_valid,
++                              int64_t &             us) {
+     const HParams & hp = m->hparams;
+     if (n_samples < static_cast<size_t>(2 * hp.fe_hop_length)) {
+         // Per-feature normalization needs >= 2 valid mel frames (variance /
+@@ -688,17 +728,39 @@ transcribe_status encode_piece(CohereV2Session *     s,
+     }
+     const int64_t t_mel0 = ggml_time_us();
+     int           n_mels = 0, T_mel = 0;
+-    if (const auto st = m->mel->compute(pcm, n_samples, s->mel_buf, n_mels, T_mel); st != TRANSCRIBE_OK) {
++    if (const auto st = m->mel->compute(pcm, n_samples, mel, n_mels, T_mel); st != TRANSCRIBE_OK) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: mel frontend failed (%s)", kTag, transcribe_status_string(st));
+         return st;
+     }
+-    out.mel_us      = ggml_time_us() - t_mel0;
+-    out.n_mel_valid = static_cast<int>(n_samples / static_cast<size_t>(hp.fe_hop_length));
+-    if (n_mels != hp.n_mels || T_mel != out.n_mel_valid + 1) {
++    us      = ggml_time_us() - t_mel0;
++    n_valid = static_cast<int>(n_samples / static_cast<size_t>(hp.fe_hop_length));
++    if (n_mels != hp.n_mels || T_mel != n_valid + 1) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: unexpected mel shape [%d, %d] for %zu samples", kTag, n_mels, T_mel,
+                 n_samples);
+         return TRANSCRIBE_ERR_BACKEND;
+     }
++    return TRANSCRIBE_OK;
++}
++
++// `host` is the piece as the host's encoder left it, or null to run the model's
++// own on `pcm`.
++transcribe_status encode_piece(CohereV2Session *     s,
++                               CohereV2Model *       m,
++                               const float *         pcm,
++                               size_t                n_samples,
++                               const HostEncoded *   host,
++                               const EncodeOptions & opt,
++                               Encoded &             out) {
++    const HParams & hp = m->hparams;
++    if (host != nullptr) {
++        out.n_mel_valid = host->n_valid;
++        out.mel_us      = host->mel_us;
++    } else if (const auto st = compute_mel(m, pcm, n_samples, s->mel_buf, out.n_mel_valid, out.mel_us);
++               st != TRANSCRIBE_OK) {
++        return st;
++    }
++    const std::vector<float> & mel   = host != nullptr ? host->mel : s->mel_buf;
++    const int                  T_mel = out.n_mel_valid + 1;
+ #ifdef TRANSCRIBE_ENABLE_VALIDATION_HOOKS
+     // Validation hook (compiled in only with -DTRANSCRIBE_ENABLE_VALIDATION_HOOKS):
+     // TRANSCRIBE_MEL_FROM_REF=<ref dir> replaces the C++ mel of a single-piece
+@@ -727,8 +789,7 @@ transcribe_status encode_piece(CohereV2Session *     s,
+         (opt.long_form && opt.dump != DumpLevel::None) || (!opt.long_form && opt.dump >= DumpLevel::Light);
+     if (dump_mel) {
+         const long long shape[2] = { hp.n_mels, T_mel };
+-        transcribe::debug::dump_host_f32("enc.mel.in", s->mel_buf.data(), static_cast<long long>(s->mel_buf.size()),
+-                                         shape, 2, kTag);
++        transcribe::debug::dump_host_f32("enc.mel.in", mel.data(), static_cast<long long>(mel.size()), shape, 2, kTag);
+     }
+ 
+     if (const auto st = new_compute_ctx(s, 65536, 32768); st != TRANSCRIBE_OK) {
+@@ -748,6 +809,7 @@ transcribe_status encode_piece(CohereV2Session *     s,
+                   k == BackendKind::Sycl || k == BackendKind::OtherGpu;
+     }
+     cfg.dw_direct   = cfg.gpu || m->quantized_weights;
++    cfg.from_host   = host != nullptr;
+     EncoderGraph eg = build_encoder_graph(s->compute_ctx, m->weights, hp, cfg);
+     out.T_full      = eg.T_full;
+     out.T_valid     = eg.T_valid;
+@@ -770,14 +832,20 @@ transcribe_status encode_piece(CohereV2Session *     s,
+     if (const auto st = alloc_and_compute(
+             s, eg.graph,
+             [&]() {
+-                ggml_backend_tensor_set(eg.mel_in, s->mel_buf.data(), 0, s->mel_buf.size() * sizeof(float));
+-                fill_encoder_inputs(eg, hp, dump_rope ? &cos_tab : nullptr, dump_rope ? &sin_tab : nullptr);
++                if (host == nullptr || opt.heads) {  // without the heads the mel is not in the host's graph
++                    ggml_backend_tensor_set(eg.mel_in, mel.data(), 0, mel.size() * sizeof(float));
++                }
++                if (host == nullptr) {
++                    fill_encoder_inputs(eg, hp, dump_rope ? &cos_tab : nullptr, dump_rope ? &sin_tab : nullptr);
++                } else {
++                    fill_host_inputs(eg, *host, s->host_encoder.half);
++                }
+             },
+             "encoder");
+         st != TRANSCRIBE_OK) {
+         return st;
+     }
+-    out.enc_us = ggml_time_us() - t_enc0;
++    out.enc_us = ggml_time_us() - t_enc0 + (host != nullptr ? host->enc_us : 0);
+ 
+     const int D = hp.dec_d_model;
+     out.enc_dec.resize(static_cast<size_t>(D) * out.T_valid);
+@@ -792,7 +860,7 @@ transcribe_status encode_piece(CohereV2Session *     s,
+         out.wbh.clear();
+     }
+ 
+-    if (dump_rope) {
++    if (dump_rope && host == nullptr) {
+         const long long shape[2] = { out.T_full, hp.enc_head_dim };
+         transcribe::debug::dump_host_f32("enc.rope.cos", cos_tab.data(), static_cast<long long>(cos_tab.size()), shape,
+                                          2, kTag);
+@@ -1656,26 +1724,61 @@ struct SpanTimes {
+     int64_t dec_us = 0;
+ };
+ 
++// malgyeol patch: spans of `pcm` to transcribe one after the other.
++struct SpanList {
++    const float *                pcm;
++    std::vector<ChunkSpan>       spans;
++    std::unique_ptr<HostEncoder> host;  // null: the model's own encoder
++
++    SpanList(CohereV2Session * s, const CohereV2Model * m, const float * pcm_, std::vector<ChunkSpan> spans_) :
++        pcm(pcm_),
++        spans(std::move(spans_)) {
++        if (s->host_encoder.encode == nullptr) {
++            return;
++        }
++        host = std::make_unique<HostEncoder>(
++            s->host_encoder, m->hparams.enc_d_model, spans.size(),
++            [this, m](size_t i, HostEncoded & out) {
++                const ChunkSpan & sp = spans[i];
++                out.status = compute_mel(m, pcm + sp.start, sp.end - sp.start, out.mel, out.n_valid, out.mel_us);
++                out.n_mels = m->hparams.n_mels;
++                out.n_rows = subsample_length(out.n_valid + 1, m->hparams);
++            },
++            s->host_line);
++    }
++
++    SpanList(const SpanList &)             = delete;  // `host` holds a pointer to this
++    SpanList & operator=(const SpanList &) = delete;
++};
++
+ // One span of audio through the encoder, the decoder and the word alignment.
+ // Returns OK (`pr.truncated` tells whether the text reached the cap),
+ // ABORTED, or an error.
+ transcribe_status transcribe_span(CohereV2Session * s,
+                                   CohereV2Model *   m,
+-                                  const float *     pcm,
+-                                  const ChunkSpan & sp,
++                                  SpanList &        list,
++                                  size_t            index,
+                                   const RunConfig & rc,
+                                   DumpLevel         dump,
+                                   bool              long_form,
+                                   SpanTimes &       times,
+                                   PieceResult &     pr) {
+-    pr.n_mel_valid = static_cast<int>((sp.end - sp.start) / static_cast<size_t>(m->hparams.fe_hop_length));
++    const ChunkSpan & sp = list.spans[index];
++    pr.n_mel_valid       = static_cast<int>((sp.end - sp.start) / static_cast<size_t>(m->hparams.fe_hop_length));
++    HostEncoded host;
++    if (list.host != nullptr) {
++        if (const auto st = list.host->take(index, [s] { return s->poll_abort(); }, host); st != TRANSCRIBE_OK) {
++            return st;
++        }
++    }
+     Encoded       enc;
+     EncodeOptions eo;
+     eo.heads         = rc.want_words() || (dump >= (long_form ? DumpLevel::Decoder : DumpLevel::Light));
+     eo.dump          = dump;
+     eo.long_form     = long_form;
+     eo.parity_suffix = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
+-    transcribe_status st = encode_piece(s, m, pcm + sp.start, sp.end - sp.start, eo, enc);
++    transcribe_status st = encode_piece(s, m, list.pcm + sp.start, sp.end - sp.start,
++                                        list.host != nullptr ? &host : nullptr, eo, enc);
+     if (st != TRANSCRIBE_OK) {
+         return st;
+     }
+@@ -1746,11 +1849,16 @@ transcribe_status redo_span(CohereV2Session *     s,
+                             const RunConfig &     rc,
+                             SpanTimes &           times,
+                             PieceResult &         piece) {
+-    for (ChunkSpan sub : split_audio_chunks_energy(pcm + span.start, span.end - span.start, cp)) {
++    std::vector<ChunkSpan> subs = split_audio_chunks_energy(pcm + span.start, span.end - span.start, cp);
++    for (ChunkSpan & sub : subs) {
+         sub.start += span.start;
+         sub.end += span.start;
+-        PieceResult pr;
+-        if (const auto st = transcribe_span(s, m, pcm, sub, rc, DumpLevel::None, true, times, pr);
++    }
++    SpanList list(s, m, pcm, std::move(subs));
++    for (size_t i = 0; i < list.spans.size(); ++i) {
++        const ChunkSpan & sub = list.spans[i];
++        PieceResult       pr;
++        if (const auto st = transcribe_span(s, m, list, i, rc, DumpLevel::None, true, times, pr);
+             st != TRANSCRIBE_OK) {
+             return st;
+         }
+@@ -1858,6 +1966,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     }
+     const DumpLevel dump = allow_dumps ? rc.dump : DumpLevel::None;
+ 
++    s->host_line.stop = false;
++    SpanList                 list(s, m, pcm, spans);
+     std::vector<PieceResult> pieces;
+     bool                     aborted = false;
+     transcribe_status        err     = TRANSCRIBE_OK;
+@@ -1875,7 +1985,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+             const std::string pfx = "chunk." + std::to_string(ci) + ".";
+             transcribe::debug::push_name_prefix(pfx.c_str());
+         }
+-        transcribe_status st = transcribe_span(s, m, pcm, sp, rc, dump, long_form, times, pr);
++        transcribe_status st = transcribe_span(s, m, list, ci, rc, dump, long_form, times, pr);
+         if (long_form && dump != DumpLevel::None) {
+             transcribe::debug::pop_name_prefix();
+         }
+@@ -1945,6 +2055,10 @@ transcribe_status run(transcribe_session *          session,
+     if (m == nullptr || m->plan.scheduler_list.empty() || !m->mel.has_value()) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
++    if (!m->has_encoder && s->host_encoder.encode == nullptr) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: the model was loaded without its encoder and the host set none", kTag);
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
+     if (s->poll_abort()) {
+         return TRANSCRIBE_ERR_ABORTED;
+     }
+@@ -1978,6 +2092,9 @@ transcribe_status run_batch(transcribe_session *          session,
+     if (m == nullptr || m->plan.scheduler_list.empty() || !m->mel.has_value()) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
++    if (s->host_encoder.encode != nullptr || !m->has_encoder) {
++        return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
+     transcribe::debug::init();
+     RunConfig rc;
+     if (const auto st = make_run_config(s, m, params, rc); st != TRANSCRIBE_OK) {
+@@ -2038,7 +2155,7 @@ transcribe_status run_batch(transcribe_session *          session,
+         eo.heads             = rc.want_words();
+         const std::string sf = ".b" + std::to_string(b);
+         eo.parity_suffix     = sf.c_str();
+-        const auto st        = encode_piece(s, m, pcm[b], static_cast<size_t>(n_samples[b]), eo, encs[b]);
++        const auto st        = encode_piece(s, m, pcm[b], static_cast<size_t>(n_samples[b]), nullptr, eo, encs[b]);
+         if (st != TRANSCRIBE_OK) {
+             results[b].status = st;
+             done[b]           = 1;
+diff --git a/src/arch/cohere_v2/weights.cpp b/src/arch/cohere_v2/weights.cpp
+index 1535faed..415c10f1 100644
+--- a/src/arch/cohere_v2/weights.cpp
++++ b/src/arch/cohere_v2/weights.cpp
+@@ -442,7 +442,11 @@ std::vector<ggml_tensor **> Weights::all_slots() {
+     return s;
+ }
+ 
+-transcribe_status build_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w) {
++bool is_encoder_weight(const char * name) {
++    return std::strncmp(name, "enc.", 4) == 0;
++}
++
++transcribe_status build_encoder_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w) {
+     if (ctx_meta == nullptr) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+@@ -452,13 +456,6 @@ transcribe_status build_weights(ggml_context * ctx_meta, const HParams & hp, Wei
+     const int64_t ff   = hp.enc_d_ff;
+     const int64_t hd   = hp.enc_head_dim;
+     const int64_t kc   = hp.enc_conv_kernel;
+-    const int64_t D    = hp.dec_d_model;
+-    const int64_t qd   = static_cast<int64_t>(hp.dec_n_heads) * hp.dec_head_dim;
+-    const int64_t kvd  = static_cast<int64_t>(hp.dec_n_kv_heads) * hp.dec_head_dim;
+-    const int64_t dhd  = hp.dec_head_dim;
+-    const int64_t dff  = hp.dec_d_ff;
+-    const int64_t V    = hp.vocab_size;
+-    const int64_t H    = hp.wbh_hidden;
+     int64_t       freq = hp.n_mels;
+     for (int s = 0; s < hp.sub_n_stages; ++s) {
+         freq = (freq + 2 * ((k - 1) / 2) - k) / hp.sub_stride + 1;
+@@ -530,6 +527,21 @@ transcribe_status build_weights(ggml_context * ctx_meta, const HParams & hp, Wei
+         GET_F32(b.conv_bn_rv, lname("enc.blocks.%d.conv.bn.running_var", i), d);
+     }
+     GET_F32(w.enc_final_norm, "enc.final_norm.weight", d);
++    return TRANSCRIBE_OK;
++}
++
++transcribe_status build_decoder_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w) {
++    if (ctx_meta == nullptr) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++    const int64_t d   = hp.enc_d_model;
++    const int64_t D   = hp.dec_d_model;
++    const int64_t qd  = static_cast<int64_t>(hp.dec_n_heads) * hp.dec_head_dim;
++    const int64_t kvd = static_cast<int64_t>(hp.dec_n_kv_heads) * hp.dec_head_dim;
++    const int64_t dhd = hp.dec_head_dim;
++    const int64_t dff = hp.dec_d_ff;
++    const int64_t V   = hp.vocab_size;
++    const int64_t H   = hp.wbh_hidden;
+ 
+     // ----- decoder -----
+     GET_LIN(w.enc_dec_proj, "enc_dec_proj.weight", d, D);
+diff --git a/src/arch/cohere_v2/weights.h b/src/arch/cohere_v2/weights.h
+index 4b60ccba..65fc87cb 100644
+--- a/src/arch/cohere_v2/weights.h
++++ b/src/arch/cohere_v2/weights.h
+@@ -238,6 +238,12 @@ struct Weights {
+     std::vector<ggml_tensor **> all_slots();
+ };
+ 
+-transcribe_status build_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w);
++// malgyeol patch: the encoder's weights apart from the rest, for models whose
++// encoder is run by the host.
++transcribe_status build_encoder_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w);
++transcribe_status build_decoder_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w);
++
++// Whether build_encoder_weights takes the tensor of this name.
++bool is_encoder_weight(const char * name);
+ 
+ }  // namespace transcribe::cohere_v2
+diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
+index d0984e1e..4c643163 100644
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -923,6 +923,13 @@ extern "C" void transcribe_set_alternatives_callback(struct transcribe_session *
+     session->alternatives_userdata = user_data;
+ }
+ 
++extern "C" void transcribe_set_encoder(struct transcribe_session * session, struct transcribe_encoder encoder) {
++    if (session == nullptr) {
++        return;
++    }
++    session->host_encoder = encoder;
++}
++
+ extern "C" void transcribe_get_placement(const struct transcribe_session * session, struct transcribe_placement * out) {
+     if (session == nullptr || out == nullptr) {
+         return;
+diff --git a/src/transcribe-session-core.h b/src/transcribe-session-core.h
+index 6cf0de4b..215e7a72 100644
+--- a/src/transcribe-session-core.h
++++ b/src/transcribe-session-core.h
+@@ -73,6 +73,9 @@ struct SessionCore {
+     transcribe_alternatives_callback alternatives_cb       = nullptr;
+     void *                           alternatives_userdata = nullptr;
+ 
++    // malgyeol patch: see transcribe_set_encoder.
++    transcribe_encoder host_encoder = {};
++
+     // Per-run ggml compute scratch, owned by the base so every family
+     // releases it the same way and none can forget to: the backend
+     // scheduler (whose graph allocator only ever grows) and the no_alloc
+diff --git a/src/transcribe.cpp b/src/transcribe.cpp
+index 40567868..60271c19 100644
+--- a/src/transcribe.cpp
++++ b/src/transcribe.cpp
+@@ -1082,7 +1082,7 @@ static transcribe_status transcribe_model_load_file_impl(const char *
+     transcribe_model_load_params_init(&params_view);
+     std::memcpy(&params_view, params,
+                 static_cast<size_t>(std::min<uint64_t>(params->struct_size, sizeof(params_view))));
+-    for (bool * flag : { &params_view.no_mmap, &params_view.metadata_only }) {
++    for (bool * flag : { &params_view.no_mmap, &params_view.metadata_only, &params_view.no_encoder }) {
+         unsigned char raw = 0;
+         std::memcpy(&raw, flag, sizeof(raw));
+         *flag = raw != 0;

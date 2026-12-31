@@ -1,0 +1,391 @@
+cohere_v2: decode a truncated piece again in shorter spans
+
+A piece that reaches the 512-token sequence cap is a greedy decoder stuck
+repeating itself; the reference generate() gets stuck on the same audio. Only
+such pieces are decoded again, in spans half as long cut by the chunker's own
+rule, halving again (down to 4 s) the ones that reach the cap once more. Tokens
+are never edited: a span that never ends by itself is reported as truncated and
+stays out of the piece's text and words. The text of the first attempt and the
+spans are handed to the piece callback. Builds on 0001.
+
+diff --git a/include/transcribe.h b/include/transcribe.h
+index 936b910a..be920003 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -1915,6 +1915,15 @@ TRANSCRIBE_API void transcribe_set_abort_callback(struct transcribe_session * se
+                                                   transcribe_abort_callback   cb,
+                                                   void *                      user_data);
+ 
++/* malgyeol patch: one span of a transcribe_piece that was decoded again. */
++struct transcribe_piece_part {
++    int64_t      begin_sample;
++    int64_t      end_sample;
++    const char * text;
++    int32_t      n_words;   /* how many of the piece's words, in order; 0 with a text when alignment failed */
++    bool         truncated; /* hit the cap again; not part of the piece's text and words */
++};
++
+ /*
+  * malgyeol patch: piece callback.
+  *
+@@ -1936,6 +1945,16 @@ struct transcribe_piece {
+     const struct transcribe_word * words;
+     int32_t                        n_words;
+     bool                           truncated; /* hit the output token cap */
++
++    /*
++     * A piece that hit the cap is decoded again in shorter spans. Then text and
++     * words come from the spans that ended by themselves, truncated is true only
++     * when some span did not, first_text is the text of the first attempt, and
++     * parts are the spans, in order, covering the piece. Otherwise NULL and 0.
++     */
++    const char *                         first_text;
++    const struct transcribe_piece_part * parts;
++    int32_t                              n_parts;
+ };
+ 
+ typedef void (*transcribe_piece_callback)(const struct transcribe_piece * piece, void * user_data);
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index 0efd0eea..11b219d2 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -36,6 +36,7 @@
+ #include <fstream>
+ #include <functional>
+ #include <initializer_list>
++#include <iterator>
+ #include <memory>
+ #include <string>
+ #include <type_traits>
+@@ -1101,6 +1102,14 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+ // Results
+ // ---------------------------------------------------------------------------
+ 
++// malgyeol patch: one span of a piece that was decoded again.
++struct PiecePart {
++    ChunkSpan   span;  // samples of the whole input
++    std::string text;
++    size_t      n_words   = 0;  // of the piece's words; 0 with a text when alignment failed
++    bool        truncated = false;
++};
++
+ // One decoded piece of audio (the whole input, or one long-form chunk).
+ struct PieceResult {
+     std::string              text;   // stripped
+@@ -1108,6 +1117,10 @@ struct PieceResult {
+     std::string              align_error;
+     int                      n_mel_valid = 0;
+     bool                     truncated   = false;
++
++    // malgyeol patch: set when the piece was decoded again (redo_truncated).
++    std::string            first_text;
++    std::vector<PiecePart> parts;
+ };
+ 
+ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
+@@ -1132,15 +1145,13 @@ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, boo
+     }
+ }
+ 
+-// Joins pieces into the session's result slot (or a ResultSet; same member
+-// names): P decode(audio_chunk_index) / _reassemble_chunk_texts and
+-// align_word_timestamps(audio_chunk_index).
+-template <typename Result>
+-void assemble_result(CohereV2Model * m, const RunConfig & rc, const std::vector<PieceResult> & pieces, Result & out) {
+-    const HParams &          hp = m->hparams;
++// P _reassemble_chunk_texts: skips empty texts; no separator in the languages
++// written without spaces. `Item` is anything with a `text`.
++template <typename Item>
++std::string join_texts(const HParams & hp, const RunConfig & rc, const std::vector<Item> & items) {
+     std::vector<std::string> texts;
+     std::string              concat;
+-    for (const auto & p : pieces) {
++    for (const auto & p : items) {
+         if (!p.text.empty()) {
+             texts.push_back(p.text);
+             concat += p.text;
+@@ -1160,6 +1171,16 @@ void assemble_result(CohereV2Model * m, const RunConfig & rc, const std::vector<
+         }
+         full += texts[i];
+     }
++    return full;
++}
++
++// Joins pieces into the session's result slot (or a ResultSet; same member
++// names): P decode(audio_chunk_index) / _reassemble_chunk_texts and
++// align_word_timestamps(audio_chunk_index).
++template <typename Result>
++void assemble_result(CohereV2Model * m, const RunConfig & rc, const std::vector<PieceResult> & pieces, Result & out) {
++    const HParams &   hp   = m->hparams;
++    const std::string full = join_texts(hp, rc, pieces);
+     out.full_text   = full;
+     out.raw_text    = full;
+     out.result_kind = rc.ts_kind;
+@@ -1234,6 +1255,12 @@ void report_piece(CohereV2Session *              s,
+         words[i].t1_ms     = (offset_frames + piece.words[i].end_frame) * ms_per_frame;
+         words[i].seg_index = static_cast<int>(index);
+     }
++    std::vector<transcribe_piece_part> parts;
++    parts.reserve(piece.parts.size());
++    for (const auto & p : piece.parts) {
++        parts.push_back({ static_cast<int64_t>(p.span.start), static_cast<int64_t>(p.span.end), p.text.c_str(),
++                          static_cast<int32_t>(p.n_words), p.truncated });
++    }
+     transcribe_piece out = {};
+     out.index            = static_cast<int32_t>(index);
+     out.n_pieces         = static_cast<int32_t>(spans.size());
+@@ -1244,9 +1271,166 @@ void report_piece(CohereV2Session *              s,
+     out.words            = words.data();
+     out.n_words          = static_cast<int32_t>(words.size());
+     out.truncated        = piece.truncated;
++    if (!parts.empty()) {
++        out.first_text = piece.first_text.c_str();
++        out.parts      = parts.data();
++        out.n_parts    = static_cast<int32_t>(parts.size());
++    }
+     s->piece_cb(&out, s->piece_userdata);
+ }
+ 
++struct SpanTimes {
++    int64_t mel_us = 0;
++    int64_t enc_us = 0;
++    int64_t dec_us = 0;
++};
++
++// One span of audio through the encoder, the decoder and the word alignment.
++// Returns OK (`pr.truncated` tells whether the text reached the cap),
++// ABORTED, or an error.
++transcribe_status transcribe_span(CohereV2Session * s,
++                                  CohereV2Model *   m,
++                                  const float *     pcm,
++                                  const ChunkSpan & sp,
++                                  const RunConfig & rc,
++                                  DumpLevel         dump,
++                                  bool              long_form,
++                                  SpanTimes &       times,
++                                  PieceResult &     pr) {
++    pr.n_mel_valid = static_cast<int>((sp.end - sp.start) / static_cast<size_t>(m->hparams.fe_hop_length));
++    Encoded       enc;
++    EncodeOptions eo;
++    eo.heads         = rc.want_words() || (dump >= (long_form ? DumpLevel::Decoder : DumpLevel::Light));
++    eo.dump          = dump;
++    eo.long_form     = long_form;
++    eo.parity_suffix = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
++    transcribe_status st = encode_piece(s, m, pcm + sp.start, sp.end - sp.start, eo, enc);
++    if (st != TRANSCRIBE_OK) {
++        return st;
++    }
++    times.mel_us += enc.mel_us;
++    times.enc_us += enc.enc_us;
++
++    const int64_t          t_dec0 = ggml_time_us();
++    std::vector<StreamOut> outs;
++    DecodeRequest          dr;
++    dr.prompt    = &rc.prompt;
++    dr.cap       = rc.cap;
++    dr.kv_type   = rc.kv_type;
++    dr.dump      = dump;
++    dr.long_form = long_form;
++    st           = decode_streams(s, m, { &enc }, dr, outs);
++    if (!outs.empty()) {
++        pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
++        pr.truncated = outs[0].truncated;
++    }
++    if (st == TRANSCRIBE_OK && rc.want_words()) {
++        align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
++    }
++    times.dec_us += ggml_time_us() - t_dec0;
++    return st;
++}
++
++// ---------------------------------------------------------------------------
++// malgyeol patch: truncated pieces
++//
++// A piece that reaches the sequence cap is a greedy decoder stuck repeating
++// itself, in the reference as much as here. Whether it gets stuck depends on
++// the audio around the spot, so the same samples go through the same model
++// again in shorter spans, cut by the chunker's own rule (the quietest window
++// before the limit). The limit is halved until every span ends by itself or
++// would be shorter than k_min_redo_clip_s. Tokens are never edited: a span
++// that still reaches the cap counts as not transcribed, and its text and words
++// stay out of the piece. Pieces that end by themselves never come here.
++// ---------------------------------------------------------------------------
++
++constexpr float k_min_redo_clip_s = 4.0f;
++
++// Halves the chunk length until `n_samples` are cut at least once. Returns
++// false when that takes spans shorter than k_min_redo_clip_s.
++bool shorten_chunks(ChunkerParams & cp, size_t n_samples) {
++    do {
++        cp.max_audio_clip_s /= 2;
++    } while (static_cast<double>(cp.max_audio_clip_s) * cp.sample_rate >= static_cast<double>(n_samples));
++    cp.overlap_s = std::min(cp.overlap_s, cp.max_audio_clip_s / 2);
++    return cp.max_audio_clip_s >= k_min_redo_clip_s;
++}
++
++// Decodes `span` again in chunks of `cp`, and each chunk that is truncated
++// again in shorter ones. Appends to `parts` and, for the spans that ended by
++// themselves, to the words of `piece`.
++transcribe_status redo_span(CohereV2Session *     s,
++                            CohereV2Model *       m,
++                            const float *         pcm,
++                            const ChunkSpan &     piece_span,
++                            const ChunkSpan &     span,
++                            const ChunkerParams & cp,
++                            const RunConfig &     rc,
++                            SpanTimes &           times,
++                            PieceResult &         piece) {
++    for (ChunkSpan sub : split_audio_chunks_energy(pcm + span.start, span.end - span.start, cp)) {
++        sub.start += span.start;
++        sub.end += span.start;
++        PieceResult pr;
++        if (const auto st = transcribe_span(s, m, pcm, sub, rc, DumpLevel::None, true, times, pr);
++            st != TRANSCRIBE_OK) {
++            return st;
++        }
++        ChunkerParams shorter = cp;
++        if (pr.truncated && shorten_chunks(shorter, sub.end - sub.start)) {
++            if (const auto st = redo_span(s, m, pcm, piece_span, sub, shorter, rc, times, piece);
++                st != TRANSCRIBE_OK) {
++                return st;
++            }
++            continue;
++        }
++        const size_t n_words = pr.truncated ? 0 : pr.words.size();
++        if (!pr.truncated) {
++            const int offset =
++                static_cast<int>((sub.start - piece_span.start) / static_cast<size_t>(m->hparams.fe_hop_length));
++            for (auto & w : pr.words) {
++                w.start_frame += offset;
++                w.end_frame += offset;
++                piece.words.push_back(std::move(w));
++            }
++            if (!pr.align_error.empty()) {
++                piece.align_error = pr.align_error;
++            }
++        }
++        piece.parts.push_back({ sub, std::move(pr.text), n_words, pr.truncated });
++    }
++    return TRANSCRIBE_OK;
++}
++
++// Replaces a truncated `piece` with what its shorter spans gave. It stays
++// truncated when one of them could not be transcribed.
++transcribe_status redo_truncated(CohereV2Session * s,
++                                 CohereV2Model *   m,
++                                 const float *     pcm,
++                                 const ChunkSpan & span,
++                                 ChunkerParams     cp,
++                                 const RunConfig & rc,
++                                 SpanTimes &       times,
++                                 PieceResult &     piece) {
++    piece.first_text = std::move(piece.text);
++    piece.words.clear();
++    piece.align_error.clear();
++    if (!shorten_chunks(cp, span.end - span.start)) {
++        piece.parts.push_back({ span, piece.first_text, 0, true });
++    } else if (const auto st = redo_span(s, m, pcm, span, span, cp, rc, times, piece); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    std::vector<PiecePart> good;
++    std::copy_if(piece.parts.begin(), piece.parts.end(), std::back_inserter(good),
++                 [](const PiecePart & p) { return !p.truncated; });
++    piece.text      = join_texts(m->hparams, rc, good);
++    piece.truncated = good.size() < piece.parts.size();
++    log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
++            "%s: samples [%zu, %zu) reached the %d-token cap; decoded again in %zu span(s), %zu still at the cap",
++            kTag, span.start, span.end, rc.cap, piece.parts.size(), piece.parts.size() - good.size());
++    return TRANSCRIBE_OK;
++}
++
+ // ---------------------------------------------------------------------------
+ // Single utterance
+ // ---------------------------------------------------------------------------
+@@ -1286,7 +1470,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     std::vector<PieceResult> pieces;
+     bool                     aborted = false;
+     transcribe_status        err     = TRANSCRIBE_OK;
+-    int64_t                  mel_us = 0, enc_us = 0, dec_us = 0;
++    SpanTimes                times;
+     int64_t                  offset_frames = 0;
+     s->placement                           = {};
+     for (size_t ci = 0; ci < spans.size(); ++ci) {
+@@ -1296,18 +1480,14 @@ transcribe_status transcribe_one(CohereV2Session * s,
+         }
+         const ChunkSpan & sp = spans[ci];
+         PieceResult       pr;
+-        pr.n_mel_valid = static_cast<int>((sp.end - sp.start) / static_cast<size_t>(hp.fe_hop_length));
+         if (long_form && dump != DumpLevel::None) {
+             const std::string pfx = "chunk." + std::to_string(ci) + ".";
+             transcribe::debug::push_name_prefix(pfx.c_str());
+         }
+-        Encoded       enc;
+-        EncodeOptions eo;
+-        eo.heads             = rc.want_words() || (dump >= (long_form ? DumpLevel::Decoder : DumpLevel::Light));
+-        eo.dump              = dump;
+-        eo.long_form         = long_form;
+-        eo.parity_suffix     = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
+-        transcribe_status st = encode_piece(s, m, pcm + sp.start, sp.end - sp.start, eo, enc);
++        transcribe_status st = transcribe_span(s, m, pcm, sp, rc, dump, long_form, times, pr);
++        if (long_form && dump != DumpLevel::None) {
++            transcribe::debug::pop_name_prefix();
++        }
+         if (st == TRANSCRIBE_ERR_INVALID_ARG && long_form && pieces.size() > 0) {
+             // A trailing sliver shorter than two mel frames: nothing to
+             // transcribe (the reference would feed NaN features).
+@@ -1315,40 +1495,10 @@ transcribe_status transcribe_one(CohereV2Session * s,
+                     static_cast<size_t>(sp.end - sp.start), ci);
+             report_piece(s, hp, spans, ci, offset_frames, pr);
+             pieces.push_back(pr);
+-            if (long_form && dump != DumpLevel::None) {
+-                transcribe::debug::pop_name_prefix();
+-            }
+             continue;
+         }
+-        if (st != TRANSCRIBE_OK) {
+-            if (long_form && dump != DumpLevel::None) {
+-                transcribe::debug::pop_name_prefix();
+-            }
+-            err = st;
+-            break;
+-        }
+-        mel_us += enc.mel_us;
+-        enc_us += enc.enc_us;
+-
+-        const int64_t          t_dec0 = ggml_time_us();
+-        std::vector<StreamOut> outs;
+-        DecodeRequest          dr;
+-        dr.prompt    = &rc.prompt;
+-        dr.cap       = rc.cap;
+-        dr.kv_type   = rc.kv_type;
+-        dr.dump      = dump;
+-        dr.long_form = long_form;
+-        st           = decode_streams(s, m, { &enc }, dr, outs);
+-        if (!outs.empty()) {
+-            pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+-            pr.truncated = outs[0].truncated;
+-        }
+-        if (st == TRANSCRIBE_OK && rc.want_words()) {
+-            align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+-        }
+-        dec_us += ggml_time_us() - t_dec0;
+-        if (long_form && dump != DumpLevel::None) {
+-            transcribe::debug::pop_name_prefix();
++        if (st == TRANSCRIBE_OK && pr.truncated) {
++            st = redo_truncated(s, m, pcm, sp, cp, rc, times, pr);
+         }
+         // malgyeol patch: a piece cut short by an abort is dropped, so the full
+         // text is always the join of the pieces that were reported.
+@@ -1366,9 +1516,9 @@ transcribe_status transcribe_one(CohereV2Session * s,
+             break;
+         }
+     }
+-    s->t_mel_us    = mel_us;
+-    s->t_encode_us = enc_us;
+-    s->t_decode_us = dec_us;
++    s->t_mel_us    = times.mel_us;
++    s->t_encode_us = times.enc_us;
++    s->t_decode_us = times.dec_us;
+     if (err != TRANSCRIBE_OK && pieces.empty()) {
+         return err;
+     }

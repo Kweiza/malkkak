@@ -1,0 +1,10 @@
+add_executable(test_encoder test_encoder.cpp fake_npu.cpp ../src/encoder.cpp ../src/relay.cpp)
+target_include_directories(test_encoder PRIVATE ../include ../src "${MG_ASR_INCLUDE}")
+target_compile_options(test_encoder PRIVATE -Wall -Wextra -Werror)
+add_test(NAME npu_encoder COMMAND test_encoder)
+
+add_executable(test_check test_check.cpp ../src/check.cpp)
+target_include_directories(test_check PRIVATE ../include "${MG_ASR_INCLUDE}")
+target_compile_options(test_check PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(test_check PRIVATE MG_NPU_CHECK_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../../core/engine/src/main/resources/npu/check.bin")
+add_test(NAME npu_check COMMAND test_check)

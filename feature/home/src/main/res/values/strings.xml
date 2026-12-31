@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_title">녹음</string>
+    <string name="home_count">%1$d개</string>
+    <string name="home_search">제목과 내용에서 찾기</string>
+    <string name="home_search_close">찾기 닫기</string>
+    <string name="home_search_clear">지우기</string>
+    <string name="home_found_open">이 말이 나온 곳 열기</string>
+    <string name="home_found_more">%1$d줄 더 보기</string>
+    <string name="home_found_more_of">%1$s에서 %2$d줄 더 보기</string>
+    <string name="home_sort_now">정렬, 지금은 %1$s</string>
+    <string name="home_sort_newest">최신순</string>
+    <string name="home_sort_oldest">오래된순</string>
+    <string name="home_words">자주 쓰는 단어</string>
+    <string name="home_settings">설정</string>
+
+    <string name="home_filter_all">전체</string>
+    <string name="home_filter_favorites">즐겨찾기</string>
+    <string name="home_folder_manage">폴더 관리</string>
+    <string name="home_folder_count">%1$d개</string>
+    <string name="home_folder_rename">폴더 이름 바꾸기</string>
+    <string name="home_folder_rename_named">%1$s 폴더 이름 바꾸기</string>
+    <string name="home_folder_delete_named">%1$s 폴더 삭제</string>
+    <string name="home_folder_name_taken">같은 이름의 폴더가 있어요</string>
+    <string name="home_folder_delete_title">폴더를 삭제할까요?</string>
+    <string name="home_folder_delete_body">‘%1$s’ 폴더만 없어지고 안에 있던 녹음은 그대로 남아요.</string>
+    <string name="home_folder_empty">아직 폴더가 없어요</string>
+
+    <string name="home_section_today">오늘</string>
+    <string name="home_section_yesterday">어제</string>
+
+    <string name="home_status_recording">녹음 중</string>
+    <string name="home_status_unfinished">되살리지 못한 녹음</string>
+    <string name="home_status_no_sound">소리 없음</string>
+    <string name="home_status_recovered">되살린 녹음</string>
+    <string name="home_status_model_missing">전사 모델 없음</string>
+    <string name="home_status_waiting">전사 전</string>
+    <string name="home_status_with_percent">%1$s %2$d%%</string>
+    <string name="home_status_done">전사됨</string>
+
+    <string name="home_empty_title">아직 녹음이 없어요</string>
+    <string name="home_empty_body">아래 마이크 단추를 누르면 바로 녹음을 시작해요. 녹음은 이 기기 안에만 저장돼요.</string>
+    <string name="home_empty_filtered">여기에 맞는 녹음이 없어요</string>
+    <string name="home_empty_found">제목에도 내용에도 없는 말이에요</string>
+
+    <string name="home_empty_import">가지고 있는 녹음 파일 가져오기</string>
+
+    <string name="home_dock_import">가져오기</string>
+    <string name="home_dock_search">찾기</string>
+    <string name="home_import">휴대폰의 소리와 영상 파일 가져오기</string>
+    <string name="home_import_title">가져오는 파일</string>
+    <string name="home_import_close">닫기</string>
+    <string name="home_import_cancel_all">모두 취소</string>
+    <string name="home_import_cancel">%1$s 가져오기 취소</string>
+    <string name="home_import_open">녹음 열기</string>
+    <string name="home_import_waiting">차례를 기다리는 중</string>
+    <string name="home_import_working">가져오는 중 %1$d%%</string>
+    <string name="home_import_working_length">가져오는 중 · %1$s까지</string>
+    <string name="home_import_resting">녹음하는 동안 쉬고 있어요. 녹음이 끝나면 저절로 이어서 가져와요.</string>
+    <string name="home_import_done">%1$s 가져왔어요. 누르면 열려요.</string>
+    <string name="home_import_done_broken">파일이 깨졌거나 덜 받아져 앞의 %1$s만 가져왔어요. 누르면 열려요.</string>
+    <string name="home_import_done_shorter">%1$s 가져왔어요. 파일에는 %2$s라고 적혀 있지만 소리는 여기까지만 들어 있어요.</string>
+    <string name="home_import_failed_unreadable">읽을 수 없는 파일이에요. 깨졌거나 이 기기가 모르는 형식일 수 있어요.</string>
+    <string name="home_import_failed_no_audio">이 파일에는 소리가 들어 있지 않아요.</string>
+    <string name="home_import_failed_unsupported">이 기기가 풀 수 없는 소리 형식이에요.</string>
+    <string name="home_import_failed_space">저장공간이 모자라요. 공간을 비운 뒤 다시 가져와 주세요.</string>
+    <string name="home_import_failed_time">오늘 쓸 수 있는 처리 시간을 다 썼어요. 앱을 다시 열고 가져와 주세요.</string>
+    <string name="home_import_failed_save">저장하지 못했어요. 다시 가져와 주세요.</string>
+    <string name="home_import_interrupted_title">가져오지 못한 파일이 있어요</string>
+    <string name="home_import_interrupted_body">앱이 꺼져서 ‘%1$s’ 파일을 끝까지 가져오지 못했어요. 다시 가져와 주세요.</string>
+    <plurals name="home_import_interrupted_body_many">
+        <item quantity="other">앱이 꺼져서 ‘%1$s’ 외 %2$d개를 끝까지 가져오지 못했어요. 다시 가져와 주세요.</item>
+    </plurals>
+
+    <string name="home_edit_failed_title">저장하지 못했어요</string>
+    <string name="home_edit_failed_body">방금 바꾼 것이 남지 않았어요. 휴대폰에 빈 공간이 있는지 확인한 뒤 다시 해 주세요.</string>
+
+    <string name="home_stop_and_delete">녹음을 끝내고 삭제</string>
+    <string name="home_trashed">휴지통으로 옮겼어요</string>
+    <string name="home_trashed_undo">되돌리기</string>
+
+    <string name="trash_title">휴지통</string>
+    <string name="trash_note">%1$d개 · %2$s. 삭제하고 %3$d일이 지나면 저절로 완전히 지워져요.</string>
+    <string name="trash_nothing">휴지통이 비어 있어요. 삭제한 녹음은 여기에 %1$d일 동안 있다가 완전히 지워져요.</string>
+    <string name="trash_days_left">%1$d일 남음</string>
+    <string name="trash_restore">되살리기</string>
+    <string name="trash_restored">되살렸어요</string>
+    <string name="trash_delete">완전히 지우기</string>
+    <string name="trash_delete_title">완전히 지울까요?</string>
+    <string name="trash_delete_body">‘%1$s’ 녹음과 전사한 글, 북마크, 메모가 모두 지워져요. 되돌릴 수 없어요.</string>
+    <string name="trash_empty">비우기</string>
+    <string name="trash_empty_title">휴지통을 비울까요?</string>
+    <string name="trash_empty_body">휴지통에 든 녹음 %1$d개와 전사한 글, 북마크, 메모가 모두 지워져요. 되돌릴 수 없어요.</string>
+
+    <string name="home_record">녹음 시작</string>
+    <string name="home_recording_open">녹음 화면 열기</string>
+</resources>

@@ -1,0 +1,151 @@
+{
+  "transcribe-cpp": {
+    "license": "MIT",
+    "url": "https://github.com/handy-computer/transcribe.cpp",
+    "commit": "fcdf11ce393741db1bf7a84c9d3b6d74c6684866",
+    "dest": "third_party/transcribe.cpp"
+  },
+  "vulkan-headers": {
+    "license": "Apache-2.0 OR MIT",
+    "url": "https://github.com/KhronosGroup/Vulkan-Headers",
+    "commit": "6802bb4733b63ed5efd3adb308a6c885ef180ea1",
+    "dest": "third_party/Vulkan-Headers"
+  },
+  "spirv-headers": {
+    "license": "MIT",
+    "url": "https://github.com/KhronosGroup/SPIRV-Headers",
+    "commit": "496543121ce6419f23d6fa5d7194ba66c36212d2",
+    "dest": "third_party/SPIRV-Headers"
+  },
+  "official-model": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
+    "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201",
+    "dest": "models/cohere-transcribe-2.0/official",
+    "files": {
+      "model.safetensors": "fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30",
+      "tests/audio/ko_kr-1670__row_000138.wav": "4a5d8cf7075f74f90019db1e1dee20ab26febc8b9dc810beb8f632f74f1743ae",
+      "tests/audio/ko_kr-1679__row_000071.wav": "e149b09d617316cbb525e2579bacb94e186ff732e54915af7fb42b64d22fed1e",
+      "README.md": "7767af78604a230f54d4743f21a3ec6b1ea5314ccbf5082b9a554877358b185a",
+      "config.json": "ef82fbeab78cb16d616784ca68a0b718c1fefde75bb22de1703fb7a9fa006a68",
+      "generation_config.json": "66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4",
+      "processor_config.json": "c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773",
+      "chat_template.jinja": "54a355aeca36937a3152140f93316847497717c68bdcbd534ec0db154812746c",
+      "special_tokens_map.json": "d385b32b139031cd70ae6d5010b6ad47803e4e5e672418a8e2a10353eddb09bf",
+      "tokenizer.json": "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5",
+      "tokenizer_config.json": "9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3",
+      "alignment_tokenizer/tokenizer.json": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587",
+      "alignment_tokenizer/tokenizer_config.json": "0c661b8af99274bf302673793b8e85ae90050d330a8be42cf121f61c64c75f68",
+      "tests/samples.json": "f02ad9be20851e401001b6888a99c61c57e8501ee2633519d53c672c80acee4b"
+    }
+  },
+  "gguf-f16": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "dest": "models/cohere-transcribe-2.0/gguf",
+    "files": {
+      "cohere-transcribe-2.0-F16.gguf": "f5a2c13d6c99ec4f86a9107c997b776bb025c934f4b517985b409b26e8bee3f2"
+    }
+  },
+  "gguf-q8": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "dest": "models/cohere-transcribe-2.0/gguf",
+    "files": {
+      "cohere-transcribe-2.0-Q8_0.gguf": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+    }
+  },
+  "gguf-bf16": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "dest": "models/cohere-transcribe-2.0/gguf",
+    "files": {
+      "cohere-transcribe-2.0-BF16.gguf": "d8d3d340370814d4b1d0cf768cb3a7ea9aa47902b978f9108d413a1714e5cd96"
+    }
+  },
+  "fleurs-ko": {
+    "license": "CC-BY-4.0",
+    "url": "https://huggingface.co/datasets/google/fleurs",
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "dest": "datasets/fleurs-ko_kr",
+    "flatten": true,
+    "files": {
+      "data/ko_kr/test.tsv": "cf2f7c8765f6203e3c46ef620d5e936d3f331b6e8865455557777dd1347517f5",
+      "data/ko_kr/audio/test.tar.gz": "3489e529f2aad18d3357b746c5f955941d258b79dc60d8a102d5bced2a223184"
+    }
+  },
+  "fleurs-ko-train-dev": {
+    "license": "CC-BY-4.0",
+    "url": "https://huggingface.co/datasets/google/fleurs",
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "dest": "datasets/fleurs-ko_kr",
+    "flatten": true,
+    "files": {
+      "data/ko_kr/dev.tsv": "6b236de107c6a1672233f6d710d26adfdb55570a3e6e35aca9dc4ff2be01cea4",
+      "data/ko_kr/audio/dev.tar.gz": "496edcb5323e75b4a2830f5b5623684a0baf86d3728101853fd4fe503372157c",
+      "data/ko_kr/train.tsv": "5a943f1fdbb8534c09ac8a81d94418c0f04b030d56a1485ec72f57a9a34d7a58",
+      "data/ko_kr/audio/train.tar.gz": "985d45a1ab3967f6851761bac8f7f325360eba3381ffed96f9ce920d3c24e9d9"
+    }
+  },
+  "hike": {
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/datasets/thetaone-ai/HiKE",
+    "revision": "255609b24005e1fcce3f8b3a452260aaf2872cc9",
+    "dest": "datasets/hike",
+    "flatten": true,
+    "files": {
+      "data/test-00000-of-00001.parquet": "cc807d5e31c92df85a46445b28df2b239f7fb33943a35502161af61c1ee8b4d0"
+    }
+  },
+  "zeroth-ko": {
+    "license": "CC-BY-4.0",
+    "url": "https://huggingface.co/datasets/Bingsu/zeroth-korean",
+    "revision": "bd173fe2c8ed0dccd47acb4eda77542593651622",
+    "dest": "datasets/zeroth-ko",
+    "flatten": true,
+    "files": {
+      "data/test-00000-of-00001-a41b955a631e582e.parquet": "10c10f7f36d85c27c89b5fe2b7b560a04f5c1fd453f8005e95a397be86b4d97e"
+    }
+  },
+  "rirs-noises": {
+    "license": "Apache-2.0",
+    "url": "https://www.openslr.org/resources/28",
+    "dest": "datasets/rirs-noises",
+    "files": {
+      "rirs_noises.zip": "3b50cfde915b3984738169b4beb341e9f6b8062ae4c2076146c5db71c2c05dc7"
+    }
+  },
+  "ami-sdm": {
+    "license": "CC-BY-4.0",
+    "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus",
+    "dest": "datasets/ami/sdm",
+    "flatten": true,
+    "files": {
+      "EN2002a/audio/EN2002a.Array1-01.wav": "6c0644431679e59adc70129f2ba6c2fb737fa731cf1ffe8a033cd7f0c441170e",
+      "EN2002b/audio/EN2002b.Array1-01.wav": "e3650cc84250caa0992ac0398f4a3127a8c14ed2c93edc10535245335cc41077",
+      "EN2002c/audio/EN2002c.Array1-01.wav": "5e8b41c7ab6f7dca07c52c354ece85e31a71491a47ef0493407cb89b12a41f60",
+      "EN2002d/audio/EN2002d.Array1-01.wav": "7a131dcaaf871a32a0af9ac0c9a21acbf78ed4f2e343d29969a7f4551c966723",
+      "ES2004a/audio/ES2004a.Array1-01.wav": "6936edac5d0904fc5c4ab175546c5cc5366601fdc1b1e5183a6ea2c10f05d150",
+      "ES2004b/audio/ES2004b.Array1-01.wav": "8a58a53413f7a47a29f8bd4d1b49e42cd4874eecc0c3f023c28a4702ecb50d88",
+      "ES2004c/audio/ES2004c.Array1-01.wav": "dc11abf7f87d1ca14a4d08f31d2356ec06541a19bae63700d6e64951d69c0cb7",
+      "ES2004d/audio/ES2004d.Array1-01.wav": "f55f83cf1f563c460030bf2790849428a102c41f296c401cedfa1be96ab1f2f7",
+      "ES2011a/audio/ES2011a.Array1-01.wav": "eef59d96abe292a2b421b39d8ea8fea250210a9028bfe92758d58e51d18f9f7a",
+      "ES2011c/audio/ES2011c.Array1-01.wav": "6bc15f79d36d630c681c640c6dedf51a19fd18ffda894f89804a380222f86e4c",
+      "IB4001/audio/IB4001.Array1-01.wav": "b826877e3b2bbf8dc172c578017a06e6fbace086834f3ee9dfd73ccf6f212a8e",
+      "IS1008a/audio/IS1008a.Array1-01.wav": "a76f820b0af6adb274f94454521cd82d446a69dace3075a7e623c720d3e19c01",
+      "IS1008c/audio/IS1008c.Array1-01.wav": "4855c323c6590973c6063b38abc3f39b15b7f46a91fcfd272e48d7514e7e3a4d",
+      "IS1009a/audio/IS1009a.Array1-01.wav": "23fd54fd6dbe23870f10317b256f7c648fe0fd587e56d2f940840309f1578b60",
+      "IS1009b/audio/IS1009b.Array1-01.wav": "d4f4556adb90eac335d3a50e5cfcd36b3186e8de0ba1b3f0b07a3d21088e7ba3",
+      "IS1009c/audio/IS1009c.Array1-01.wav": "53211f01571e702be9c7871dd042951c3a787c85d5f501fa950967acd5374b9f",
+      "IS1009d/audio/IS1009d.Array1-01.wav": "7f568d1eafa0802a0eb6d8ad975eb182568dfda2b815ae338fd8b9967aa2b5d1",
+      "TS3003a/audio/TS3003a.Array1-01.wav": "46f81fb403e40a98c1b694c842404c0db24f3a6c67397b247faf0d3f42cf9163",
+      "TS3003b/audio/TS3003b.Array1-01.wav": "dea4276863ba77b49d304e28638ae354bcd815e4ebeecf98902ce30782f8ba5a",
+      "TS3003c/audio/TS3003c.Array1-01.wav": "b2957066c100051d7835ac50231ec55ad5f35fafb2e2a9340670a0acaefb4173",
+      "TS3003d/audio/TS3003d.Array1-01.wav": "16f5463568010ac6c8c71d2d5f9d703b71b200c7748c8b6a5f608118bf8b16d0",
+      "TS3004a/audio/TS3004a.Array1-01.wav": "dc8157fd7379e1c7b6a9b69fd5fad6a6bebbc359f914e906a82119d0613e2593"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "ami-words": {
+    "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+    "license": "CC-BY-4.0"
+  },
+  "ami-dev": {
+    "license": "CC-BY-4.0",
+    "meetings": "ES2011a ES2011c IS1008a IS1008c TS3004a TS3004c IB4001 IB4010"
+  },
+  "fleurs-dev": {
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "license": "CC-BY-4.0"
+  },
+  "speaker-model": {
+    "repo": "nvidia/speakerverification_en_titanet_large",
+    "revision": "0dc382f40121a5fbd34db10a2bb04d826c2be6a8",
+    "file": "speakerverification_en_titanet_large.nemo",
+    "license": "CC-BY-4.0",
+    "use": "FLEURS 에 화자 표시를 붙일 때만 쓴다. 앱과 엔진에는 들어가지 않는다"
+  }
+}

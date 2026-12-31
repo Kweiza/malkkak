@@ -1,0 +1,4 @@
+{
+    global: mg_asr_*;
+    local: *;
+};

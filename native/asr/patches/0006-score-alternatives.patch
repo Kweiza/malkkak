@@ -1,0 +1,616 @@
+cohere_v2: score other wordings of a decoded text on the same audio
+
+The model takes no vocabulary hints. After a span is decoded, the host sees its
+words and may offer other wordings for some of them, each with a bonus. The
+decoder feeds the text with each wording back on the same audio (teacher
+forcing), and a wording is put in place only when its gain in log-probability
+plus its bonus is above 0. One the host marks as required goes in whatever its
+gain; its score only settles which of several overlapping ones wins. What was
+decoded, where it stood and the gain are handed to the piece callback, so every
+change can be undone. A wording is first bounded by its first differing token, so
+most cost nothing beyond one pass over the decoded text. Without a callback
+nothing is computed. Spans decoded again (0005) go the same way. Builds on 0001
+and 0005.
+
+diff --git a/include/transcribe.h b/include/transcribe.h
+index be920003..03b8bceb 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -1924,6 +1924,20 @@ struct transcribe_piece_part {
+     bool         truncated; /* hit the cap again; not part of the piece's text and words */
+ };
+ 
++/*
++ * malgyeol patch: an alternative that replaced words of a transcribe_piece, see
++ * transcribe_set_alternatives_callback.
++ */
++struct transcribe_change {
++    int32_t      first_word; /* of the piece's words; -1 when they could not be aligned */
++    int32_t      n_words;
++    int32_t      text_begin; /* bytes of the piece's text */
++    int32_t      text_end;
++    const char * original; /* the words as decoded */
++    float        gain;     /* log P(text with it) - log P(text as decoded), in nats, of what was scored; usually below 0 */
++    int64_t      tag;      /* transcribe_alternative.tag */
++};
++
+ /*
+  * malgyeol patch: piece callback.
+  *
+@@ -1955,6 +1969,10 @@ struct transcribe_piece {
+     const char *                         first_text;
+     const struct transcribe_piece_part * parts;
+     int32_t                              n_parts;
++
++    /* The alternatives taken, in order. NULL and 0 without any. */
++    const struct transcribe_change * changes;
++    int32_t                          n_changes;
+ };
+ 
+ typedef void (*transcribe_piece_callback)(const struct transcribe_piece * piece, void * user_data);
+@@ -1963,6 +1981,42 @@ TRANSCRIBE_API void transcribe_set_piece_callback(struct transcribe_session * se
+                                                   transcribe_piece_callback   cb,
+                                                   void *                      user_data);
+ 
++/*
++ * malgyeol patch: alternatives callback.
++ *
++ * Fires after the decoder finished a span of audio, with the words of its text
++ * (its runs between spaces). The host answers with other wordings of some of
++ * them. The decoder scores the text with each wording on the same audio, and
++ * the set of non-overlapping wordings with the highest sum of gain + bonus is
++ * put in place; one whose own sum is not above 0 is not taken. A `required` one is
++ * taken whatever its sum, unless an overlapping one that is not required has a sum
++ * above 0; of overlapping required ones the higher sum wins. Words are timed on the
++ * final text. A span that hit the token cap is not offered.
++ *
++ * Without a callback, or when it returns 0, nothing else is computed and the
++ * result is the same to the bit. The returned array must stay valid until the
++ * callback fires again or the run ends. Implemented by cohere_v2
++ * (transcribe_run only); other families never call it.
++ */
++struct transcribe_alternative {
++    int32_t      first_word;
++    int32_t      n_words;
++    const char * text;     /* what stands there instead; may hold spaces */
++    const char * scored;   /* scored in place of `text` when not NULL: how it was said, where `text` is how to write it */
++    float        bonus;    /* nats */
++    bool         required; /* the host knows it is wanted: scores only settle overlaps */
++    int64_t      tag;      /* handed back in transcribe_change */
++};
++
++typedef int32_t (*transcribe_alternatives_callback)(const char * const *                   words,
++                                                    int32_t                                n_words,
++                                                    const struct transcribe_alternative ** out,
++                                                    void *                                 user_data);
++
++TRANSCRIBE_API void transcribe_set_alternatives_callback(struct transcribe_session *      session,
++                                                         transcribe_alternatives_callback cb,
++                                                         void *                           user_data);
++
+ /*
+  * malgyeol patch: where the graph nodes of the last transcribe_run really ran,
+  * read back from the ggml scheduler after each compute. "accel" is every
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index 11b219d2..26195acd 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -38,7 +38,9 @@
+ #include <initializer_list>
+ #include <iterator>
+ #include <memory>
++#include <numeric>
+ #include <string>
++#include <string_view>
+ #include <type_traits>
+ #include <utility>
+ #include <vector>
+@@ -1102,12 +1104,24 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+ // Results
+ // ---------------------------------------------------------------------------
+ 
++// malgyeol patch: an alternative that replaced words (apply_alternatives).
++struct TextChange {
++    int         first_word = -1;  // of the piece's words; -1 when alignment failed
++    int         n_words    = 0;
++    size_t      begin      = 0;  // bytes of the piece's text
++    size_t      end        = 0;
++    std::string original;
++    float       gain = 0.0f;
++    int64_t     tag  = 0;
++};
++
+ // malgyeol patch: one span of a piece that was decoded again.
+ struct PiecePart {
+-    ChunkSpan   span;  // samples of the whole input
+-    std::string text;
+-    size_t      n_words   = 0;  // of the piece's words; 0 with a text when alignment failed
+-    bool        truncated = false;
++    ChunkSpan               span;  // samples of the whole input
++    std::string             text;
++    size_t                  n_words   = 0;  // of the piece's words; 0 with a text when alignment failed
++    bool                    truncated = false;
++    std::vector<TextChange> changes;  // relative to this span
+ };
+ 
+ // One decoded piece of audio (the whole input, or one long-form chunk).
+@@ -1121,6 +1135,8 @@ struct PieceResult {
+     // malgyeol patch: set when the piece was decoded again (redo_truncated).
+     std::string            first_text;
+     std::vector<PiecePart> parts;
++
++    std::vector<TextChange> changes;  // malgyeol patch: in order
+ };
+ 
+ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
+@@ -1145,6 +1161,351 @@ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, boo
+     }
+ }
+ 
++// ---------------------------------------------------------------------------
++// malgyeol patch: alternatives (transcribe_set_alternatives_callback)
++//
++// Greedy decoding keeps one token at a time and never learns what another word
++// would have scored. Here the finished text is scored again with another
++// wording in place, by feeding its tokens to the same decoder on the same audio
++// (teacher forcing), and the log-probabilities of the two texts are compared.
++// ---------------------------------------------------------------------------
++
++// Tokens after a wording that are scored with it. What was heard next depends on
++// the wording only over the next few tokens.
++constexpr size_t k_score_horizon = 8;
++// Tokens fed per graph; bounds the logits held at once (vocab floats each).
++constexpr size_t k_score_rows = 64;
++// About what a required wording adds to the sum that is looked for, in nats: too
++// little to win over any wording that has a sum of its own.
++constexpr double k_required_total = 1e-6;
++// Begins every token that begins a word.
++constexpr std::string_view k_word_start = "\xE2\x96\x81";
++
++// The probability of `token` as token `at` of a sequence, to be looked up.
++struct TokenLookup {
++    size_t  at       = 0;
++    int32_t token    = 0;
++    double  log_prob = 0.0;
++};
++
++// Fills `lookups` (sorted by `at`) with log P(token | audio, prompt,
++// tokens[0, at)). The self cache of stream 0 must hold the prompt and the tokens
++// before the first lookup except the last of them; its rows from there on are
++// overwritten.
++transcribe_status score_tokens(CohereV2Session *            s,
++                               CohereV2Model *              m,
++                               const std::vector<int32_t> & prompt,
++                               const std::vector<int32_t> & tokens,
++                               std::vector<TokenLookup> &   lookups) {
++    const HParams &    hp    = m->hparams;
++    const size_t       vocab = static_cast<size_t>(hp.vocab_size);
++    std::vector<float> logits(vocab);
++    size_t             next = 0;
++    for (size_t begin = lookups.front().at; next < lookups.size(); begin += k_score_rows) {
++        if (s->poll_abort()) {
++            return TRANSCRIBE_ERR_ABORTED;
++        }
++        const size_t         end = std::min(begin + k_score_rows, lookups.back().at + 1);
++        std::vector<int32_t> fed;
++        for (size_t at = begin; at < end; ++at) {
++            fed.push_back(at == 0 ? prompt.back() : tokens[at - 1]);
++        }
++        const std::vector<DecStream> stream{
++            DecStream{ s->caches[0].get(), static_cast<int>(prompt.size() + begin) - 1 }
++        };
++        DecodeOptions opt;
++        opt.n_tok = static_cast<int>(fed.size());
++        if (const auto st = new_compute_ctx(s, 65536, 16384); st != TRANSCRIBE_OK) {
++            return st;
++        }
++        DecodeGraph dg = build_decode_graph(s->compute_ctx, m->weights, hp, stream, opt);
++        if (const auto st = alloc_and_compute(
++                s, dg.graph, [&]() { fill_decode_inputs(dg, hp, stream, opt.n_tok, fed); }, "scoring");
++            st != TRANSCRIBE_OK) {
++            return st;
++        }
++        while (next < lookups.size() && lookups[next].at < end) {
++            const size_t at = lookups[next].at;
++            ggml_backend_tensor_get(dg.logits, logits.data(), (at - begin) * vocab * sizeof(float),
++                                    vocab * sizeof(float));
++            const float max = *std::max_element(logits.begin(), logits.end());
++            double      sum = 0.0;
++            for (const float x : logits) {
++                sum += std::exp(static_cast<double>(x - max));
++            }
++            const double log_sum = std::log(sum);
++            for (; next < lookups.size() && lookups[next].at == at; ++next) {
++                lookups[next].log_prob =
++                    static_cast<double>(logits[static_cast<size_t>(lookups[next].token)] - max) - log_sum;
++            }
++        }
++    }
++    return TRANSCRIBE_OK;
++}
++
++// The tokens [begin, end) of one word of a decoded text.
++struct WordTokens {
++    size_t      begin = 0;
++    size_t      end   = 0;
++    std::string text;
++};
++
++std::vector<WordTokens> split_words(const TextProcessor & text, const std::vector<int32_t> & tokens) {
++    std::vector<WordTokens> words;
++    for (size_t i = 0; i < tokens.size(); ++i) {
++        if (words.empty() || text.token(tokens[i]).compare(0, k_word_start.size(), k_word_start) == 0) {
++            words.push_back({ i, i, {} });
++        }
++        words.back().end = i + 1;
++    }
++    for (auto & w : words) {
++        w.text = text.tokens_to_string(tokens.data() + w.begin, w.end - w.begin);
++    }
++    return words;
++}
++
++// Whether tokens encoded from a host's text can stand as words of their own:
++// they start a word (or the word before them would swallow them), and none is
++// dropped from the text, as an unknown character or a special token's name is.
++bool writable(const TextProcessor & text, const std::vector<int32_t> & tokens) {
++    return !tokens.empty() && text.token(tokens[0]).compare(0, k_word_start.size(), k_word_start) == 0 &&
++           std::none_of(tokens.begin(), tokens.end(), [&](int32_t id) { return text.is_special(id); });
++}
++
++// One alternative while it is scored against the decoded text.
++struct Wording {
++    const transcribe_alternative * alt = nullptr;
++    std::vector<int32_t>           tokens;       // put in place when it wins
++    std::vector<int32_t>           text;         // the decoded text with what is scored, up to the horizon
++    size_t                         fork  = 0;    // first token that differs from the decoded text
++    size_t                         until = 0;    // the decoded text is compared up to here
++    double                         gain  = 0.0;
++
++    // What it adds to the sum best_wordings() looks for. Never taken when not above 0.
++    // A required one adds next to nothing, but always something: it goes in unless it
++    // overlaps one that earned its place, and required ones still rank by their score.
++    double total() const {
++        const double sum = gain + alt->bonus;
++        return alt->required ? k_required_total * (2.0 + std::atan(sum)) : sum;
++    }
++};
++
++// Scores every wording. Drops those that cannot reach a total above 0.
++transcribe_status score_wordings(CohereV2Session *            s,
++                                 CohereV2Model *              m,
++                                 const std::vector<int32_t> & prompt,
++                                 const std::vector<int32_t> & decoded,
++                                 std::vector<Wording> &       wordings) {
++    // One pass over the decoded text gives its own scores and that of the
++    // first differing token of every wording.
++    std::vector<TokenLookup> lookups;
++    for (size_t i = 0; i < decoded.size(); ++i) {
++        lookups.push_back({ i, decoded[i] });
++    }
++    for (const auto & w : wordings) {
++        lookups.push_back({ w.fork, w.text[w.fork] });
++    }
++    std::vector<size_t> order(lookups.size());
++    std::iota(order.begin(), order.end(), size_t{ 0 });
++    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return lookups[a].at < lookups[b].at; });
++    std::vector<TokenLookup> sorted;
++    for (const size_t i : order) {
++        sorted.push_back(lookups[i]);
++    }
++    if (const auto st = score_tokens(s, m, prompt, decoded, sorted); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    for (size_t i = 0; i < order.size(); ++i) {
++        lookups[order[i]] = sorted[i];
++    }
++
++    std::vector<Wording> scored;
++    for (size_t i = 0; i < wordings.size(); ++i) {
++        Wording & w = wordings[i];
++        w.gain      = lookups[decoded.size() + i].log_prob;
++        for (size_t at = w.fork; at < w.until; ++at) {
++            w.gain -= lookups[at].log_prob;
++        }
++        // What is left to add is a sum of log-probabilities, none above 0.
++        if (w.total() > 0.0) {
++            scored.push_back(std::move(w));
++        }
++    }
++    // Right to left, so the cache still holds the decoded text up to each fork.
++    std::stable_sort(scored.begin(), scored.end(), [](const Wording & a, const Wording & b) { return a.fork > b.fork; });
++    for (auto & w : scored) {
++        std::vector<TokenLookup> rest;
++        for (size_t at = w.fork + 1; at < w.text.size(); ++at) {
++            rest.push_back({ at, w.text[at] });
++        }
++        if (rest.empty()) {
++            continue;
++        }
++        if (const auto st = score_tokens(s, m, prompt, w.text, rest); st != TRANSCRIBE_OK) {
++            return st;
++        }
++        for (const auto & r : rest) {
++            w.gain += r.log_prob;
++        }
++    }
++    wordings = std::move(scored);
++    return TRANSCRIBE_OK;
++}
++
++// The non-overlapping wordings with the highest sum of totals, in order.
++std::vector<const Wording *> best_wordings(const std::vector<Wording> & wordings, size_t n_words) {
++    struct Best {
++        double          total = 0.0;
++        const Wording * last  = nullptr;
++    };
++    std::vector<Best> best(n_words + 1);  // best[i] covers the words before i
++    for (size_t i = 1; i <= n_words; ++i) {
++        best[i].total = best[i - 1].total;
++        for (const auto & w : wordings) {
++            const auto first = static_cast<size_t>(w.alt->first_word);
++            if (first + static_cast<size_t>(w.alt->n_words) == i && w.total() > 0.0 &&
++                best[first].total + w.total() > best[i].total) {
++                best[i] = { best[first].total + w.total(), &w };
++            }
++        }
++    }
++    std::vector<const Wording *> taken;
++    for (size_t i = n_words; i > 0;) {
++        if (best[i].last != nullptr) {
++            taken.push_back(best[i].last);
++            i = static_cast<size_t>(best[i].last->alt->first_word);
++        } else {
++            --i;
++        }
++    }
++    std::reverse(taken.begin(), taken.end());
++    return taken;
++}
++
++// Offers the words of `tokens` to the host and puts the wordings that win in
++// their place. `changes` index the words of the new tokens.
++transcribe_status apply_alternatives(CohereV2Session *         s,
++                                     CohereV2Model *           m,
++                                     const RunConfig &         rc,
++                                     std::vector<int32_t> &    tokens,
++                                     std::vector<TextChange> & changes) {
++    const std::vector<WordTokens> words = split_words(m->text, tokens);
++    std::vector<const char *>     texts;
++    for (const auto & w : words) {
++        texts.push_back(w.text.c_str());
++    }
++    const transcribe_alternative * offered = nullptr;
++    const int32_t                  n_offered =
++        words.empty() ? 0 :
++                        s->alternatives_cb(texts.data(), static_cast<int32_t>(texts.size()), &offered,
++                                           s->alternatives_userdata);
++
++    std::vector<int32_t> decoded = tokens;
++    decoded.push_back(m->hparams.eos_id);
++    std::vector<Wording> wordings;
++    for (int32_t i = 0; i < n_offered; ++i) {
++        const transcribe_alternative & a = offered[i];
++        if (a.first_word < 0 || a.n_words <= 0 || a.first_word > static_cast<int32_t>(words.size()) - a.n_words) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: an alternative names words the text does not have", kTag);
++            return TRANSCRIBE_ERR_INVALID_ARG;
++        }
++        const size_t begin = words[static_cast<size_t>(a.first_word)].begin;
++        const size_t end   = words[static_cast<size_t>(a.first_word + a.n_words - 1)].end;
++        Wording      w;
++        w.alt    = &a;
++        w.tokens = m->text.encode(a.text);
++        w.until  = std::min(decoded.size(), end + k_score_horizon);
++        const std::vector<int32_t> scored = a.scored != nullptr ? m->text.encode(a.scored) : w.tokens;
++        w.text.assign(decoded.begin(), decoded.begin() + static_cast<std::ptrdiff_t>(begin));
++        w.text.insert(w.text.end(), scored.begin(), scored.end());
++        w.text.insert(w.text.end(), decoded.begin() + static_cast<std::ptrdiff_t>(end),
++                      decoded.begin() + static_cast<std::ptrdiff_t>(w.until));
++        while (w.fork < std::min(w.text.size(), w.until) && w.text[w.fork] == decoded[w.fork]) {
++            ++w.fork;
++        }
++        const bool same = w.fork == w.until || w.fork == w.text.size();
++        // The final sequence has to stay within the cap, its eos included.
++        const size_t longest = std::max(w.tokens.size(), scored.size());
++        const size_t length  = rc.prompt.size() + decoded.size() - (end - begin) + longest;
++        if (!same && writable(m->text, w.tokens) && writable(m->text, scored) &&
++            length <= static_cast<size_t>(rc.cap)) {
++            wordings.push_back(std::move(w));
++        }
++    }
++    if (wordings.empty()) {
++        return TRANSCRIBE_OK;
++    }
++    if (const auto st = score_wordings(s, m, rc.prompt, decoded, wordings); st != TRANSCRIBE_OK) {
++        return st;
++    }
++
++    std::vector<int32_t> out;
++    int                  n_out = 0;  // words in `out`
++    size_t               next  = 0;  // of `words`, not in `out` yet
++    const auto           keep  = [&](size_t end) {
++        for (; next < end; ++next, ++n_out) {
++            out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(words[next].begin),
++                       tokens.begin() + static_cast<std::ptrdiff_t>(words[next].end));
++        }
++    };
++    for (const Wording * w : best_wordings(wordings, words.size())) {
++        keep(static_cast<size_t>(w->alt->first_word));
++        TextChange change;
++        change.first_word = n_out;
++        change.n_words    = static_cast<int>(split_words(m->text, w->tokens).size());
++        for (int32_t i = 0; i < w->alt->n_words; ++i, ++next) {
++            change.original += (i == 0 ? "" : " ") + words[next].text;
++        }
++        change.gain = static_cast<float>(w->gain);
++        change.tag  = w->alt->tag;
++        out.insert(out.end(), w->tokens.begin(), w->tokens.end());
++        n_out += change.n_words;
++        changes.push_back(std::move(change));
++    }
++    keep(words.size());
++    tokens = std::move(out);
++    return TRANSCRIBE_OK;
++}
++
++// Turns the word indices of `changes`, which count `words` (all words of the
++// text), into places in the piece: bytes of its text and indices of its aligned
++// words, which leave out words without a sound.
++void locate_changes(const std::vector<WordTokens> & words, std::vector<TextChange> & changes, PieceResult & pr) {
++    struct Place {
++        size_t begin   = 0;
++        size_t end     = 0;
++        int    aligned = -1;
++    };
++    std::vector<Place> places;
++    size_t             at      = 0;
++    size_t             aligned = 0;
++    for (const auto & w : words) {
++        Place p;
++        p.begin = std::min(pr.text.find(w.text, at), pr.text.size());
++        p.end   = std::min(p.begin + w.text.size(), pr.text.size());
++        at      = p.end;
++        if (aligned < pr.words.size() && pr.words[aligned].text == w.text) {
++            p.aligned = static_cast<int>(aligned++);
++        }
++        places.push_back(p);
++    }
++    for (auto & c : changes) {
++        const auto first = places.begin() + c.first_word;
++        const auto last  = first + c.n_words;
++        c.begin          = first->begin;
++        c.end            = (last - 1)->end;
++        c.first_word     = -1;
++        c.n_words        = 0;
++        for (auto p = first; p != last; ++p) {
++            if (p->aligned >= 0) {
++                c.first_word = c.n_words == 0 ? p->aligned : c.first_word;
++                c.n_words    = p->aligned - c.first_word + 1;
++            }
++        }
++    }
++    pr.changes = std::move(changes);
++}
++
+ // P _reassemble_chunk_texts: skips empty texts; no separator in the languages
+ // written without spaces. `Item` is anything with a `text`.
+ template <typename Item>
+@@ -1261,6 +1622,12 @@ void report_piece(CohereV2Session *              s,
+         parts.push_back({ static_cast<int64_t>(p.span.start), static_cast<int64_t>(p.span.end), p.text.c_str(),
+                           static_cast<int32_t>(p.n_words), p.truncated });
+     }
++    std::vector<transcribe_change> changes;
++    changes.reserve(piece.changes.size());
++    for (const auto & c : piece.changes) {
++        changes.push_back({ c.first_word, c.n_words, static_cast<int32_t>(c.begin), static_cast<int32_t>(c.end),
++                            c.original.c_str(), c.gain, c.tag });
++    }
+     transcribe_piece out = {};
+     out.index            = static_cast<int32_t>(index);
+     out.n_pieces         = static_cast<int32_t>(spans.size());
+@@ -1276,6 +1643,10 @@ void report_piece(CohereV2Session *              s,
+         out.parts      = parts.data();
+         out.n_parts    = static_cast<int32_t>(parts.size());
+     }
++    if (!changes.empty()) {
++        out.changes   = changes.data();
++        out.n_changes = static_cast<int32_t>(changes.size());
++    }
+     s->piece_cb(&out, s->piece_userdata);
+ }
+ 
+@@ -1320,6 +1691,10 @@ transcribe_status transcribe_span(CohereV2Session * s,
+     dr.dump      = dump;
+     dr.long_form = long_form;
+     st           = decode_streams(s, m, { &enc }, dr, outs);
++    std::vector<TextChange> changes;
++    if (st == TRANSCRIBE_OK && s->alternatives_cb != nullptr && !outs[0].truncated) {
++        st = apply_alternatives(s, m, rc, outs[0].generated, changes);
++    }
+     if (!outs.empty()) {
+         pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+         pr.truncated = outs[0].truncated;
+@@ -1327,6 +1702,9 @@ transcribe_status transcribe_span(CohereV2Session * s,
+     if (st == TRANSCRIBE_OK && rc.want_words()) {
+         align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+     }
++    if (st == TRANSCRIBE_OK && !changes.empty()) {
++        locate_changes(split_words(m->text, outs[0].generated), changes, pr);
++    }
+     times.dec_us += ggml_time_us() - t_dec0;
+     return st;
+ }
+@@ -1397,7 +1775,7 @@ transcribe_status redo_span(CohereV2Session *     s,
+                 piece.align_error = pr.align_error;
+             }
+         }
+-        piece.parts.push_back({ sub, std::move(pr.text), n_words, pr.truncated });
++        piece.parts.push_back({ sub, std::move(pr.text), n_words, pr.truncated, std::move(pr.changes) });
+     }
+     return TRANSCRIBE_OK;
+ }
+@@ -1416,7 +1794,7 @@ transcribe_status redo_truncated(CohereV2Session * s,
+     piece.words.clear();
+     piece.align_error.clear();
+     if (!shorten_chunks(cp, span.end - span.start)) {
+-        piece.parts.push_back({ span, piece.first_text, 0, true });
++        piece.parts.push_back({ span, piece.first_text, 0, true, {} });
+     } else if (const auto st = redo_span(s, m, pcm, span, span, cp, rc, times, piece); st != TRANSCRIBE_OK) {
+         return st;
+     }
+@@ -1425,6 +1803,19 @@ transcribe_status redo_truncated(CohereV2Session * s,
+                  [](const PiecePart & p) { return !p.truncated; });
+     piece.text      = join_texts(m->hparams, rc, good);
+     piece.truncated = good.size() < piece.parts.size();
++    size_t text_at  = 0;
++    int    words_at = 0;
++    for (const auto & p : good) {
++        text_at = piece.text.find(p.text, text_at);
++        for (TextChange c : p.changes) {
++            c.begin += text_at;
++            c.end += text_at;
++            c.first_word += c.first_word >= 0 ? words_at : 0;
++            piece.changes.push_back(std::move(c));
++        }
++        text_at += p.text.size();
++        words_at += static_cast<int>(p.n_words);
++    }
+     log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
+             "%s: samples [%zu, %zu) reached the %d-token cap; decoded again in %zu span(s), %zu still at the cap",
+             kTag, span.start, span.end, rc.cap, piece.parts.size(), piece.parts.size() - good.size());
+diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
+index 6b1468f0..d0984e1e 100644
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -913,6 +913,16 @@ extern "C" void transcribe_set_piece_callback(struct transcribe_session * sessio
+     session->piece_userdata = user_data;
+ }
+ 
++extern "C" void transcribe_set_alternatives_callback(struct transcribe_session *      session,
++                                                     transcribe_alternatives_callback cb,
++                                                     void *                           user_data) {
++    if (session == nullptr) {
++        return;
++    }
++    session->alternatives_cb       = cb;
++    session->alternatives_userdata = user_data;
++}
++
+ extern "C" void transcribe_get_placement(const struct transcribe_session * session, struct transcribe_placement * out) {
+     if (session == nullptr || out == nullptr) {
+         return;
+diff --git a/src/transcribe-session-core.h b/src/transcribe-session-core.h
+index 61a520a3..6cf0de4b 100644
+--- a/src/transcribe-session-core.h
++++ b/src/transcribe-session-core.h
+@@ -69,6 +69,10 @@ struct SessionCore {
+     void *                    piece_userdata = nullptr;
+     transcribe_placement      placement      = {};
+ 
++    // malgyeol patch: see transcribe_set_alternatives_callback.
++    transcribe_alternatives_callback alternatives_cb       = nullptr;
++    void *                           alternatives_userdata = nullptr;
++
+     // Per-run ggml compute scratch, owned by the base so every family
+     // releases it the same way and none can forget to: the backend
+     // scheduler (whose graph allocator only ever grows) and the no_alloc

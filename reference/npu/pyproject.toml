@@ -1,0 +1,23 @@
+[project]
+name = "malgyeol-npu-reference"
+version = "0.1.0"
+description = "공식 encoder 를 Hexagon 용 고정 shape ONNX 로 내보내고 공식 출력과 견주는 환경"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "transformers[torch,audio]==5.27.1",
+    "numpy",
+    "onnx",
+    "onnxruntime==1.30.0",
+    "safetensors",
+    "soundfile",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

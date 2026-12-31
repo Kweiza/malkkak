@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 에뮬레이터에서 이 컴퓨터의 시험 서버(HTTP)에 닿기 위한 것. 릴리스 앱은 HTTPS 만 쓴다. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/test_server" />
+</manifest>

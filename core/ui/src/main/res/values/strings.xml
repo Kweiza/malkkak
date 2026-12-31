@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 날짜와 시각 표기에 쓸 언어. 화면 글과 같은 언어여야 한다. 영어 자원을 더할 때 en 으로 둔다. -->
+    <string name="ui_locale" translatable="false">ko</string>
+
+    <string name="ui_ok">확인</string>
+    <string name="ui_cancel">취소</string>
+    <string name="ui_save">저장</string>
+    <string name="ui_delete">삭제</string>
+    <string name="ui_rename">이름 바꾸기</string>
+    <string name="ui_back">뒤로</string>
+    <string name="ui_more">더 보기</string>
+    <string name="ui_more_open">‘%1$s’ 메뉴 열기</string>
+    <string name="ui_favorite_add">즐겨찾기에 추가</string>
+    <string name="ui_favorite_remove">즐겨찾기에서 빼기</string>
+    <string name="ui_folder_move">폴더로 옮기기</string>
+    <string name="ui_export">내보내기</string>
+    <string name="ui_folder_none">폴더 없음</string>
+    <string name="ui_folder_new">새 폴더</string>
+
+    <string name="ui_record_only_title">이 휴대폰은 녹음만 돼요</string>
+    <string name="ui_record_only_body">말을 글로 옮기는 데 필요한 기능이 이 휴대폰의 칩에 없어요. 녹음하고, 듣고, 내보내는 것은 그대로 할 수 있어요.</string>
+
+    <string name="ui_hours_minutes">%1$d시간 %2$d분</string>
+    <string name="ui_hours">%1$d시간</string>
+    <string name="ui_minutes_seconds">%1$d분 %2$d초</string>
+    <string name="ui_minutes">%1$d분</string>
+    <string name="ui_seconds">%1$d초</string>
+</resources>

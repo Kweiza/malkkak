@@ -1,0 +1,244 @@
+diff --git a/include/transcribe.h b/include/transcribe.h
+index f9e3e926..936b910a 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -1915,6 +1915,52 @@ TRANSCRIBE_API void transcribe_set_abort_callback(struct transcribe_session * se
+                                                   transcribe_abort_callback   cb,
+                                                   void *                      user_data);
+ 
++/*
++ * malgyeol patch: piece callback.
++ *
++ * Long audio is cut into pieces by the family's own chunker. The callback
++ * fires on the run thread each time one piece has been transcribed, in order,
++ * with that piece's text and words on the timeline of the whole input. The
++ * sample range is the chunker's own cut, so a host can report progress, store
++ * a checkpoint, and later resume by running the samples from end_sample on.
++ * All pointers are valid only during the call. Implemented by cohere_v2
++ * (transcribe_run only); other families never call it.
++ */
++struct transcribe_piece {
++    int32_t                        index;
++    int32_t                        n_pieces;
++    int64_t                        begin_sample;
++    int64_t                        end_sample; /* one past the last sample */
++    int64_t                        n_samples;  /* whole input */
++    const char *                   text;
++    const struct transcribe_word * words;
++    int32_t                        n_words;
++    bool                           truncated; /* hit the output token cap */
++};
++
++typedef void (*transcribe_piece_callback)(const struct transcribe_piece * piece, void * user_data);
++
++TRANSCRIBE_API void transcribe_set_piece_callback(struct transcribe_session * session,
++                                                  transcribe_piece_callback   cb,
++                                                  void *                      user_data);
++
++/*
++ * malgyeol patch: where the graph nodes of the last transcribe_run really ran,
++ * read back from the ggml scheduler after each compute. "accel" is every
++ * non-CPU backend. matmul_flops counts 2 * output elements * inner dimension
++ * of MUL_MAT nodes. The mel frontend and the word alignment are host code and
++ * are not graph nodes. Implemented by cohere_v2; all zero for other families.
++ */
++struct transcribe_placement {
++    int64_t nodes_cpu;
++    int64_t nodes_accel;
++    double  matmul_flops_cpu;
++    double  matmul_flops_accel;
++};
++
++TRANSCRIBE_API void transcribe_get_placement(const struct transcribe_session * session,
++                                             struct transcribe_placement *     out);
++
+ /*
+  * True if the most recent transcribe_run was aborted by the installed
+  * callback returning true. Reset to false at the top of each
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index c4386b3b..0efd0eea 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -635,6 +635,7 @@ transcribe_status alloc_and_compute(CohereV2Session *             s,
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: %s compute failed (%d)", kTag, what, static_cast<int>(gs));
+         return TRANSCRIBE_ERR_BACKEND;
+     }
++    transcribe::record_placement(s->sched, g, s->placement);
+     return TRANSCRIBE_OK;
+ }
+ 
+@@ -1012,6 +1013,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+                 log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: decode step compute failed (%d)", kTag, static_cast<int>(gs));
+                 return TRANSCRIBE_ERR_BACKEND;
+             }
++            transcribe::record_placement(s->sched, dg.graph, s->placement);
+         } else {
+             if (!reserved) {
+                 // Reserve the scheduler for the longest step of this decode so
+@@ -1211,6 +1213,40 @@ void log_alignment_errors(const std::vector<PieceResult> & pieces) {
+     }
+ }
+ 
++// malgyeol patch: hands one finished piece to the host (transcribe_piece_callback).
++// `offset_frames` is the sum of n_mel_valid of the pieces before it, the same
++// offset assemble_result() applies.
++void report_piece(CohereV2Session *              s,
++                  const HParams &                hp,
++                  const std::vector<ChunkSpan> & spans,
++                  size_t                         index,
++                  int64_t                        offset_frames,
++                  const PieceResult &            piece) {
++    if (s->piece_cb == nullptr) {
++        return;
++    }
++    const int64_t                ms_per_frame = static_cast<int64_t>(hp.fe_hop_length) * 1000 / hp.fe_sample_rate;
++    std::vector<transcribe_word> words(piece.words.size());
++    for (size_t i = 0; i < words.size(); ++i) {
++        transcribe_word_init(&words[i]);
++        words[i].text      = piece.words[i].text.c_str();
++        words[i].t0_ms     = (offset_frames + piece.words[i].start_frame) * ms_per_frame;
++        words[i].t1_ms     = (offset_frames + piece.words[i].end_frame) * ms_per_frame;
++        words[i].seg_index = static_cast<int>(index);
++    }
++    transcribe_piece out = {};
++    out.index            = static_cast<int32_t>(index);
++    out.n_pieces         = static_cast<int32_t>(spans.size());
++    out.begin_sample     = static_cast<int64_t>(spans[index].start);
++    out.end_sample       = static_cast<int64_t>(spans[index].end);
++    out.n_samples        = static_cast<int64_t>(spans.back().end);
++    out.text             = piece.text.c_str();
++    out.words            = words.data();
++    out.n_words          = static_cast<int32_t>(words.size());
++    out.truncated        = piece.truncated;
++    s->piece_cb(&out, s->piece_userdata);
++}
++
+ // ---------------------------------------------------------------------------
+ // Single utterance
+ // ---------------------------------------------------------------------------
+@@ -1251,6 +1287,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     bool                     aborted = false;
+     transcribe_status        err     = TRANSCRIBE_OK;
+     int64_t                  mel_us = 0, enc_us = 0, dec_us = 0;
++    int64_t                  offset_frames = 0;
++    s->placement                           = {};
+     for (size_t ci = 0; ci < spans.size(); ++ci) {
+         if (s->poll_abort()) {
+             aborted = true;
+@@ -1275,6 +1313,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+             // transcribe (the reference would feed NaN features).
+             log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s: skipping %zu-sample long-form piece %zu (too short)", kTag,
+                     static_cast<size_t>(sp.end - sp.start), ci);
++            report_piece(s, hp, spans, ci, offset_frames, pr);
+             pieces.push_back(pr);
+             if (long_form && dump != DumpLevel::None) {
+                 transcribe::debug::pop_name_prefix();
+@@ -1311,7 +1350,13 @@ transcribe_status transcribe_one(CohereV2Session * s,
+         if (long_form && dump != DumpLevel::None) {
+             transcribe::debug::pop_name_prefix();
+         }
+-        pieces.push_back(std::move(pr));
++        // malgyeol patch: a piece cut short by an abort is dropped, so the full
++        // text is always the join of the pieces that were reported.
++        if (st == TRANSCRIBE_OK) {
++            report_piece(s, hp, spans, ci, offset_frames, pr);
++            offset_frames += pr.n_mel_valid;
++            pieces.push_back(std::move(pr));
++        }
+         if (st == TRANSCRIBE_ERR_ABORTED) {
+             aborted = true;
+             break;
+diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
+index 179914d2..6b1468f0 100644
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -903,6 +903,23 @@ extern "C" void transcribe_set_abort_callback(struct transcribe_session * sessio
+     session->abort_userdata = user_data;
+ }
+ 
++extern "C" void transcribe_set_piece_callback(struct transcribe_session * session,
++                                              transcribe_piece_callback   cb,
++                                              void *                      user_data) {
++    if (session == nullptr) {
++        return;
++    }
++    session->piece_cb       = cb;
++    session->piece_userdata = user_data;
++}
++
++extern "C" void transcribe_get_placement(const struct transcribe_session * session, struct transcribe_placement * out) {
++    if (session == nullptr || out == nullptr) {
++        return;
++    }
++    *out = session->placement;
++}
++
+ extern "C" bool transcribe_was_aborted(const struct transcribe_session * session) {
+     if (session == nullptr) {
+         return false;
+diff --git a/src/transcribe-backend.cpp b/src/transcribe-backend.cpp
+index 41bd8071..14b9cda1 100644
+--- a/src/transcribe-backend.cpp
++++ b/src/transcribe-backend.cpp
+@@ -247,4 +247,30 @@ bool alloc_sched_graph(ggml_backend_sched_t sched,
+     return true;
+ }
+ 
++void record_placement(ggml_backend_sched_t sched, struct ggml_cgraph * graph, transcribe_placement & out) {
++    for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
++        ggml_tensor * node = ggml_graph_node(graph, i);
++        switch (node->op) {
++            case GGML_OP_NONE:
++            case GGML_OP_VIEW:
++            case GGML_OP_RESHAPE:
++            case GGML_OP_PERMUTE:
++            case GGML_OP_TRANSPOSE:
++                continue;  // no compute
++            default:
++                break;
++        }
++        ggml_backend_t           backend = ggml_backend_sched_get_tensor_backend(sched, node);
++        ggml_backend_dev_t       dev     = backend != nullptr ? ggml_backend_get_device(backend) : nullptr;
++        const auto type =
++            dev != nullptr ? ggml_backend_dev_type(dev) : GGML_BACKEND_DEVICE_TYPE_CPU;
++        const bool   on_cpu = type == GGML_BACKEND_DEVICE_TYPE_CPU || type == GGML_BACKEND_DEVICE_TYPE_ACCEL;
++        const double flops  = node->op == GGML_OP_MUL_MAT ?
++                                  2.0 * static_cast<double>(ggml_nelements(node)) * static_cast<double>(node->src[0]->ne[0]) :
++                                  0.0;
++        (on_cpu ? out.nodes_cpu : out.nodes_accel) += 1;
++        (on_cpu ? out.matmul_flops_cpu : out.matmul_flops_accel) += flops;
++    }
++}
++
+ }  // namespace transcribe
+diff --git a/src/transcribe-backend.h b/src/transcribe-backend.h
+index f1c106ec..7e4d9716 100644
+--- a/src/transcribe-backend.h
++++ b/src/transcribe-backend.h
+@@ -118,6 +118,10 @@ bool alloc_sched_graph(ggml_backend_sched_t sched,
+                        int                  line,
+                        long long            extent = -1);
+ 
++// malgyeol patch: adds the backend of every compute node of `graph` (as the
++// scheduler assigned it) to `out`. Call after the graph was computed.
++void record_placement(ggml_backend_sched_t sched, struct ggml_cgraph * graph, transcribe_placement & out);
++
+ #define TRANSCRIBE_ALLOC_SCHED_GRAPH(sched, graph, tag) \
+     (::transcribe::alloc_sched_graph((sched), (graph), (tag), __LINE__))
+ 
+diff --git a/src/transcribe-session-core.h b/src/transcribe-session-core.h
+index ada05d8d..61a520a3 100644
+--- a/src/transcribe-session-core.h
++++ b/src/transcribe-session-core.h
+@@ -64,6 +64,11 @@ struct SessionCore {
+         return false;
+     }
+ 
++    // malgyeol patch: see transcribe_set_piece_callback / transcribe_get_placement.
++    transcribe_piece_callback piece_cb       = nullptr;
++    void *                    piece_userdata = nullptr;
++    transcribe_placement      placement      = {};
++
+     // Per-run ggml compute scratch, owned by the base so every family
+     // releases it the same way and none can forget to: the backend
+     // scheduler (whose graph allocator only ever grows) and the no_alloc

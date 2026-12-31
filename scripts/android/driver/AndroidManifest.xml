@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 앱과 같은 열쇠로 서명해야 시스템이 app.malgyeol 안에 넣어 준다. measure_app.py 가 명령이 도는 동안만 깔아 둔다. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.malgyeol.driver">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="37" />
+    <application android:hasCode="true" android:label="말깍 측정 도구" />
+    <instrumentation
+        android:name=".Driver"
+        android:targetPackage="app.malgyeol" />
+</manifest>
