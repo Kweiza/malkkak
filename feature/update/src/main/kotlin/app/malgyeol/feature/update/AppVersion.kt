@@ -1,6 +1,10 @@
 package app.malgyeol.feature.update
 
-/** 배포본의 버전. 숫자로 견주므로 1.10.0 은 1.9.9 보다 새것이다. */
+/**
+ * 배포본의 버전. 숫자로 견주므로 1.10.0 은 1.9.9 보다 새것이다.
+ *
+ * 릴리스 빌드도 이 파일로 앞 배포본과 견준다(build-logic). Android 나 다른 모듈의 것을 여기에 들이지 않는다.
+ */
 internal data class AppVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<AppVersion> {
     override fun compareTo(other: AppVersion): Int =
         compareValuesBy(this, other, AppVersion::major, AppVersion::minor, AppVersion::patch)

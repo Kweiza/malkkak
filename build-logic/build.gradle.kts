@@ -9,6 +9,13 @@ dependencies {
     compileOnly(libs.gradlePlugin.kotlin)
 }
 
+// 버전을 견주는 규칙은 앱의 파일을 그대로 쓴다. 따로 두면 빌드는 통과했는데 깔린 앱은 새 버전으로 보지 않을 수 있다.
+val appVersion = tasks.register<Sync>("appVersionSource") {
+    from("../feature/update/src/main/kotlin/app/malgyeol/feature/update/AppVersion.kt")
+    into(layout.buildDirectory.dir("generated/appVersion"))
+}
+kotlin.sourceSets.main { kotlin.srcDir(appVersion) }
+
 gradlePlugin {
     plugins {
         register("androidApplication") {
