@@ -3,7 +3,7 @@
 set -euo pipefail
 
 readonly ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-readonly FACTORY="${ICON_FACTORY:-$HOME/Developments/icon-factory}"
+readonly FACTORY="${ICON_FACTORY:?아이콘을 그리는 도구의 자리를 ICON_FACTORY 로 알려 주세요}"
 readonly RES="$ROOT/app/src/main/res/mipmap-xxxhdpi"
 
 work="$(mktemp -d)"

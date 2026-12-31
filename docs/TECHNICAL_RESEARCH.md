@@ -1,7 +1,7 @@
 # 런타임 · 가속 · 라이선스 조사
 
 - 조사일: 2026-12-29 (KST). 아래 revision 은 모두 이날 조회한 값이다.
-- 범위: `docs/SPEC.md` 3, 4, 5, 13절. 대상 기기는 Galaxy S24 Ultra(SM8650, Adreno 750, Hexagon v75).
+- 범위: SPEC 3, 4, 5, 13절. 대상 기기는 Galaxy S24 Ultra(SM8650, Adreno 750, Hexagon v75).
 - 조사하는 동안 연결된 실기기가 없었다(`adb devices` 가 비어 있음). **S24 Ultra 에서 우리가 돌려 본 것은 하나도 없다.** 속도, 메모리, 발열, GPU/NPU 가속은 전부 「미검증」이다.
 
 ## 0. 결론

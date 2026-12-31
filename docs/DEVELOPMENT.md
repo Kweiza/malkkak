@@ -1,4 +1,4 @@
-# 말깍
+# 말깍 개발 안내
 
 녹음, 한국어 전사, 화자 분리를 모두 휴대폰 안에서 하는 Android 앱입니다. 소리와 글은 기기를 떠나지 않습니다.
 
@@ -6,12 +6,11 @@
 
 | 무엇 | 어디 |
 |---|---|
-| 쓰는 법 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
-| 모델 설치 | [docs/MODEL_SETUP.md](docs/MODEL_SETUP.md) |
-| 알려진 문제와 한계 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) |
-| 정확도와 속도 | [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md), [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) |
-| 구조와 설계 까닭 | [ARCHITECTURE.md](ARCHITECTURE.md), 화면은 [DESIGN.md](DESIGN.md) |
-| 요구사항과 진행 상황 | [docs/SPEC.md](docs/SPEC.md), [PROGRESS.md](PROGRESS.md) |
+| 쓰는 법 | [docs/USER_GUIDE.md](USER_GUIDE.md) |
+| 모델 설치 | [docs/MODEL_SETUP.md](MODEL_SETUP.md) |
+| 알려진 문제와 한계 | [docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
+| 정확도와 속도 | [docs/ACCURACY_REPORT.md](ACCURACY_REPORT.md), [docs/PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) |
+| 구조와 설계 까닭 | [ARCHITECTURE.md](../ARCHITECTURE.md), 화면은 [DESIGN.md](../DESIGN.md) |
 
 ## 준비물
 
@@ -48,7 +47,7 @@ python3 scripts/npu/check_apk.py <APK>   # 남에게 주기 전에. 라이브러
 
 | 무엇 | 자리 |
 |---|---|
-| 열쇠 파일 | `~/Developments/.private-dev/malgyeol/signing/malgyeol-release.p12` (`-Pmalgyeol.signing.dir=...` 로 바꿀 수 있음) |
+| 열쇠 파일 | `-Pmalgyeol.signing.dir=...` 로 알린 폴더의 `malgyeol-release.p12`. 저장소에는 없습니다 |
 | 비밀번호 | macOS 로그인 키체인의 `malgyeol-release-signing` 항목 |
 
 처음 한 번만 `scripts/android/create_release_key.sh` 로 만듭니다. 이미 있으면 바꾸지 않습니다.
@@ -104,5 +103,5 @@ uv run scripts/android/verify_pipeline.py -s <serial> --kill a.wav b.wav
 
 ```sh
 scripts/android/fetch_icons.sh    # Material Symbols (Apache-2.0), 커밋 고정
-scripts/android/make_icon.sh      # 앱 아이콘. icon-factory 가 app/art/launcher.json 으로 그립니다
+scripts/android/make_icon.sh      # 앱 아이콘. app/art/launcher.json 으로 다시 그립니다. 그리는 도구는 저장소에 없습니다
 ```

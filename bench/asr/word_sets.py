@@ -16,7 +16,7 @@ word_lists/ 에 있는 것:
   unrelated_*.txt   한국어 위키백과 제목(kowiki 20261201)에서 무작위로 뽑은 1,000개씩. FLEURS 와
                     HiKE 의 정답에 나오는 말은 뺐다. short 는 한글 두세 글자짜리만 모은 것이다.
                     (문서 제목, CC BY-SA 4.0)
-  it_terms.tsv      docs/SPEC.md 8 의 용어, 읽는 법, tune 과 judge 의 문장.
+  it_terms.tsv      SPEC 8 의 용어, 읽는 법, tune 과 judge 의 문장.
 """
 
 from __future__ import annotations

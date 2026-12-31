@@ -51,7 +51,7 @@ abstract class RequireNewVersion : DefaultTask() {
             """
             |릴리스 빌드를 멈췄습니다. versionCode($next)가 앞 배포본($last)보다 커야 합니다.
             |번호가 커지지 않으면 옛 판을 새 판 위에 덮어 깔 수 있고, 그러면 앱이 켜지지 않습니다.
-            |app/build.gradle.kts 의 versionCode 를 올리세요. 배포하는 차례는 README 의 「배포하기」에 있습니다.
+            |app/build.gradle.kts 의 versionCode 를 올리세요. 배포하는 차례는 docs/DEVELOPMENT.md 의 「배포하기」에 있습니다.
             """.trimMargin(),
         )
     }
