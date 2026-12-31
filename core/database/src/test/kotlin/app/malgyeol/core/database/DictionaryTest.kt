@@ -196,6 +196,43 @@ class DictionaryTest {
         assertThat(terms().map { it.folderId }).containsExactly(null, null)
     }
 
+    @Test
+    fun `고친 짝은 새 단어로, 바른 말이 있으면 그 단어에 더할 꼴로 내놓고 적지는 않는다`() = runTest {
+        val work = recordings.createFolder("회사", now = 0)
+        val fix = TermRule("유남국장", "윤아 그룹장")
+        assertThat(dictionary.draftOf(listOf(fix), work)).isEqualTo(Term(0, "윤아 그룹장", listOf("유남국장"), null))
+        assertThat(terms()).isEmpty()
+
+        save("윤아 그룹장", "유나 그룹장")
+        val listed = terms().single()
+        assertThat(dictionary.draftOf(listOf(fix), work)).isEqualTo(listed.copy(heard = listOf("유남국장", "유나 그룹장")))
+        // 띄어쓰기만 다르게 고쳤어도 단어장에 적어 둔 꼴을 따른다.
+        assertThat(dictionary.draftOf(listOf(TermRule("유남국장", "윤아그룹장")), null)?.text).isEqualTo("윤아 그룹장")
+
+        // 이 폴더에만 정해 둔 단어가 먼저다. 다른 폴더의 단어는 보지 않는다.
+        save("윤아 그룹장", folderId = work)
+        assertThat(dictionary.draftOf(listOf(fix), work)?.folderId).isEqualTo(work)
+        assertThat(dictionary.draftOf(listOf(fix), null)?.id).isEqualTo(listed.id)
+    }
+
+    @Test
+    fun `잘못 적힌 말이 이미 단어장에 있거나 단어로 받지 않는 짝은 건너뛴다`() = runTest {
+        save("윤아 그룹장", "유남국장")
+        val known = listOf(
+            TermRule("유남국장", "윤아 그룹장"), TermRule("유남 국장", "윤아 그룹장"),
+            TermRule("유남국장", "윤하 국장"), // 다른 말로 정해 두었다.
+            // 단어장이 적은 말의 전부나 일부를 그 자리에서만 고쳤다.
+            TermRule("윤아 그룹장", "윤하 그룹장"), TermRule("윤아", "윤하"), TermRule("그룹장", "본부장"),
+            TermRule("ㅋ", "크크"), TermRule("크크", "가".repeat(41)),
+        )
+        for (fix in known) assertThat(dictionary.draftOf(listOf(fix), null)).isNull()
+        assertThat(dictionary.draftOf(known + TermRule("피그마", "Figma") + TermRule("랙", "RAG"), null)).isEqualTo(Term(0, "Figma", listOf("피그마"), null))
+        assertThat(dictionary.draftOf(emptyList(), null)).isNull()
+        // 발음이 다 찬 단어에는 더 넣지 못한다.
+        save("QRMT", *Array(8) { "큐알엠티$it" })
+        assertThat(dictionary.draftOf(listOf(TermRule("큐알엠에스", "QRMT")), null)).isNull()
+    }
+
     private val tricky = listOf(
         PortableTerm("Claude Code", listOf("클로드 코드", "쉼표, \"따옴표\""), null),
         PortableTerm("OpenLineage", listOf("오픈 리니지"), "데이터, 팀"),

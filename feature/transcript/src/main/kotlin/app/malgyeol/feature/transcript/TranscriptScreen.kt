@@ -1,7 +1,6 @@
 package app.malgyeol.feature.transcript
 
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
@@ -11,14 +10,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TranscriptLine
 import app.malgyeol.core.database.model.UndoResult
 import app.malgyeol.core.database.model.lines
 import app.malgyeol.feature.transcript.dictionary.DictionaryScreen
 import app.malgyeol.feature.transcript.dictionary.OpenRecording
+import app.malgyeol.feature.transcript.dictionary.TermSaver
+import app.malgyeol.feature.transcript.dictionary.offerText
 import app.malgyeol.feature.transcript.playback.RepeatRange
 
 /** 목록 위에 여는 화면. */
@@ -47,11 +50,19 @@ fun TranscriptRoute(
     val playback by viewModel.player.state.collectAsStateWithLifecycle()
     var opened by rememberSaveable { mutableStateOf(Opened.NOTHING) }
     var openedLine by rememberSaveable { mutableStateOf<Long?>(null) }
-    val open = { it: Opened, lineId: Long? -> openedLine = lineId; opened = it }
+    // 고친 자리에서 권한 것을 받아들여 연 단어.
+    var draft by rememberSaveable(stateSaver = TermSaver) { mutableStateOf<Term?>(null) }
+    val open = { it: Opened, lineId: Long? ->
+        openedLine = lineId
+        draft = null
+        // 단어장을 고치고 돌아온 뒤에 그 전의 단어장으로 권한 것을 받아들이면 그 사이 고친 것을 덮는다.
+        if (it == Opened.DICTIONARY) viewModel.notice.value = null
+        opened = it
+    }
     val back = { opened = Opened.NOTHING }
     val snackbar = remember { SnackbarHostState() }
     val list = rememberLazyListState()
-    EditNotices(viewModel, snackbar)
+    EditNotices(viewModel, snackbar, onAddWord = { draft = it; opened = Opened.DICTIONARY })
 
     if (detail == DetailState.Deleted) LaunchedEffect(Unit) { onClose() }
     val shown = (detail as? DetailState.Shown)?.detail
@@ -80,15 +91,17 @@ fun TranscriptRoute(
             edits = openedLine.let { id -> if (id == null) edits else edits.filter { edit -> edit.change.lines.any { it.lineId == id } } },
             snackbar, viewModel::undo, back,
         )
-        Opened.DICTIONARY -> DictionaryScreen(OpenRecording(page?.lines.orEmpty(), shown?.recording?.folderId, viewModel::replaceTerms), back)
+        Opened.DICTIONARY -> DictionaryScreen(
+            OpenRecording(page?.lines.orEmpty(), shown?.recording?.folderId, viewModel::replaceTerms), draft, back,
+        )
     }
 }
 
 internal fun TranscriptLine.range() = RepeatRange(startMillis, endMillis)
 
-/** 고친 것을 알리고 바로 되돌릴 길을 준다. */
+/** 고친 것을 알리고 바로 되돌릴 길을 준다. 고친 말을 자주 쓰는 단어에 넣을 만하면 함께 권한다. */
 @Composable
-private fun EditNotices(viewModel: TranscriptViewModel, snackbar: SnackbarHostState) {
+private fun EditNotices(viewModel: TranscriptViewModel, snackbar: SnackbarHostState, onAddWord: (Term) -> Unit) {
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val shown = notice ?: return
     val undo = stringResource(R.string.transcript_undo)
@@ -102,8 +115,10 @@ private fun EditNotices(viewModel: TranscriptViewModel, snackbar: SnackbarHostSt
             }
         },
     )
+    val draft = (shown as? EditNotice.Done)?.draft
+    val offer = draft?.let { WordOffer(LocalResources.current.offerText(it)) { onAddWord(it) } }
     LaunchedEffect(shown) {
-        val result = snackbar.showSnackbar(message, undo.takeIf { shown is EditNotice.Done }, duration = SnackbarDuration.Long)
+        val result = snackbar.showSnackbar(EditSnackbar(message, undo.takeIf { shown is EditNotice.Done }, offer))
         if (result == SnackbarResult.ActionPerformed && shown is EditNotice.Done) viewModel.undo(shown.editId)
         viewModel.notice.compareAndSet(shown, null)
     }

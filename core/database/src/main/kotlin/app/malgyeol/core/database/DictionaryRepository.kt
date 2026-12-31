@@ -1,11 +1,13 @@
 package app.malgyeol.core.database
 
 import androidx.room3.withWriteTransaction
+import app.malgyeol.core.common.text.TermRule
 import app.malgyeol.core.database.dao.TermRow
 import app.malgyeol.core.database.model.ImportResult
 import app.malgyeol.core.database.model.PortableTerm
 import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TermRefusal
+import app.malgyeol.core.database.model.draftOf
 import app.malgyeol.core.database.model.listedFor
 import app.malgyeol.core.database.model.refusalOf
 import app.malgyeol.core.database.model.toTermText
@@ -39,6 +41,13 @@ class DictionaryRepository @Inject constructor(
         combine(observe(), dao.observeFolderOf(recordingId)) { terms, folderId -> terms.listedFor(folderId, check) }
 
     suspend fun listedFor(recordingId: String): List<ListedWord> = observeListed(recordingId).first()
+
+    /** 글에서 고친 [fixes] 가운데 이 폴더의 단어장에 넣을 만한 첫째 것. 적지는 않는다. 사람이 보고 [save] 한다. */
+    suspend fun draftOf(fixes: List<TermRule>, folderId: Long?): Term? {
+        if (fixes.isEmpty()) return null
+        val terms = observe().first()
+        return fixes.firstNotNullOfOrNull { terms.draftOf(it, folderId, check) }
+    }
 
     /**
      * id 가 0 이면 새로 넣는다. 같은 폴더에 같은 단어가 있으면 합친다.

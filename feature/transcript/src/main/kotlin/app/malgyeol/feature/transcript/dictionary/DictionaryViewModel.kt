@@ -55,8 +55,10 @@ internal class DictionaryViewModel @Inject constructor(
     val unlisted: StateFlow<Map<Long, TermRefusal>> = dictionary.observeUnlisted()
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
-    val folders: StateFlow<List<Folder>> =
-        recordings.observeFolders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 읽기 전이면 null. */
+    val folders: StateFlow<List<Folder>?> =
+        recordings.observeFolders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val notice = MutableStateFlow<FileNotice?>(null)
 
     /** 다른 것을 내보내는 중. */

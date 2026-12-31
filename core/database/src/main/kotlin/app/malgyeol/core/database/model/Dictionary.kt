@@ -1,6 +1,7 @@
 package app.malgyeol.core.database.model
 
 import app.malgyeol.core.common.text.TermRule
+import app.malgyeol.core.common.text.findTerms
 import app.malgyeol.core.common.text.tidy
 import app.malgyeol.core.inference.ListedWord
 import app.malgyeol.core.inference.ListedWordCheck
@@ -71,6 +72,22 @@ private fun List<Term>.usedIn(folderId: Long?): List<Term> =
 /** 이 폴더의 녹음에 쓸 규칙. 같은 말에 규칙이 둘이면 폴더에 정한 것이 먼저다. */
 fun List<Term>.rulesFor(folderId: Long?): List<TermRule> =
     usedIn(folderId).flatMap { term -> term.heard.map { TermRule(it, term.text) } }
+
+/**
+ * 글에서 고친 짝 [fix] 를 단어장에 넣을 꼴. 바른 말이 이미 있으면 그 단어의 맨 앞에 잘못 적힌 말만 더한다. 넣을 것이 아니면 null.
+ *
+ * 단어장에 있는 말을 바꾸게 되는 짝은 넣지 않는다. 이미 있는 짝이거나, 다른 말로 정해 둔 것을 그 자리에서만 고친 것이다.
+ */
+internal fun List<Term>.draftOf(fix: TermRule, folderId: Long?, check: ListedWordCheck): Term? {
+    val heard = fix.heard.toTermText()
+    val text = fix.term.toTermText()
+    val used = usedIn(folderId)
+    fun isPartOf(listed: String) = findTerms(listed, listOf(TermRule(heard, text))).any { it.isWholeWord }
+    if (used.any { term -> isPartOf(term.text) || (term.heard + term.text).any { it.asHeard() == heard.asHeard() } }) return null
+    if (listOf(heard, text).any { check.refusalOf(it) != null }) return null
+    val listed = used.find { it.text.asHeard() == text.asHeard() } ?: return Term(id = 0, text, listOf(heard), folderId = null)
+    return listed.copy(heard = listOf(heard) + listed.heard).takeIf { it.heard.size <= ListedWord.MAX_READINGS }
+}
 
 /** 전사할 때 이 단어나 발음 가운데 하나가 쓰이지 않는 까닭. 모두 쓰이면 null. 지금의 규칙이 없던 때에 넣은 것에만 있다. */
 internal fun Term.whyUnlisted(check: ListedWordCheck): TermRefusal? = (listOf(text) + heard).firstNotNullOfOrNull(check::refusalOf)

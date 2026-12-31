@@ -43,7 +43,7 @@ private fun matchAt(text: String, at: Int, rule: TermRule): TermMatch? {
     var tailEnd = end
     while (tailEnd < text.length && text[tailEnd].isLetterOrDigit()) tailEnd++
     val tail = text.substring(end, tailEnd)
-    return TermMatch(at, end, rule.term, isWholeWord = tail.isEmpty() || tail in PARTICLES)
+    return TermMatch(at, end, rule.term, isWholeWord = isParticle(tail))
 }
 
 /** [text] 의 [at] 자리에서 [wanted] 가 시작하면 그 끝. 빈칸은 몇 개든 하나로 본다. */
@@ -76,8 +76,11 @@ fun replaceTerms(text: String, matches: List<TermMatch>): String = buildString {
     append(text, from, text.length)
 }
 
+/** 낱말의 [tail] 이 조사뿐이거나 비었다. 사람을 높이는 「님」 은 그 앞에 붙어 있어도 된다. */
+internal fun isParticle(tail: String): Boolean = tail.removePrefix("님").let { it.isEmpty() || it in PARTICLES }
+
 private val PARTICLES = (
-    "이 가 은 는 을 를 의 에 도 만 와 과 랑 로 으로 이랑 하고 에서 에게 한테 께 께서 에는 에도 에서는 에서도 에서의 로는 으로는 로도 으로도 " +
-        "로서 으로서 로써 으로써 부터 까지 까지는 처럼 보다 마다 조차 밖에 대로 만큼 이나 나 든 이든 라도 이라도 야 이야 요 이요 " +
+    "이 가 은 는 을 를 의 에 도 만 와 과 랑 로 으로 이랑 하고 에서 에게 에게는 에게도 에게서 한테 한테는 한테도 한테서 께 께서 께서는 께서도 에는 에도 에서는 에서도 에서의 로는 으로는 로도 으로도 " +
+        "로서 으로서 로써 으로써 부터 부터는 까지 까지는 까지도 처럼 보다 마다 조차 밖에 대로 만큼 이나 나 든 이든 라도 이라도 야 이야 요 이요 " +
         "라고 이라고 라는 이라는 란 이란 라서 이라서 예요 이에요 이고 이며 인데 이다 입니다 이죠 죠 인가요 였어요 이었어요 였습니다 이었습니다 들 들이 들은 들을 들의"
     ).split(' ').toSet()

@@ -252,6 +252,10 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 2. **이미 전사한 글에서.** 발음으로 적힌 곳을 찾아 앞뒤 글과 함께 보여 주고, 사용자가 고른 곳만 교정본에서 바꿉니다. 단어의 처음에서만 찾고 뒤에는 조사만 허락합니다. 뒤에 다른 글자가 붙은 곳은 보여 주되 골라 두지 않습니다. 1 에서 바꾼 자리와 사용자가 거기서 되돌린 자리는 권하지 않으므로 같은 자리가 두 번 바뀌지 않습니다.
 
 - 결과 화면은 1 에서 바꾼 곳에 점선을 긋습니다. 되돌리면 교정본에 원래 들린 말을 적고 기록에 남깁니다(`WORD_REVERT`). 원문과 `word_changes` 는 그대로입니다. 줄을 나누거나 앞쪽 글을 고쳐도 자리를 따라가고(`locateSwaps`), 그 자리를 사람이 다르게 고쳐 썼으면 표시를 뗍니다.
+- 글을 고쳐 저장하면 바로잡은 말을 단어장에 넣자고 되돌리기 알림에 이어 한 번 권합니다. 저절로 넣지 않고, 받아들이면 두 칸을 채운 단어 창(`TermDialog`)을 엽니다. 그 뒤는 단어를 넣을 때와 같은 길입니다.
+  - 짝을 뽑는 규칙은 순수 함수 `termsFixed` 입니다. 조사는 `findTerms` 와 같은 목록으로 뗍니다. 문장을 다시 쓴 것, 조사나 띄어쓰기나 문장부호나 숫자만 바꾼 것, 풀이말을 고친 것은 뽑지 않습니다. 이름도 조사와 같은 글자로 끝날 수 있어(「김미나」) 고치기 전과 뒤를 견주어 함께 떼거나 함께 둡니다.
+  - 잘못 적힌 말은 언제나 원문에서 뽑고, 앞서 고친 것은 다시 권하지 않습니다(`newlyFixed`).
+  - 단어장에 있는 말을 바꾸게 되는 짝은 권하지 않습니다. 바른 말만 있으면 그 단어에 한 줄을 더합니다(`draftOf`).
 - 「A → B」 로 적은 말은 단어 B 와 잘못 적히는 말 A 로 나눠 담습니다(`splitAtArrow`, `toArrowTerm`). 화살표가 든 채로는 저장하지 않습니다. 통째로 한 말로 들으면 어디에서도 찾지 못하기 때문입니다.
 - 받지 않는 말은 엔진과 같은 코드가 가립니다. 모델과 ggml 없이 그 규칙과 이 CPU 에서 엔진이 도는지만 담은 `libmalgyeol_words.so` 를 본체에서 엽니다.
 - 전사를 시작할 때 그 녹음의 폴더에 맞는 단어를 `run_words` 에 베껴 두고 끝날 때까지 그것만 씁니다. 도중에 단어를 고쳐도 도는 전사는 바뀌지 않습니다. 목록의 지문은 엔진 설정(`engine_settings`)에 들어 있어, 이어 할 때 다르면 처음부터 다시 합니다.
@@ -470,6 +474,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 모든 녹음에서 찾기, 화자 수가 결과 화면과 같음 | `core/database` `TranscriptSearchTest` |
 | 찾은 줄의 발췌와 표시할 자리, 목록에 끼워 넣기 | `feature/home` `FoundRowsTest` |
 | 이미 전사한 글에서 단어 찾기와 조사, 단어장의 한도와 주고받기와 붙여 넣기 | `core/common` `TermRulesTest`, `core/database` `DictionaryTest`, `feature/transcript` `TermTextsTest` |
+| 고친 글에서 단어장에 권할 짝 뽑기, 이미 있는 단어에 더하기 | `core/common` `TermFixesTest`, `core/database` `DictionaryTest`, `feature/transcript` `TermProposalsTest` |
 | 단어로 바꿔 적은 곳의 자리와 되돌리기, 도는 전사의 단어장, 지문이 다르면 처음부터 | `core/common` `SwapsTest`, `core/database` `WordChangesTest`, `core/processing` `RecordingProcessorTest`, `core/engine` `AsrSettingsTest` |
 | 재생 자리 찾기, 검색, 칸 나누기, 단어 3만 개 | `feature/transcript` `TranscriptPageTest` |
 | 결과 화면에 연 창을 앱이 꺼졌다 켜져도 되살리기, 전사 단추의 상태, 찾은 자리 옮기기 | `feature/transcript` `ReadingStateTest` |
@@ -499,7 +504,7 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 두 판을 섞지 않음, 지운 줄 빼기, 화면의 토막을 그대로 옮기기, 북마크와 메모 옮기기 | `feature/export` `StoredTranscriptsTest` |
 | 북마크와 메모를 고르지 않으면 어느 형식에도 없음, 시각을 뺄 때의 자리 | `core/export` `MarksTest` |
 | 글, 소리, 북마크와 메모가 있고 없음에 따라 고를 수 있는 것과 처음에 켜진 것, 바꾸자마자 내보낼 때, 저장을 누른 뒤에 전사가 끝났을 때 | `feature/export` `ExportStateTest`, `ExportViewModelTest` |
-| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 홈과 설정에서 여는 단어장, 적지 못한 단어, 단어장 저장하기(돌린 화면, 꺼진 앱, 실패) | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
+| 결과 화면에서 고치기와 되돌리기, 화자 이름과 합치기와 나누기, 자주 쓰는 단어로 바꾸기와 되돌리기, 고친 말을 단어장에 권하기, 찾기, 낱말 눌러 듣기, 돌려도 남는 창, 적지 못했을 때 쓰던 글이 남는 창, 고친 뒤 내보낸 내용, 버전 1 의 DB 올리기, 홈과 설정에서 여는 단어장, 적지 못한 단어, 단어장 저장하기(돌린 화면, 꺼진 앱, 실패) | `app/e2e` `TranscriptFlowTest`, `WordListFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 홈에서 전사 내용 찾아 그 자리로 가기, 화자 수, 화자 모델이 없을 때의 물음과 결과 | `app/e2e` `FindFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 지우고 바로 되돌리기, 화면을 돌려도 남는 되돌리기, 듣다가 지우고 되살리기, 끝맺지 못한 녹음 되살리기, 완전히 지우기와 비우기, 30일이 지난 것, 비우다 죽었을 때, 저장공간이 0바이트일 때 | `app/e2e` `TrashFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |
 | 저장공간이 0바이트일 때 전사 시키기와, 비운 뒤에 이어서 하기 | `app/e2e` `FullStorageFlowTest` (`verify_device.sh --transcript`, 에뮬레이터) |

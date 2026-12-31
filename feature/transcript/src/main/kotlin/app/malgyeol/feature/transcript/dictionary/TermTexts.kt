@@ -72,6 +72,10 @@ internal fun Resources.arrowText(pasted: String): String? {
 internal fun Resources.effectText(heard: String, text: String): String =
     getString(R.string.dictionary_heard_effect, heard.trim().shortened(), text.trim().shortened())
 
+/** 글에서 방금 고친 말을 앞으로도 그렇게 적을지. */
+internal fun Resources.offerText(draft: Term): String =
+    getString(R.string.dictionary_offer, draft.heard.first().shortened(), draft.text.shortened())
+
 /** 무엇을 왜 넣지 못했는지. */
 internal fun Resources.refusalText(refusal: TermRefusal): String = refusalText(refusal.reason, listOf(refusal.text))
 

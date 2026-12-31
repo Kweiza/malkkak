@@ -14,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -121,6 +123,12 @@ internal fun TermDialog(
         }
     }
 }
+
+/** 화면을 돌려도 열어 둔 단어가 남게 한다. */
+internal val TermSaver: Saver<Term?, Any> = listSaver(
+    save = { term -> if (term == null) emptyList() else listOf(term.id, term.text, ArrayList(term.heard), term.folderId) },
+    restore = { (id, text, heard, folderId) -> Term(id as Long, text as String, (heard as List<*>).map { it as String }, folderId as Long?) },
+)
 
 /** 지금 녹음의 폴더를 맨 앞에 둔다. */
 @Composable

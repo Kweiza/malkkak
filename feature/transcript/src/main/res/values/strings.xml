@@ -175,6 +175,8 @@
     <string name="dictionary_heard_example">예: 김민중 팀장</string>
     <string name="dictionary_heard_wanted">영어 단어는 발음도 적어야 잘 알아들어요. 한 줄에 하나씩 적으세요.</string>
     <string name="dictionary_heard_effect">글에는 ‘%1$s’ 대신 ‘%2$s’ 꼴로 적어요.</string>
+    <string name="dictionary_offer">다음 전사부터 ‘%1$s’ 대신 ‘%2$s’ 꼴로 적을까요?</string>
+    <string name="dictionary_offer_accept">자주 쓰는 단어에 넣기</string>
     <string name="dictionary_effects_more">%1$s\n그 밖에 %2$d개</string>
     <string name="dictionary_no_heard">발음을 적으면 더 잘 알아들어요</string>
     <string name="dictionary_unlisted">전사할 때 쓰지 못하는 말이 있어요. %1$s</string>

@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +51,7 @@ internal fun HistoryScreen(edits: List<TranscriptEdit>, snackbar: SnackbarHostSt
     val list = rememberLazyListState()
     PageFrame(
         stringResource(R.string.transcript_history), isScrolled = list.canScrollBackward, onClose,
-        snackbar = { SnackbarHost(snackbar) },
+        snackbar = { EditSnackbarHost(snackbar) },
     ) { insets ->
         LazyColumn(
             Modifier.fillMaxSize().padding(insets), list,

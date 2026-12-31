@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.malgyeol.core.database.DictionaryFormat
+import app.malgyeol.core.database.model.Folder
 import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptLine
@@ -66,15 +67,23 @@ internal class OpenRecording(val lines: List<TranscriptLine>, val folderId: Long
 
 /** 홈과 설정에서 여는 단어장. 연 녹음이 없다. */
 @Composable
-fun DictionaryRoute(onClose: () -> Unit) = DictionaryScreen(recording = null, onClose)
+fun DictionaryRoute(onClose: () -> Unit) = DictionaryScreen(recording = null, draft = null, onClose)
 
-/** 자주 쓰는 단어를 고치고, [recording] 이 있으면 그 글에서 찾아 바꾼다. */
+/**
+ * 자주 쓰는 단어를 고치고, [recording] 이 있으면 그 글에서 찾아 바꾼다.
+ *
+ * @param draft 글을 고친 자리에서 권한 단어. 있으면 그것을 채운 창부터 연다.
+ */
 @Composable
-internal fun DictionaryScreen(recording: OpenRecording?, onClose: () -> Unit) {
+internal fun DictionaryScreen(recording: OpenRecording?, draft: Term?, onClose: () -> Unit) {
     val viewModel = hiltViewModel<DictionaryViewModel>()
     val terms by viewModel.terms.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(DictionaryPage.LIST) }
+    // 권한 단어의 창은 한 번만 연다.
+    var isDraftOpen by rememberSaveable { mutableStateOf(draft != null) }
+    var editing by rememberSaveable(stateSaver = TermSaver) { mutableStateOf<Term?>(null) }
     // 방금 저장한 단어. 이 녹음에 바꿀 곳이 있으면 바꿀지 묻는다.
     var saved by rememberSaveable { mutableStateOf<String?>(null) }
     // 바꿀 곳을 이 단어의 것만 보여 준다. null 이면 모두.
@@ -90,8 +99,8 @@ internal fun DictionaryScreen(recording: OpenRecording?, onClose: () -> Unit) {
     val review = { term: String? -> saved = null; reviewed = term; page = DictionaryPage.REVIEW }
     when (page) {
         DictionaryPage.LIST -> TermList(
-            terms ?: return, recording, found?.size, viewModel,
-            onSaved = { saved = it }, onReview = { review(null) }, onPaste = { page = DictionaryPage.PASTE }, onClose,
+            terms ?: return, folders ?: return, recording, found?.size, viewModel,
+            onEdit = { editing = it }, onReview = { review(null) }, onPaste = { page = DictionaryPage.PASTE }, onClose,
         )
         DictionaryPage.PASTE -> {
             val pasted by viewModel.pasted.collectAsStateWithLifecycle()
@@ -102,6 +111,21 @@ internal fun DictionaryScreen(recording: OpenRecording?, onClose: () -> Unit) {
             placesOf(reviewed) ?: return,
             onReplace = { recording?.onReplace(it); onClose() },
             onClose = { page = DictionaryPage.LIST },
+        )
+    }
+    (if (isDraftOpen) draft else editing)?.let { term ->
+        TermDialog(
+            term, folders.orEmpty(), recording?.folderId,
+            onSave = { edited, onRefused ->
+                viewModel.save(edited, onRefused).also { isSaved -> if (isSaved) saved = edited.text.toTermText() }
+            },
+            onDelete = { viewModel.delete(term.id) }.takeIf { term.id != NEW_TERM.id },
+            onDismiss = {
+                // 권한 단어를 넣지 않기로 했으면 고치던 글로 돌아간다.
+                if (isDraftOpen && saved == null) onClose()
+                isDraftOpen = false
+                editing = null
+            },
         )
     }
     saved?.let { term ->
@@ -122,19 +146,17 @@ private fun ApplyDialog(term: String, places: Int, onReview: () -> Unit, onDismi
 @Composable
 private fun TermList(
     terms: List<Term>,
+    folders: List<Folder>,
     recording: OpenRecording?,
     foundCount: Int?,
     viewModel: DictionaryViewModel,
-    onSaved: (String) -> Unit,
+    onEdit: (Term) -> Unit,
     onReview: () -> Unit,
     onPaste: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val folders by viewModel.folders.collectAsStateWithLifecycle()
     val unlisted by viewModel.unlisted.collectAsStateWithLifecycle()
     val resources = LocalResources.current
-    // 고치는 단어의 번호. 새 단어는 0.
-    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     // null 이면 찾는 중이 아니다.
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     val finding = query
@@ -164,7 +186,7 @@ private fun TermList(
                     if (recording == null) Note(stringResource(R.string.dictionary_note_elsewhere))
                     else if (terms.isNotEmpty()) FoundInRecording(foundCount, onReview)
                     FilledTonalButton(
-                        { editing = NEW_TERM.id },
+                        { onEdit(NEW_TERM) },
                         Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
                     ) { Text(stringResource(R.string.dictionary_add)) }
                     if (terms.isNotEmpty()) SectionTitle(stringResource(R.string.dictionary_terms, terms.size))
@@ -183,7 +205,7 @@ private fun TermList(
                         term.text,
                         listOfNotNull(heard, folder, refusal).joinToString("\n").ifEmpty { null },
                         Modifier
-                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.dictionary_edit)) { editing = term.id }
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.dictionary_edit)) { onEdit(term) }
                             .fillMaxWidth()
                             .heightIn(min = 64.dp)
                             .padding(horizontal = PanelPadding, vertical = 12.dp),
@@ -191,16 +213,6 @@ private fun TermList(
                 }
             }
         }
-    }
-    editing?.let { id -> if (id == NEW_TERM.id) NEW_TERM else terms.find { it.id == id } }?.let { term ->
-        TermDialog(
-            term, folders, recording?.folderId,
-            onSave = { edited, onRefused ->
-                viewModel.save(edited, onRefused).also { isSaved -> if (isSaved) onSaved(edited.text.toTermText()) }
-            },
-            onDelete = { viewModel.delete(term.id) }.takeIf { term != NEW_TERM },
-            onDismiss = { editing = null },
-        )
     }
 }
 

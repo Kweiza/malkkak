@@ -27,6 +27,7 @@ class TermRulesTest {
         assertThat(findTerms("트랙을 돌다", rules)).isEmpty()
         assertThat(findTerms("랙을 쓰고 랙커룸에서", rules).map { it.isWholeWord }).containsExactly(true, false).inOrder()
         assertThat(findTerms("(랙)", rules).single().isWholeWord).isTrue()
+        assertThat(findTerms("클로드님께서 클로드에게는 클로드네", rules).map { it.isWholeWord }).containsExactly(true, true, false).inOrder()
     }
 
     @Test

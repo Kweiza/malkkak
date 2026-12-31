@@ -203,6 +203,55 @@ class TranscriptFlowTest {
         app.scrollToText(THIRD)
     }
 
+    /** 이름과 직함은 지어낸 것이다. */
+    @Test
+    fun 고친_말을_자주_쓰는_단어에_권하고_같은_녹음의_다른_자리도_바꾸고_되돌린다() {
+        val lines = listOf(
+            Spoken(0, 1000 to "유남국장이", 1500 to "일정을", 2000 to "정했습니다"),
+            Spoken(1, 10_000 to "그건", 10_500 to "유남국장님께", 11_000 to "여쭤볼게요"),
+            Spoken(0, 20_000 to "윤하국장은", 20_500 to "내일", 21_000 to "옵니다"),
+        )
+        val second = lines[1].text
+        val secondFixed = second.replace("유남국장", "윤아 그룹장")
+        fun seeField(text: String) = app.see(By.clazz("android.widget.EditText").text(text))
+        app.seedRecording(TITLE, seconds = 30, lines)
+        openAgain()
+
+        edit("1초", "윤아 그룹장이 일정을 정했습니다")
+        app.seeText("다음 전사부터 ‘유남국장’ 대신 ‘윤아 그룹장’ 꼴로 적을까요?")
+        app.tapText(OFFER)
+        seeField("윤아 그룹장")
+        app.rotated { seeField("유남국장") }
+        app.tapText("저장")
+        app.seeText("이 녹음도 바꿀까요?")
+        app.tapText("바꿀 곳 보기")
+        // 화면을 돌려도 이미 넣은 단어의 창이 다시 뜨지 않는다.
+        app.rotated { app.seeText("1군데 바꾸기") }
+        app.staysAway(By.text("저장"))
+        app.tapText("1군데 바꾸기")
+        app.seeText("단어를 바꿨어요.")
+        app.seeText(secondFixed)
+        app.tapText("고친 기록")
+        app.seeText("자주 쓰는 단어로 1줄 바꿈")
+        app.tapText("되돌리기") // 나중 것이 위에 있다.
+        app.seeText("되돌림")
+        app.device.pressBack()
+        app.seeText(second)
+        app.seeText("윤아 그룹장이 일정을 정했습니다")
+
+        // 단어장에 있는 짝은 다시 권하지 않는다.
+        edit("10초", secondFixed)
+        app.staysAway(By.text(OFFER))
+
+        // 바른 말이 이미 있으면 그 단어에 한 줄을 더한다. 그만두면 고치던 글로 돌아온다.
+        edit("20초", "윤아 그룹장은 내일 옵니다")
+        app.tapText(OFFER)
+        app.seeText("단어 고치기")
+        seeField("윤하국장\n유남국장")
+        app.tapText("취소")
+        app.seeText("윤아 그룹장은 내일 옵니다")
+    }
+
     @Test
     fun 단어로_바꿔_적은_곳을_눌러_들린_말을_보고_하나씩_또는_모두_되돌린다() {
         val lines = listOf(
@@ -401,6 +450,7 @@ class TranscriptFlowTest {
     private companion object {
         /** 파일 이름이 셸 명령에 그대로 들어가므로 빈칸이 없어야 한다. */
         const val TITLE = "심은회의"
+        const val OFFER = "자주 쓰는 단어에 넣기"
         val SPEAKERS_NOTE = By.textStartsWith("말한 시간은 줄의")
 
         val LINES = listOf(

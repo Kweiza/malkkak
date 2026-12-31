@@ -9,6 +9,7 @@ import app.malgyeol.core.audio.recorder.Recorder
 import app.malgyeol.core.audio.recorder.isBusy
 import app.malgyeol.core.audio.waveform.WaveformStore
 import app.malgyeol.core.common.EngineSupport
+import app.malgyeol.core.common.text.tidy
 import app.malgyeol.core.common.withoutMessage
 import app.malgyeol.core.database.DictionaryRepository
 import app.malgyeol.core.database.EditRunner
@@ -24,6 +25,7 @@ import app.malgyeol.core.database.model.MadeWith
 import app.malgyeol.core.database.model.MarkerKind
 import app.malgyeol.core.database.model.RecordingDetail
 import app.malgyeol.core.database.model.SpeakerPick
+import app.malgyeol.core.database.model.Term
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptEdit
 import app.malgyeol.core.database.model.TranscriptVersion
@@ -35,6 +37,7 @@ import app.malgyeol.core.processing.Processing
 import app.malgyeol.core.processing.ProcessingSettings
 import app.malgyeol.core.processing.StartChoice
 import app.malgyeol.core.processing.StartRefusal
+import app.malgyeol.feature.transcript.dictionary.newlyFixed
 import app.malgyeol.feature.transcript.playback.RecordingPlayer
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -65,8 +68,12 @@ sealed interface DetailState {
 
 /** 방금 한 고치기의 결과. 화면이 한 번 알리고 치운다. */
 internal sealed interface EditNotice {
-    /** 되돌리기 단추와 함께 알린다. */
-    data class Done(val editId: Long, val kind: DoneKind) : EditNotice
+    /**
+     * 되돌리기 단추와 함께 알린다.
+     *
+     * @property draft 고친 말이 자주 쓰는 단어에 넣을 만하면 단어 창에 채울 것. 함께 권한다.
+     */
+    data class Done(val editId: Long, val kind: DoneKind, val draft: Term? = null) : EditNotice
     data class Undone(val result: UndoResult) : EditNotice
 }
 
@@ -95,7 +102,7 @@ class TranscriptViewModel @AssistedInject constructor(
     private val transcripts: TranscriptRepository,
     private val transcriptEditor: TranscriptEditor,
     private val processing: Processing,
-    dictionary: DictionaryRepository,
+    private val dictionary: DictionaryRepository,
     processingSettings: ProcessingSettings,
     val editor: RecordingEditor,
     private val edits: EditRunner,
@@ -220,7 +227,13 @@ class TranscriptViewModel @AssistedInject constructor(
     // ---- 고치기 ----
 
     /** 적었으면 true. */
-    suspend fun setText(lineId: Long, text: String): Boolean = save(DoneKind.TEXT) { setText(lineId, text, it) }
+    suspend fun setText(lineId: Long, text: String): Boolean {
+        val line = page.value?.line(lineId)
+        val folderId = (detail.value as? DetailState.Shown)?.detail?.recording?.folderId
+        // 권하지 못해도 글은 남는다.
+        suspend fun draft(): Term? = line?.let { edits.quietly { listOfNotNull(dictionary.draftOf(it.newlyFixed(text.tidy()), folderId)) } }?.firstOrNull()
+        return save(DoneKind.TEXT, ::draft) { setText(lineId, text, it) }
+    }
 
     fun restoreText(lineId: Long) = edit(DoneKind.TEXT) { setText(lineId, text = null, it) }
 
@@ -245,14 +258,18 @@ class TranscriptViewModel @AssistedInject constructor(
     fun unmergeSpeaker(speakerId: Long) = edit(DoneKind.UNMERGE) { unmergeSpeaker(speakerId, it) }
 
     /** 시키고 잊는다. */
-    private fun edit(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) = edits.launch { apply(kind, change) }
+    private fun edit(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) = edits.launch { apply(kind, NO_DRAFT, change) }
 
     /** 쓰던 글이 있는 창은 적은 뒤에 닫으려고 기다린다. */
-    private suspend fun save(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?): Boolean =
-        edits.run { apply(kind, change) } != null
+    private suspend fun save(
+        kind: DoneKind,
+        draft: suspend () -> Term? = NO_DRAFT,
+        change: suspend TranscriptEditor.(now: Long) -> Long?,
+    ): Boolean = edits.run { apply(kind, draft, change) } != null
 
-    private suspend fun apply(kind: DoneKind, change: suspend TranscriptEditor.(now: Long) -> Long?) {
-        transcriptEditor.change(now())?.let { notice.value = EditNotice.Done(it, kind) }
+    /** @param draft 다 적은 뒤에 함께 권할 단어를 찾는다. */
+    private suspend fun apply(kind: DoneKind, draft: suspend () -> Term?, change: suspend TranscriptEditor.(now: Long) -> Long?) {
+        transcriptEditor.change(now())?.let { notice.value = EditNotice.Done(it, kind, draft()) }
     }
 
     fun undo(editId: Long) {
@@ -268,5 +285,6 @@ class TranscriptViewModel @AssistedInject constructor(
 
     private companion object {
         const val KEY_ARRIVED = "arrived"
+        val NO_DRAFT: suspend () -> Term? = { null }
     }
 }

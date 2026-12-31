@@ -4,6 +4,7 @@ import app.malgyeol.core.common.text.TermMatch
 import app.malgyeol.core.common.text.TermRule
 import app.malgyeol.core.common.text.findTerms
 import app.malgyeol.core.common.text.replaceTerms
+import app.malgyeol.core.common.text.termsFixed
 import app.malgyeol.core.database.model.LinePlace
 import app.malgyeol.core.database.model.TextChange
 import app.malgyeol.core.database.model.TranscriptLine
@@ -37,3 +38,8 @@ internal fun List<TranscriptLine>.proposals(rules: List<TermRule>): List<TermPro
 internal fun Collection<TermProposal>.toChanges(): List<TextChange> = groupBy { it.line }.map { (line, chosen) ->
     TextChange(LinePlace(line.id, line.startMillis), line.text, replaceTerms(line.text, chosen.map { it.match }))
 }
+
+/**
+ * 이 줄을 [edited] 로 고치면서 이번에 바로잡은 말. 잘못 적힌 말은 언제나 원문에서 뽑는다. 두 번에 걸쳐 고쳤으면 가운데 글은 엔진이 적은 것이 아니다.
+ */
+internal fun TranscriptLine.newlyFixed(edited: String): List<TermRule> = termsFixed(originalText, edited) - termsFixed(originalText, text).toSet()

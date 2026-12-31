@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -127,7 +126,7 @@ internal fun ReadingScreen(
             )
         },
         bottomBar = { if (shown != null) ReadingPlayer(viewModel, shown, follower, isBlocked = isRecorderBusy) },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { EditSnackbarHost(snackbar) },
     ) { insets ->
         if (shown == null) return@Scaffold
         Box(Modifier.fillMaxSize().padding(insets)) {

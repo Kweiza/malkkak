@@ -16,22 +16,22 @@ fun String.tidy(): String = trim().replace(BLANKS, " ")
 /** [tidy] 한 글의 낱말. */
 fun String.toWords(): List<String> = tidy().let { if (it.isEmpty()) emptyList() else it.split(' ') }
 
-/** 차례를 지키며 가장 많은 낱말이 그대로 남도록 맞춘다(최장 공통 부분열). */
-fun diffWords(before: List<String>, after: List<String>): List<DiffBlock> {
+/** 차례를 지키며 가장 많은 낱말이 그대로 남도록 맞춘다(최장 공통 부분열). 무엇을 그대로인 것으로 볼지는 [isSame] 이 정한다. */
+fun diffWords(before: List<String>, after: List<String>, isSame: (String, String) -> Boolean = String::equals): List<DiffBlock> {
     val shorter = minOf(before.size, after.size)
     var head = 0
-    while (head < shorter && before[head] == after[head]) head++
+    while (head < shorter && isSame(before[head], after[head])) head++
     var tail = 0
-    while (tail < shorter - head && before[before.size - 1 - tail] == after[after.size - 1 - tail]) tail++
+    while (tail < shorter - head && isSame(before[before.size - 1 - tail], after[after.size - 1 - tail])) tail++
 
     val blocks = BlockBuilder()
     repeat(head) { blocks.same() }
-    blocks.middle(before.subList(head, before.size - tail), after.subList(head, after.size - tail))
+    blocks.middle(before.subList(head, before.size - tail), after.subList(head, after.size - tail), isSame)
     repeat(tail) { blocks.same() }
     return blocks.build()
 }
 
-private fun BlockBuilder.middle(before: List<String>, after: List<String>) {
+private fun BlockBuilder.middle(before: List<String>, after: List<String>, isSame: (String, String) -> Boolean) {
     val n = before.size
     val m = after.size
     // 통째로 다시 쓴 아주 긴 글. 표가 너무 커지므로 한 덩어리가 바뀐 것으로 본다.
@@ -42,7 +42,7 @@ private fun BlockBuilder.middle(before: List<String>, after: List<String>) {
     for (i in n - 1 downTo 0) {
         for (j in m - 1 downTo 0) {
             common[i * width + j] =
-                if (before[i] == after[j]) common[(i + 1) * width + j + 1] + 1
+                if (isSame(before[i], after[j])) common[(i + 1) * width + j + 1] + 1
                 else maxOf(common[(i + 1) * width + j], common[i * width + j + 1])
         }
     }
@@ -50,7 +50,7 @@ private fun BlockBuilder.middle(before: List<String>, after: List<String>) {
     var j = 0
     while (i < n && j < m) {
         when {
-            before[i] == after[j] -> { same(); i++; j++ }
+            isSame(before[i], after[j]) -> { same(); i++; j++ }
             common[(i + 1) * width + j] >= common[i * width + j + 1] -> { changed(1, 0); i++ }
             else -> { changed(0, 1); j++ }
         }

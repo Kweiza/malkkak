@@ -319,11 +319,15 @@ class MalgyeolRobot {
     /**
      * 앱이 다시 그려지고 화면이 다 돈 뒤로 미룬다. 그 전에 누르면 옛 화면의 자리를 누른다.
      *
-     * 도는 동안 접근성은 비스듬히 그린 창을 감싸는 자리를 말한다. 화면에 맞춰 잘린 자리로는 그것을 알 수 없어, 창이 화면과 꼭 맞는지 본다.
+     * 도는 동안 접근성은 비스듬히 그린 창을 감싸는 자리를 말한다. 화면에 맞춰 잘린 자리로는 그것을 알 수 없어, 창의 폭이 화면과 꼭 맞는지 본다.
+     * 높이는 화면을 벗어나지 않으면 된다. 대화창은 제 높이만 쓰고, 떠 있는 동안 뒤의 화면은 접근성에 나오지 않는다.
      */
     private fun awaitTurned(isWide: Boolean) = await("다 돈 화면") {
         val screen = Rect(0, 0, device.displayWidth, device.displayHeight)
-        Unit.takeIf { screen.width() > screen.height() == isWide && appWindows().any { it.root?.bounds() == screen } }
+        Unit.takeIf {
+            screen.width() > screen.height() == isWide &&
+                appWindows().mapNotNull { it.root?.bounds() }.any { it.width() == screen.width() && screen.contains(it) }
+        }
     }
 
     fun grantPermissions() {
