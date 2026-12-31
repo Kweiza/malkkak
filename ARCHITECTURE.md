@@ -10,7 +10,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 |---|---|---|
 | `:app` | 두 판, 서명, 화면 길 잇기, 앱 시작 때 복구 | 전부 |
 | `:app:e2e` | 설치된 앱을 밖에서 눌러 보는 시험 | 없음(별도 프로세스) |
-| `:core:common` | 녹음 파일의 자리와 녹음할 자리로 남길 공간, 서비스의 시작 요청 세기, 오류 메시지를 뺀 로그 글, 시계 글, 코루틴 이름표, 글 견주기·찾기·용어 바꾸기 규칙(`text`). 순수 JVM | 없음 |
+| `:core:common` | 녹음 파일의 자리와 녹음할 자리로 남길 공간, 서비스의 시작 요청 세기, 밖으로 내는 요청의 꼴(`prepareRequest`), 오류 메시지를 뺀 로그 글, 시계 글, 코루틴 이름표, 글 견주기·찾기·용어 바꾸기 규칙(`text`). 순수 JVM | 없음 |
 | `:core:audio` | WAV 읽기·쓰기·고치기, 녹음 엔진, 마이크 고르기, 파형, 표본율 변환, `Recorder` 인터페이스 | common |
 | `:core:inference` | 엔진, 화자 배정, 확인된 모델의 인터페이스와 실패 종류. 순수 JVM | 없음 |
 | `:core:engine` | 위 인터페이스의 네이티브 구현. 추론 프로세스, AIDL, JNI | inference |
@@ -26,6 +26,7 @@ SPEC 12 의 이름을 따르되 내용이 있는 것만 만들었습니다.
 | `:feature:transcript` | 재생 서비스, 녹음 하나의 화면(처리 상태, 전사 보기와 고치기), 자주 쓰는 단어 화면 | common, audio, database, document, inference, processing, ui |
 | `:feature:export` | 내보내기 화면, 무엇을 내보낼지 고르기와 공유하기 | common, database, document, export, importer, ui |
 | `:feature:settings` | 설정, 모델 관리 화면과 모델을 받자는 안내, 설치를 돌리는 시스템 작업과 알림, 저장공간, 앱 잠금, 라이선스, 진단과 벤치마크 화면 | common, audio, database, document, inference, modelmanager, processing, ui |
+| `:feature:update` | 새 버전이 나왔는지 하루에 한 번 묻기, 홈의 배너와 설정의 줄. `online` 판에만 들어간다 | common, ui |
 
 feature 끼리는 서로 모릅니다. 녹음 상태가 필요하면 `:core:audio` 의 `Recorder` 만 봅니다.
 빌드 규칙은 `build-logic/` 의 플러그인(`malgyeol.android.*`, `malgyeol.kotlin.library`, `malgyeol.compose`, `malgyeol.hilt`, `malgyeol.npu.libraries`)에 모아 두어 모듈의 빌드 파일은 이름과 의존만 적습니다.
@@ -205,7 +206,7 @@ Room 3 에 SQLite 를 앱에 넣어(`BundledSQLiteDriver`) 씁니다. 기기마�
 
 녹음, 폴더, 전사, 단어장에서 화면이 시킨 고치기와 전사를 시키고 멈추는 일, 설정을 바꾸는 일은 모두 `Edits` 로 적습니다. 구현은 `EditRunner` 하나입니다. 화면이 먼저 닫혀도 끝까지 적고, 적지 못하면 자리를 내놓고 한 번 더 해 봅니다. 그래도 안 되면 튕기지 않고 `hasFailed` 로 알리고, 앱이 어느 화면에서든 한 번 알립니다(`EditFailureHost`). 한 번 더 할 수 있어야 하므로 고치기 하나는 트랜잭션 하나입니다. 앱을 볼 때마다 멈춘 전사를 잇는 일처럼 다음에 저절로 다시 할 일은 `quietly` 로 적습니다. 적지 못해도 알리지 않고, 잡아 둔 자리도 쓰지 않습니다.
 
-설정은 일곱 파일(DataStore)에 나눠 두고 모두 `SettingsFile` 로 읽고 적습니다. 파일이 깨졌으면 `startOver` 가 그 파일만 기본값으로 다시 시작합니다. 기본값이 위험한 앱 잠금만 `LostLock` 이 켠 것으로 바꿉니다. 새 파일을 더할 때 빠뜨리면 `app` 의 `SettingsRulesTest` 가 실패합니다. 사람이 바꾼 것(`change`)은 위와 같은 길로 적고, 진단처럼 앱이 스스로 남기는 것(`note`)은 `quietly` 로 적습니다. 여러 값이 든 설정은 화면의 값이 아니라 저장된 값에서 하나만 바꿉니다(`changeDefaults`, `changeProcessing`). 잇달아 바꿔도 앞의 것이 되돌아가지 않습니다. 화면은 저장된 값만 보이므로, 적지 못하면 단추가 저장된 값에 그대로 있습니다. 녹음 중에 고른 마이크만 다릅니다. 먼저 바꾸고 적으므로, 적지 못해도 이번 녹음은 그 마이크로 하고 다음 녹음부터 전의 것을 씁니다.
+설정은 여덟 파일(DataStore)에 나눠 두고 모두 `SettingsFile` 로 읽고 적습니다. 파일이 깨졌으면 `startOver` 가 그 파일만 기본값으로 다시 시작합니다. 기본값이 위험한 앱 잠금만 `LostLock` 이 켠 것으로 바꿉니다. 새 파일을 더할 때 빠뜨리면 `app` 의 `SettingsRulesTest` 가 실패합니다. 사람이 바꾼 것(`change`)은 위와 같은 길로 적고, 진단처럼 앱이 스스로 남기는 것(`note`)은 `quietly` 로 적습니다. 여러 값이 든 설정은 화면의 값이 아니라 저장된 값에서 하나만 바꿉니다(`changeDefaults`, `changeProcessing`). 잇달아 바꿔도 앞의 것이 되돌아가지 않습니다. 화면은 저장된 값만 보이므로, 적지 못하면 단추가 저장된 값에 그대로 있습니다. 녹음 중에 고른 마이크만 다릅니다. 먼저 바꾸고 적으므로, 적지 못해도 이번 녹음은 그 마이크로 하고 다음 녹음부터 전의 것을 씁니다.
 
 글을 써서 저장하는 창(글 고치기, 이름, 단어, 여러 개 붙여 넣기, 메모)은 다 적은 뒤에만 닫습니다. 저장하는 함수가 적었는지를 돌려주고, 닫고 다시 누르게 하는 일은 `:core:ui` 의 `Saving` 하나가 합니다. 적는 동안에는 입력칸을 잠급니다(`Saving.isLocked`). 잠그지 않으면 그 사이 더 친 글이 저장되지 않은 채 창과 함께 사라집니다. 적지 못하면 알림이 뜨고 쓰던 글은 창에 그대로 있습니다.
 
@@ -427,8 +428,10 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 ## 개인정보
 
 - `offline` 판의 합쳐진 manifest 에 `INTERNET` 이 없음을 `MergedManifestTest` 가 확인합니다. 이 시험은 허용한 권한 목록과 통째로 견주므로, 라이브러리가 새 권한을 끼워 넣어도 걸립니다.
-- `online` 판이 스스로 나가는 곳은 모델 저장소(Hugging Face) 하나이고, 사용자가 모델을 받겠다고 눌렀을 때만입니다. 파일 주소와 받을 자리만 보내고, 기기 이름이 든 기본 User-Agent 는 보내지 않습니다.
-- 에뮬레이터(API 37, 2026-12-29)에서 확인했습니다. offline 판의 uid 로 소켓을 열면 커널이 거절합니다(`Operation not permitted`). online 판은 녹음, 가져오기, 전사, 벤치마크, 설정을 쓰는 동안 시스템의 앱별 통신량이 0바이트였습니다. 같은 uid 로 일부러 보낸 몇백 바이트는 그 표에 잡혔습니다.
+- `online` 판이 나가는 곳은 둘입니다. 소리와 글은 어느 쪽으로도 나가지 않습니다. 두 요청 모두 `prepareRequest` 를 거쳐, 기기 이름이 든 기본 User-Agent 대신 `malkkak` 만 보냅니다.
+  - 모델 저장소(Hugging Face): 사용자가 모델을 받겠다고 눌렀을 때만입니다. 파일 주소와 받을 자리만 보냅니다.
+  - GitHub 의 가장 새 릴리스(`api.github.com`): 앱을 켜거나 앞으로 가져왔을 때, 앞서 물은 지 하루가 지났으면 한 번입니다. 설정에서 끌 수 있습니다. 기기, 사용자, 앱의 버전을 가리키는 값은 보내지 않습니다(IP 주소는 어느 요청에서나 서버에 보입니다). 아래 「새 버전 알리기」에 있습니다.
+- 에뮬레이터(API 37, 2026-12-29)에서 확인했습니다. offline 판의 uid 로 소켓을 열면 커널이 거절합니다(`Operation not permitted`). online 판은 녹음, 가져오기, 전사, 벤치마크, 설정을 쓰는 동안 시스템의 앱별 통신량이 0바이트였습니다(새 버전 확인을 넣기 전에 잰 것이라, 지금은 하루에 한 번 묻는 몇 KB 가 더해집니다). 같은 uid 로 일부러 보낸 몇백 바이트는 그 표에 잡혔습니다.
 - 자동 백업과 기기 옮기기에서 앱 자료를 모두 뺍니다.
 - 앱 잠금(`AppLock`, `LockHost`)은 시스템의 본인 확인 창(강한 생체 인증이나 화면 잠금)을 씁니다. 잠긴 동안 앱의 화면을 그리지 않습니다. 가리기만 하면 그 위에 뜨는 대화상자나 화면 읽기로 내용이 샙니다. 앱을 새로 띄우거나 떠난 지 1분이 지나면 잠기고, 켜 두면 최근 앱 목록의 미리 보기도 끕니다. 켜고 끌 때도 본인을 확인합니다. 화면 잠금이 없는 폰에서는 켤 수 없고, 켠 뒤에 화면 잠금을 없앴으면 물을 길이 없어 엽니다(없애는 데 이미 본인 확인이 듭니다). 없는지는 시스템이 「등록된 것이 없다」고 또렷이 답할 때만 그렇다고 봅니다. 그 밖의 까닭으로 확인 창이 뜨지 못하면 열지 않고, 휴대폰의 PIN 화면을 대신 띄워 주인이 갇히지 않게 합니다. 잠금 설정 파일이 깨졌거나 비었으면 잠긴 것으로 칩니다.
 - Android Keystore 로 DB 와 녹음을 따로 암호화하는 것은 검토하고 하지 않았습니다. 앱 전용 저장소는 이미 화면 잠금에서 나온 열쇠로 암호화되어 있고(FBE), 다른 앱은 읽을 수 없습니다. Keystore 열쇠를 더해도 앱 권한을 얻은 공격자는 같은 열쇠를 부를 수 있어 막는 것이 거의 늘지 않습니다. 본인 확인에 묶은 열쇠를 쓰면 화면이 꺼진 동안 녹음을 쓰거나 전사할 수 없습니다. 재생과 이어 쓰기, 4GB 넘는 파일을 다시 만들어야 하고, 열쇠를 잃으면 녹음을 모두 잃습니다.
@@ -436,6 +439,18 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 - 녹음하는 동안 다른 앱이 같은 소리를 함께 받지 못하게 `setPrivacySensitive(true)` 를 줍니다.
 - 재생 세션에는 이 앱과 시스템만 붙을 수 있고, 밖에서는 녹음 id 만 받습니다. 파일 자리는 서비스 안에서만 풉니다.
 - 녹음 내용, 제목, 메모, 파일 이름을 로그에 적지 않습니다. 예외의 메시지에는 경로와 파일 이름이 들어 있을 수 있어 `withoutMessage()`(종류와 자리만)로 적습니다. `Log` 에 예외를 그대로 넘기거나, `println`, `printStackTrace` 를 쓰거나, 네이티브 코드가 글을 로그로 보내면 `LogRulesTest` 가 빌드를 멈춥니다.
+
+## 새 버전 알리기
+
+```
+UpdateCheckHost(앱이 앞으로 올 때) ─▶ Updates.askIfDue ─▶ GitHubReleases ─▶ UpdateSettings(DataStore) ─▶ 홈의 UpdateBanner, 설정의 UpdateRows
+```
+
+- 묻는 코드는 `:feature:update` 에만 있고 `:app` 이 `onlineImplementation` 으로 답니다. 화면에 잇는 `UpdateParts.kt` 는 판마다 하나씩이고 `offline` 의 것은 비어 있습니다. `UpdateRulesTest` 와 `verify_device.sh` 가 `offline` 판에 코드와 주소가 없음을 봅니다.
+- 묻는 때와 알릴 것은 모두 `UpdateRecord` 의 순수한 규칙입니다. 저장한 것만 보고 정하므로 인터넷이 없어도 배너가 남고, 새 버전을 깔면 묻지 않아도 사라집니다.
+- 뒤에서 도는 작업도 알림도 없습니다. 답을 듣지 못하면 한 시간, 두 시간, 네 시간으로 곱절씩 하루까지 물러섭니다. 묻기 **전에** 실패한 것으로 적어 두고 답을 들으면 지웁니다. 묻다가 앱이 꺼져도 켤 때마다 다시 묻지 않고, 저장공간이 없어 적지 못하면 묻지 않습니다.
+- 답은 20초 안에(연결이 막히면 30초쯤) 256KB 까지만 읽고 `tag_name` 하나만 봅니다. 읽지 못한 까닭은 가리지 않고 넘어갑니다. 배너가 여는 주소는 앱에 고정되어 있고, 답에 든 주소는 읽지 않습니다.
+- 묻는 주소(`ReleaseOrigin`)는 모델 저장소의 주소처럼 앱 모듈이 줍니다. debug 앱은 `files/release_origin` 에 시험 서버를 적어 준 때만 묻습니다. 배포본은 그 앱 위에 깔리지 않고, 새 버전이 나온 날 다른 시험의 홈이 달라져서도 안 되기 때문입니다. 그래서 진짜 주소에 묻는 것은 릴리스 앱으로만 볼 수 있습니다.
 
 ## 도구 버전
 
@@ -520,6 +535,8 @@ ModelManager.run ◀─ ModelInstallService(JobService) ◀─ InstallJobs ◀�
 | 저장공간 세기, 휴지통 따로 세기, 원본만 지우기 | `feature/settings` `StorageSurveyTest` |
 | 라이선스 문서의 표가 실제 의존성과 같음 | `app` `LicensesTest` |
 | 두 판의 권한, 백업 규칙, 밖에 열어 둔 화면 | `app` `MergedManifestTest` |
+| 버전 견주기, 하루에 한 번, 실패하면 물러서기, 닫은 버전, 새로 깐 뒤, 이상한 답과 느린 답, 요청에 든 것. offline 판에 코드가 없음 | `feature/update` `AppVersionTest`, `UpdatesTest`, `GitHubReleasesTest`, `app` `UpdateRulesTest` |
+| 새 버전 배너가 뜨고, 정해 둔 곳을 열고, 닫으면 다시 켜도 없음, 끄기, 브라우저가 없을 때 | `app/e2e` `UpdateFlowTest` (`verify_device.sh --update`, 에뮬레이터와 시험 서버) |
 | 시스템에 맡긴 작업이 앱보다 오래 남을 때(다시 뜸, 다른 판으로 바뀜), 상태마다 보일 단추 | `feature/settings` `ModelInstallJobsTest`, `ModelActionsTest` |
 | 진짜 화자 분리 모델을 받고, 죽이고, 고장 내고, 지우기 | `app/e2e` `ModelInstallTest` (에뮬레이터와 시험 서버) |
 | 녹음, 강제 종료, 복구, 재생, 알림 조작, 화면 끔, 다른 앱이 녹음 화면을 열 때, 소리 없이 메모만 남긴 녹음, 쓰다 만 메모, 적지 못한 메모 | `app/e2e` (기기나 에뮬레이터) |

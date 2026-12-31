@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_announced">%1$s 버전이 새로 나왔어요</string>
+    <string name="update_how">눌러서 받은 뒤 지금 앱 위에 그대로 설치하세요. 앱을 지우면 녹음도 지워져요.</string>
+    <string name="update_open">받는 곳 열기</string>
+    <string name="update_dismiss">새 버전 소식 닫기</string>
+
+    <string name="update_auto_title">새 버전 확인</string>
+    <string name="update_auto_body">하루에 한 번 GitHub에서 새 버전이 나왔는지 보고 홈에 알려요.</string>
+    <string name="update_check_title">지금 확인하기</string>
+    <string name="update_check_body">새 버전이 나왔는지 바로 봐요.</string>
+    <string name="update_check_asking">확인하고 있어요.</string>
+    <string name="update_check_latest">지금 쓰는 버전이 가장 새 버전이에요.</string>
+    <string name="update_check_newer">새 버전이 나와 있어요.</string>
+    <string name="update_check_failed">확인하지 못했어요. 인터넷에 연결되어 있는지 보고, 조금 뒤에 다시 눌러 주세요.</string>
+
+    <string name="update_no_browser_title">인터넷 페이지를 열 앱이 없어요</string>
+    <string name="update_no_browser_body">브라우저를 설치하거나 컴퓨터에서 이 주소를 열어 주세요.\n%1$s</string>
+</resources>

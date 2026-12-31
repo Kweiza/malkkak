@@ -59,7 +59,7 @@ class DownloadTest {
         assertThat(app.manager.available(ModelTask.TRANSCRIPTION).first()).containsExactly(model)
         assertThat(app.manager.available(ModelTask.DIARIZATION).first()).isEmpty()
         assertThat(server.rangeStarts).containsExactly(0L)
-        assertThat(server.userAgents).containsExactly("malgyeol")
+        assertThat(server.userAgents).containsExactly("malkkak")
         assertThat(app.find("model.gguf.part")).isNull()
     }
 

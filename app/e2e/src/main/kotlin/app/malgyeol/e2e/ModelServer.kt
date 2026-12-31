@@ -2,7 +2,7 @@ package app.malgyeol.e2e
 
 import java.net.URL
 
-/** 시험 서버(`scripts/models/test_server.py`). 고장을 내고, 앱이 무엇을 청했는지 묻는다. */
+/** 시험 서버(`scripts/models/test_server.py`). 고장을 내고, 앱이 무엇을 청했는지 묻는다. 새 버전을 물으면 답하는 것도 이 서버다. */
 class ModelServer {
     /** 한 번의 요청. [start] 는 파일에서 읽기 시작한 자리다. */
     class Request(val file: String, val start: Long, val sentBytes: Long)
@@ -34,6 +34,7 @@ class ModelServer {
 
     companion object {
         const val ADDRESS = "http://127.0.0.1:8099/"
+        const val LATEST_RELEASE = "${ADDRESS}releases/latest"
         private const val TIMEOUT_MILLIS = 120_000L
     }
 }

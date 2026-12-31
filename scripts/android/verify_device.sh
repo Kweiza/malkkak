@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 빌드, 설치, 실행 확인을 한 번에 한다. 앱을 지우지 않으므로 기기에 있던 녹음은 그대로 남는다.
 #
-#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition online|offline] [--record | --transcript | --models]
+#   scripts/android/verify_device.sh -s <serial> [--build release|debug] [--edition online|offline] [--record | --transcript | --models | --update]
 #
 #   기본    설치하고 열어 홈 화면이 그려졌는지, 튕기지 않았는지 본다. 마이크를 켜지 않는다.
 #   --record  실제로 녹음하는 시험(강제 종료와 복구 포함)까지 한다. debug 앱에서만 되고, 그 앱의 자료를 비운다.
@@ -10,6 +10,7 @@
 #             debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
 #   --models  이 컴퓨터의 시험 서버에서 모델을 받아 본다(켤 때의 안내, 연결 고르기, 끊김, 깨짐, 공간 부족, 앱이 죽음).
 #             online debug 앱에서만 되고, 그 앱의 자료를 비운다. 에뮬레이터에서만 돈다.
+#   --update  이 컴퓨터의 시험 서버에 새 버전을 물어 본다(배너, 받는 곳 열기, 닫기, 끄기). 조건은 --models 와 같다.
 #
 # 다른 일이 adb 서버를 다시 띄워도 이어 간다. 진짜 폰의 화면은 켜거나 풀지 않는다. 화면이 꺼져 있으면 설치까지만 하고
 # 종료 코드 3 으로 끝난다(실행은 미검증). 앱이 녹음하거나 처리하는 중이면 건드리지 않는다.
@@ -20,7 +21,7 @@ readonly SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 readonly ADB="$SDK/platform-tools/adb"
 readonly ACTIVITY="app.malgyeol.MainActivity"
 
-serial="" build="release" edition="online" suite=""
+serial="" build="release" edition="online" suite="" needs_server=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -s) serial="$2"; shift 2 ;;
@@ -28,8 +29,9 @@ while [ $# -gt 0 ]; do
     --edition) edition="$2"; shift 2 ;;
     --record) suite="RecordingFlowTest"; build="debug"; shift ;;
     --transcript) suite="TranscriptFlowTest FindFlowTest WordListFlowTest TrashFlowTest FullStorageFlowTest"; build="debug"; shift ;;
-    --models) suite="ModelInstallTest ModelOfferTest"; build="debug"; edition="online"; shift ;;
-    *) sed -n '2,13p' "$0"; exit 2 ;;
+    --models) suite="ModelInstallTest ModelOfferTest"; build="debug"; edition="online"; needs_server=1; shift ;;
+    --update) suite="UpdateFlowTest"; build="debug"; edition="online"; needs_server=1; shift ;;
+    *) sed -n '2,14p' "$0"; exit 2 ;;
   esac
 done
 # 여러 기기가 붙어 있을 때 엉뚱한 기기를 건드리지 않도록 늘 이름을 받는다.
@@ -89,8 +91,8 @@ if [ "$suite" = RecordingFlowTest ] && [ "$is_emulator" != 1 ] && [ "${ALLOW_DEV
 fi
 # DB 를 심는 sqlite3 는 에뮬레이터에만 있다.
 if [[ "$suite" = TranscriptFlowTest* ]] && [ "$is_emulator" != 1 ]; then fail "결과 화면 시험은 에뮬레이터에서만 합니다."; fi
-# 저장공간을 일부러 채우는 시험이 들어 있다.
-if [[ "$suite" = ModelInstallTest* ]] && [ "$is_emulator" != 1 ]; then fail "모델 시험은 에뮬레이터에서만 합니다."; fi
+# 저장공간을 일부러 채우고 브라우저를 끄는 시험이 들어 있다.
+if [ -n "$needs_server" ] && [ "$is_emulator" != 1 ]; then fail "시험 서버를 쓰는 시험은 에뮬레이터에서만 합니다."; fi
 
 say "빌드 ($edition $build)"
 variant="$(tr '[:lower:]' '[:upper:]' <<<"${edition:0:1}")${edition:1}$(tr '[:lower:]' '[:upper:]' <<<"${build:0:1}")${build:1}"
@@ -102,6 +104,9 @@ aapt2="$(ls -d "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)"
 "$aapt2" dump permissions "$apk" | has 'android.permission.INTERNET' && has_internet=true || has_internet=false
 [ "$has_internet" = "$([ "$edition" = online ] && echo true || echo false)" ] || fail "$edition 판의 인터넷 권한이 어긋납니다."
 echo "$(basename "$apk") $(($(stat -f %z "$apk" 2>/dev/null || stat -c %s "$apk") / 1024 / 1024))MB, 인터넷 권한 $has_internet"
+# 새 버전을 묻는 코드는 online 판에만 들어간다.
+asks="$(unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -ac 'api.github.com' || true)"
+[ "$([ "$asks" -gt 0 ] && echo true || echo false)" = "$has_internet" ] || fail "$edition 판에 새 버전을 묻는 주소가 든 dex 줄이 $asks 개입니다."
 
 say "설치"
 # 덮어 깔면 도는 앱이 꺼진다.
@@ -136,7 +141,7 @@ pid="$(on_device pidof "$package")"
 if on_device "logcat -d -b crash -T '$started_at'" | has "Process: $package,"; then fail "튕긴 기록이 있습니다."; fi
 echo "5초 뒤에도 살아 있음 (pid $pid), 튕긴 기록 없음"
 
-if [[ "$suite" = ModelInstallTest* ]]; then
+if [ -n "$needs_server" ]; then
   # adb 서버가 다시 뜨면 이 길도 사라지므로 시험하는 동안에도 부른다. 이미 있으면 그대로다.
   reach_server() { "$ADB" -s "$serial" reverse tcp:8099 tcp:8099 >/dev/null 2>&1 || true; }
   python3 "$ROOT/scripts/models/test_server.py" --port 8099 &
@@ -159,7 +164,7 @@ if [ -n "$suite" ]; then
   shown=0 passed="" ended=""
   while [ -z "$ended" ]; do
     sleep 3
-    [[ "$suite" != ModelInstallTest* ]] || reach_server
+    [ -z "$needs_server" ] || reach_server
     while IFS= read -r line; do
       shown=$((shown + 1))
       [[ "$line" == "OK ("* ]] && passed=1

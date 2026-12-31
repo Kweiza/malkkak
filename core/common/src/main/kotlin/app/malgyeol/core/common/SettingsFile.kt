@@ -19,10 +19,8 @@ class SettingsFile(private val store: DataStore<Preferences>, private val edits:
     /** 사람이 바꿨다. 적지 못하면 앱이 알린다. @return 적었으면 true. */
     suspend fun change(change: (MutablePreferences) -> Unit): Boolean = edits.run { store.edit { change(it) } } != null
 
-    /** 앱이 스스로 남긴다. 적지 못하면 말없이 넘어간다. */
-    suspend fun note(change: (MutablePreferences) -> Unit) {
-        edits.quietly { store.edit { change(it) } }
-    }
+    /** 앱이 스스로 남긴다. 적지 못하면 말없이 넘어간다. @return 적었으면 true. */
+    suspend fun note(change: (MutablePreferences) -> Unit): Boolean = edits.quietly { store.edit { change(it) } } != null
 }
 
 /**

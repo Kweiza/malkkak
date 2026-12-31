@@ -100,7 +100,10 @@ fun MalgyeolNavigation(
                 onTrash = openTrash,
                 onWords = openWords,
                 onSettings = { navigation.navigate(Settings) { launchSingleTop = true } },
-                notice = { ModelProgressPanel(download, it) },
+                notice = {
+                    UpdateNotice(it)
+                    ModelProgressPanel(download, it)
+                },
             )
         }
         composable<Record> { RecordingRoute(onClose = close) }
@@ -115,16 +118,20 @@ fun MalgyeolNavigation(
         composable<Export> { ExportRoute(it.toRoute<Export>().recordingId, onClose = back(it)) }
         composable<Trash> { TrashRoute(onClose = back(it)) }
         composable<Settings> {
-            SettingsRoute(onClose = close, onOpen = { place ->
-                val route: Any = when (place) {
-                    SettingsPlace.MODELS -> Models
-                    SettingsPlace.WORDS -> Words
-                    SettingsPlace.STORAGE -> Storage
-                    SettingsPlace.LICENSES -> Licenses
-                    SettingsPlace.DIAGNOSTICS -> Diagnostics
-                }
-                navigation.navigate(route) { launchSingleTop = true }
-            })
+            SettingsRoute(
+                onClose = close,
+                onOpen = { place ->
+                    val route: Any = when (place) {
+                        SettingsPlace.MODELS -> Models
+                        SettingsPlace.WORDS -> Words
+                        SettingsPlace.STORAGE -> Storage
+                        SettingsPlace.LICENSES -> Licenses
+                        SettingsPlace.DIAGNOSTICS -> Diagnostics
+                    }
+                    navigation.navigate(route) { launchSingleTop = true }
+                },
+                updates = { UpdateInfo() },
+            )
         }
         composable<Models> { ModelsRoute(onClose = back(it), onDownload = download::ask) }
         composable<Words> { DictionaryRoute(onClose = back(it)) }
@@ -146,6 +153,7 @@ fun MalgyeolNavigation(
     )
     ModelGuideHost(onOpenModels = openModels)
     ModelDownloadHost(download)
+    UpdateCheck()
     RecoveryNoticeHost()
     DocumentHost()
     EditFailureHost()

@@ -21,7 +21,7 @@ class MergedManifestTest {
         val expected = buildSet {
             addAll(COMMON_PERMISSIONS)
             add("${BuildConfig.APPLICATION_ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-            if (BuildConfig.CAN_USE_NETWORK) addAll(DOWNLOAD_PERMISSIONS)
+            if (BuildConfig.CAN_USE_NETWORK) addAll(NETWORK_PERMISSIONS)
         }
         val actual = manifest.elements("uses-permission").map { it.android("name") }
         assertThat(actual).containsExactlyElementsIn(expected)
@@ -123,8 +123,8 @@ class MergedManifestTest {
             "android.permission.USE_BIOMETRIC",
         )
 
-        /** 모델을 받는 데 드는 것. offline 판에는 하나도 없어야 한다. */
-        val DOWNLOAD_PERMISSIONS = listOf(
+        /** 모델을 받고 새 버전을 묻는 데 드는 것. offline 판에는 하나도 없어야 한다. */
+        val NETWORK_PERMISSIONS = listOf(
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.RUN_USER_INITIATED_JOBS",

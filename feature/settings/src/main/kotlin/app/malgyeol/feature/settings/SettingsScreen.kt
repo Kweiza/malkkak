@@ -120,8 +120,14 @@ class SettingsViewModel @Inject constructor(
     }
 }
 
+/** @param updates 「앱 정보」의 버전 아래에 이어 놓을 줄. 새 버전을 확인하지 않는 판에서는 아무것도 그리지 않는다. */
 @Composable
-fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsRoute(
+    onClose: () -> Unit,
+    onOpen: (SettingsPlace) -> Unit,
+    updates: @Composable () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
     val processing by viewModel.processing.collectAsStateWithLifecycle()
     val transcription by viewModel.transcription.collectAsStateWithLifecycle()
     SettingsPage(stringResource(R.string.settings_title), onClose) {
@@ -147,6 +153,7 @@ fun SettingsRoute(onClose: () -> Unit, onOpen: (SettingsPlace) -> Unit, viewMode
         SectionTitle(stringResource(R.string.settings_section_about))
         Panel {
             TitleAndDescription(stringResource(R.string.settings_version), viewModel.edition.versionName, Modifier.padding(PanelPadding))
+            updates()
             PanelDivider()
             LinkRow(stringResource(R.string.licenses_title), stringResource(R.string.settings_licenses_body)) {
                 onOpen(SettingsPlace.LICENSES)

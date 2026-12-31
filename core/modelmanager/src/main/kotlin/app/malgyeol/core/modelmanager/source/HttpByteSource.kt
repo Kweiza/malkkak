@@ -1,5 +1,6 @@
 package app.malgyeol.core.modelmanager.source
 
+import app.malgyeol.core.common.prepareRequest
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -78,13 +79,7 @@ internal class HttpByteSource(
         val connection = open(url)
         this.connection = connection
         if (isClosed) throw IOException("닫힌 뒤에 읽으려고 했다")
-        connection.connectTimeout = timeoutMillis
-        connection.readTimeout = timeoutMillis
-        connection.useCaches = false
-        // 기본값은 기기 이름과 OS 판을 담는다. 서버에 알릴 까닭이 없다.
-        connection.setRequestProperty("User-Agent", "malgyeol")
-        // 압축되면 자리를 셀 수 없다.
-        connection.setRequestProperty("Accept-Encoding", "identity")
+        connection.prepareRequest(timeoutMillis)
         connection.setRequestProperty("Range", "bytes=$offset-${end - 1}")
         val total = when (val code = connection.responseCode) {
             HttpURLConnection.HTTP_PARTIAL -> connection.rangeTotal(offset)

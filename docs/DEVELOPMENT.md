@@ -28,8 +28,8 @@ export ANDROID_HOME=$HOME/Library/Android/sdk
 
 | 판 | 인터넷 권한 | 쓰임 |
 |---|---|---|
-| `online` | 있음 | 평소에 쓰는 판. 켰을 때 모델이 없으면 크기를 보여 주고 Wi-Fi 와 모바일 데이터 가운데 골라 받게 합니다. 인터넷은 모델을 받을 때만 씁니다 |
-| `offline` | manifest 에 아예 없음 | 인터넷을 아예 쓸 수 없어야 할 때 쓰는 판. 모델은 컴퓨터에서 옮긴 파일로 설치합니다 |
+| `online` | 있음 | 평소에 쓰는 판. 켰을 때 모델이 없으면 크기를 보여 주고 Wi-Fi 와 모바일 데이터 가운데 골라 받게 합니다. 인터넷은 모델을 받을 때와, 하루에 한 번 새 버전이 나왔는지 GitHub 에 물을 때만 씁니다 |
+| `offline` | manifest 에 아예 없음 | 인터넷을 아예 쓸 수 없어야 할 때 쓰는 판. 모델은 컴퓨터에서 옮긴 파일로 설치합니다. 새 버전을 묻는 코드도 들어 있지 않습니다 |
 
 두 판은 applicationId(`app.malgyeol`)와 서명이 같아 서로 덮어 깔 수 있고, 녹음과 모델은 그대로 남습니다.
 debug 빌드는 `app.malgyeol.debug` 로 따로 깔립니다. 시험이 진짜 녹음을 건드리지 못하게 하려는 것입니다.
@@ -58,11 +58,11 @@ python3 scripts/npu/check_apk.py <APK>   # 남에게 주기 전에. 라이브러
 
 나눠 주는 것은 `online` 릴리스 하나입니다. 번호가 커져야 Android 가 새 판 위에 옛 판을 덮어 까는 것을 막습니다. 옛 판은 새 DB 를 열지 못해 켜자마자 꺼지고, 그때 지우고 다시 깔면 녹음까지 사라집니다.
 
-1. `app/build.gradle.kts` 의 `versionCode` 가 `app/last-release.properties` 에 적힌 앞 배포본보다 커야 합니다. 크지 않으면 릴리스 빌드가 맨 앞에서 멈춥니다. `versionName` 도 정합니다.
+1. `app/build.gradle.kts` 의 `versionCode` 가 `app/last-release.properties` 에 적힌 앞 배포본보다 커야 합니다. 크지 않으면 릴리스 빌드가 맨 앞에서 멈춥니다. `versionName` 도 앞 배포본보다 큰 숫자 셋(`1.2.0`)으로 올립니다. 이것은 빌드가 검사하지 않습니다. 그대로 두면 새로 깐 앱에도 새 버전이 나왔다고 뜨고, 다른 꼴이면 새 버전을 알아보지 못합니다.
 2. `./gradlew :app:assembleOnlineRelease` 로 만들고 `python3 scripts/npu/check_apk.py <APK>` 로 확인합니다.
-3. 앞 배포본이 깔린 폰에 덮어 깔아 녹음이 남는지 봅니다.
+3. 앞 배포본이 깔린 폰에 덮어 깔아 녹음이 남는지 봅니다. 설정의 「지금 확인하기」를 눌러 답을 듣는지도 봅니다. 진짜 주소에 묻는 것은 릴리스 앱뿐입니다.
 4. 그 번호를 `app/last-release.properties` 에 적고 `versionCode` 를 하나 올려 함께 커밋합니다. 이것을 먼저 해야 뒤에 만든 앱이 배포본과 같은 번호를 갖지 않습니다.
-5. 확인한 그 파일을 나눠 줍니다.
+5. 확인한 그 파일을 GitHub 릴리스로 나눠 줍니다. 태그는 `v` 뒤에 `versionName` 을 붙인 숫자 셋(`v1.2.0`)이어야 합니다. 깔린 앱은 가장 새 릴리스의 태그로 새 버전을 알아보고, 다른 꼴이면 알리지 않습니다. 초안과 시험판(pre-release)은 알리지 않습니다.
 
 ## 설치와 시험
 
@@ -79,6 +79,9 @@ scripts/android/verify_emulator.sh 34         # Android 14
 
 # 같은 에뮬레이터에서 켤 때의 안내와 모델 설치를 확인합니다. 이 컴퓨터의 시험 서버에서 받습니다.
 scripts/android/verify_emulator.sh 37.0 --models
+
+# 새 버전을 알리는 배너를 확인합니다. 이것도 이 컴퓨터의 시험 서버에 묻습니다.
+scripts/android/verify_emulator.sh 35 --update
 ```
 
 두 엔진과 화자 배정을 앱과 같은 모양으로 묶어 PC 에서 만들고, 실제 모델로 견줍니다.

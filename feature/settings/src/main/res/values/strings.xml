@@ -51,7 +51,7 @@
     <string name="settings_storage_title">저장공간</string>
     <string name="settings_storage_body">녹음, 글, 모델이 얼마나 쓰는지 보고 정리해요.</string>
     <string name="settings_offline_note">인터넷을 쓰지 않는 버전이에요. 이 앱에는 인터넷 권한이 아예 없어요.</string>
-    <string name="settings_online_note">녹음과 전사 내용은 밖으로 보내지 않아요. 인터넷은 모델 파일을 받을 때만 써요.</string>
+    <string name="settings_online_note">녹음과 전사 내용은 밖으로 보내지 않아요. 인터넷은 모델 파일을 받을 때와 새 버전이 나왔는지 확인할 때만 써요.</string>
     <string name="settings_section_developer">개발자용</string>
     <string name="settings_section_about">앱 정보</string>
     <string name="settings_version">버전</string>

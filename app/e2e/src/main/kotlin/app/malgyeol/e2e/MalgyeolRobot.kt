@@ -119,10 +119,22 @@ class MalgyeolRobot {
         models.forEach(::seedModel)
     }
 
-    /** 설정 파일 [store] 를 [keys] 만 켜진 것으로 바꾼다. DataStore 가 저장하는 꼴(protobuf) 그대로 적는다. 앱을 열기 전에 부른다. */
-    fun turnOn(store: String, vararg keys: String) {
-        val entries = keys.map { key -> "\n${key.length.toChar()}$key\u0012\u0002\b\u0001" }
-        writeAppFile("files/datastore/$store.preferences_pb", entries.joinToString("") { "\n${it.length.toChar()}$it" })
+    /** 설정 파일 [store] 를 [keys] 만 켜진 것으로 바꾼다. 앱을 열기 전에 부른다. */
+    fun turnOn(store: String, vararg keys: String) =
+        writeAppFile("files/datastore/$store.preferences_pb", keys.joinToString("") { settingsEntry(it, "\b\u0001") })
+
+    /** DataStore 가 저장하는 꼴(protobuf) 그대로다. [value] 는 값의 종류와 값, 두 글자다. */
+    private fun settingsEntry(key: String, value: String): String {
+        val entry = "\n${key.length.toChar()}$key\u0012\u0002$value"
+        return "\n${entry.length.toChar()}$entry"
+    }
+
+    /** 새 버전을 아주 오래전에 물은 것으로 바꾼다. 나머지는 그대로 둔다. 앱이 꺼져 있을 때만 부른다. */
+    fun makeUpdateCheckDue() {
+        // 같은 이름이 또 나오면 뒤에 나온 것이 이긴다.
+        writeAppFile("files/entry", settingsEntry("asked_at", "\u0020\u0000"))
+        writeAppFile("files/append.sh", "cat files/entry >> files/datastore/update.preferences_pb")
+        shell("run-as $packageName sh files/append.sh")
     }
 
     /** 녹음이 하나도 없는 앱을 열 수 있게 기기를 갖춘다. 앱은 열지 않는다. */
@@ -242,6 +254,35 @@ class MalgyeolRobot {
         device.pressHome()
         val task = shell("am stack list").lines().single { packageName in it && "taskId=" in it }
         shell("am stack remove ${task.substringAfter("taskId=").substringBefore(':')}")
+    }
+
+    /** 웹 주소를 여는 앱. */
+    private val browser: String by lazy {
+        shell("cmd package resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.com/")
+            .lines().last().substringBefore('/')
+    }
+
+    /** [action] 을 하면 브라우저에 열리는 주소. */
+    fun pageOpenedBy(action: () -> Unit): String {
+        val opened = { OPENED_PAGE.find(shell("dumpsys activity activities"))?.groupValues?.get(1) }
+        shell("am force-stop $browser")
+        await("앞서 연 브라우저가 닫히는 것") { Unit.takeIf { opened() == null } }
+        action()
+        val page = await("브라우저가 열리는 것", find = opened)
+        // 처음 켠 브라우저는 늦게 안내 창을 띄워, 그사이 돌아온 앱을 덮는다.
+        shell("am force-stop $browser")
+        return page
+    }
+
+    /** 웹 주소를 열 앱이 하나도 없는 휴대폰에서 [body] 를 한다. */
+    fun withoutBrowser(body: () -> Unit) {
+        val disabled = browser
+        shell("pm disable-user --user 0 $disabled")
+        try {
+            body()
+        } finally {
+            shell("pm enable --user 0 $disabled")
+        }
     }
 
     /** Wi-Fi 를 끄고 모바일 데이터만 남긴 채 [body] 를 한다. */
@@ -689,6 +730,7 @@ class MalgyeolRobot {
         const val FILLER = "/data/local/tmp/malgyeol_filler"
         const val HOLD_SCRIPT = "files/hold.sh"
         const val HELD = "files/held"
+        val OPENED_PAGE = Regex("act=android\\.intent\\.action\\.VIEW .*dat=(https?://\\S+)")
         const val TIMEOUT_MILLIS = 40_000L
         const val LAUNCH_TIMEOUT_MILLIS = 60_000L
         const val SETTLE_MILLIS = 150L

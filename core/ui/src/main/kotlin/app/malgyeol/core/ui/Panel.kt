@@ -251,11 +251,11 @@ fun RadioRow(
     }
 }
 
-/** 누르면 다른 화면이나 창이 열리는 한 줄. */
+/** 누르면 다른 화면이나 창이 열리는 한 줄. 그 자리에서 끝나는 일이면 [description] 에 어떻게 되었는지 적는다. */
 @Composable
-fun LinkRow(title: String, description: String?, onClick: () -> Unit) {
+fun LinkRow(title: String, description: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 72.dp)

@@ -94,6 +94,8 @@ dependencies {
     implementation(project(":feature:recording"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:transcript"))
+    // 새 버전을 묻고 알리는 코드는 offline 판에 들어가지 않는다.
+    "onlineImplementation"(project(":feature:update"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)

@@ -133,7 +133,7 @@ fun DiagnosticsRoute(onClose: () -> Unit, onBenchmark: () -> Unit) {
                 }
             }
             SectionTitle(stringResource(R.string.diag_section_benchmark))
-            Panel { LinkRow(stringResource(R.string.bench_title), stringResource(R.string.bench_body), onBenchmark) }
+            Panel { LinkRow(stringResource(R.string.bench_title), stringResource(R.string.bench_body), onClick = onBenchmark) }
         } else {
             RecordOnlyPanel()
         }
