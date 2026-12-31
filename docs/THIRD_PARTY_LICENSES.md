@@ -1,5 +1,7 @@
 # 출처와 라이선스
 
+말깍의 코드는 [Apache License 2.0](../LICENSE) 입니다. 아래는 그 라이선스가 아니라 저마다의 라이선스를 따르는 것들입니다.
+
 앱에 들어 있는 남의 것과 그 라이선스입니다. 앱에서는 **설정 → 출처와 라이선스** 에서 같은 목록과 라이선스 전문을 볼 수 있고, 인터넷이 없는 판에서도 열립니다. 법률 검토가 아니라 원문을 읽고 정리한 것입니다.
 
 ## 모델
@@ -67,6 +69,13 @@ ONNX Runtime 에 링크된 것입니다. 만들 때 실제로 링크한 목록�
 | [FLEURS](https://huggingface.co/datasets/google/fleurs) ko_kr, revision `70bb2e84b976b7e960aa89f1c648e09c59f894dd` (Google) | CC-BY-4.0 | test 의 앞 세 문장을 이어 붙이고 16비트 WAV 로 바꿨습니다(42.6초). 벤치마크에만 씁니다. 만드는 법은 `bench/asr/make_app_sample.py` |
 
 앱 아이콘은 직접 만들었습니다.
+
+## 저장소에만 있고 앱에는 들어가지 않는 것
+
+| 이름 | 라이선스 | 쓰임과 고친 점 |
+|---|---|---|
+| [한국어 위키백과](https://ko.wikipedia.org) 문서 제목(kowiki 20261201) | CC-BY-SA-4.0 | `bench/asr/word_lists/unrelated_*.txt`. 무작위로 뽑아 추렸습니다 |
+| [FLEURS](https://huggingface.co/datasets/google/fleurs) ko_kr (Google) | CC-BY-4.0 | `bench/asr/word_lists/fleurs_names.tsv`. 정답 글에 나오는 고유 명사를 뽑고 발음을 적었습니다 |
 
 ## 라이브러리
 

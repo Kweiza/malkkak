@@ -41,3 +41,8 @@
 - [알려진 문제와 한계](docs/KNOWN_ISSUES.md)
 - [출처와 라이선스](docs/THIRD_PARTY_LICENSES.md)
 - [개발 안내](docs/DEVELOPMENT.md): 앱을 직접 만들고 시험하는 법
+
+## 라이선스
+
+코드는 [Apache License 2.0](LICENSE)이에요. 누구나 쓰고, 고치고, 나눌 수 있어요. 라이선스와 저작권 표시는 남겨 주세요.
+함께 쓰는 모델과 라이브러리, 시험용 소리와 낱말 목록은 저마다의 라이선스를 따라요. 앱에 든 Qualcomm 라이브러리는 오픈소스가 아니에요. [출처와 라이선스](docs/THIRD_PARTY_LICENSES.md)를 보세요.
