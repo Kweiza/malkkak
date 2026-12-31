@@ -14,7 +14,7 @@ android {
     defaultConfig {
         applicationId = "app.malgyeol"
         // 배포할 때마다 둘 다 올린다. 앞 배포본(last-release.properties)보다 크지 않으면 릴리스 빌드가 멈춘다.
-        versionCode = 5
+        versionCode = 6
         versionName = "1.2.0"
         // 대상 기기가 arm64 뿐이고, 추론 엔진도 이 ABI 로만 만든다.
         ndk { abiFilters += "arm64-v8a" }
